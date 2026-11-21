@@ -493,7 +493,7 @@ class SourceDef(_ConfigModel):
     # --- kind="json" ---
     record_path: str | None = None  # レコード配列までのドット区切りパス
     # --- 共通 ---
-    mapping: dict[str, str] = Field(default_factory=dict)  # ソースキー → 列名
+    mapping: dict[str, str] = Field(default_factory=dict)  # 列名 → ソースキー
     mode: Literal["append", "replace"] = "append"
 
     @model_validator(mode="after")
