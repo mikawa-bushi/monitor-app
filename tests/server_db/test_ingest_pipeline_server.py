@@ -216,13 +216,13 @@ def test_connector_cursor_is_typed_and_transactional(tmp_path, server_url):
     state = IngestStateStore(db)
     state.create()
     connector = SqliteSourceConnector("src", sdef, config, registry, db, state)
-    assert connector.poll_once() == 1
+    assert connector.poll_once().inserted == 1
     assert state.get("src") == '{"v":10}'
     conn.execute("INSERT INTO s VALUES (3, 11, 3.0)")
     conn.commit()
     conn.close()
-    assert connector.poll_once() == 1
-    assert connector.poll_once() == 0
+    assert connector.poll_once().inserted == 1
+    assert connector.poll_once().inserted == 0
     engine = create_engine(server_url)
     try:
         with engine.connect() as c:

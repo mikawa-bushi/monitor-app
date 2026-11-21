@@ -89,11 +89,11 @@ def test_sqlite_watermark_incremental(tmp_path):
     connector = SqliteSourceConnector("src", sdef, config, registry, db, state)
 
     # 初回: 全件
-    n = connector.poll_once()
+    n = connector.poll_once().inserted
     assert n == 2
 
     # 変化なし: 0
-    n = connector.poll_once()
+    n = connector.poll_once().inserted
     assert n == 0
 
     # 行追加
@@ -103,11 +103,11 @@ def test_sqlite_watermark_incremental(tmp_path):
     conn.close()
 
     # 増分のみ
-    n = connector.poll_once()
+    n = connector.poll_once().inserted
     assert n == 1
 
     # 変化なし: 0
-    n = connector.poll_once()
+    n = connector.poll_once().inserted
     assert n == 0
 
     # DB 内の行数確認
@@ -132,11 +132,11 @@ def test_sqlite_no_watermark_replace(tmp_path):
     db, registry, state = make_env(tmp_path, config)
     connector = SqliteSourceConnector("src", sdef, config, registry, db, state)
 
-    n = connector.poll_once()
+    n = connector.poll_once().inserted
     assert n == 1
 
     # 変化なし → 0
-    n = connector.poll_once()
+    n = connector.poll_once().inserted
     assert n == 0
 
     # ファイル更新(mtime 変化を確実にするため少し待機)
@@ -153,7 +153,7 @@ def test_sqlite_no_watermark_replace(tmp_path):
 
     os.utime(str(src_path), None)
 
-    n = connector.poll_once()
+    n = connector.poll_once().inserted
     assert n == 2  # 洗い替えで 2 行
 
     with db.connect() as conn:
@@ -173,7 +173,7 @@ def test_sqlite_path_not_exist(tmp_path):
     config = make_config(sources={"src": sdef})
     db, registry, state = make_env(tmp_path, config)
     connector = SqliteSourceConnector("src", sdef, config, registry, db, state)
-    assert connector.poll_once() == 0
+    assert connector.poll_once().inserted == 0
 
 
 # ---------------------------------------------------------------------------
@@ -198,11 +198,11 @@ def test_jsonl_incremental(tmp_path):
     db, registry, state = make_env(tmp_path, config)
     connector = JsonlSourceConnector("src", sdef, config, registry, db, state)
 
-    n = connector.poll_once()
+    n = connector.poll_once().inserted
     assert n == 2
 
     # 変化なし
-    n = connector.poll_once()
+    n = connector.poll_once().inserted
     assert n == 0
 
     # 1 行追記
@@ -210,18 +210,18 @@ def test_jsonl_incremental(tmp_path):
     with jsonl_path.open("a") as fh:
         fh.write(line3)
 
-    n = connector.poll_once()
+    n = connector.poll_once().inserted
     assert n == 1
 
     # 変化なし
-    n = connector.poll_once()
+    n = connector.poll_once().inserted
     assert n == 0
 
     # truncate 後に新行
     line4 = json.dumps({"id": 4, "name": "d", "value": 4.0, "ts": "t4"}) + "\n"
     jsonl_path.write_text(line4)
 
-    n = connector.poll_once()
+    n = connector.poll_once().inserted
     assert n == 1
 
 
@@ -246,7 +246,7 @@ def test_jsonl_incomplete_line(tmp_path):
     connector = JsonlSourceConnector("src", sdef, config, registry, db, state)
 
     # 完了行のみ取り込まれる
-    n = connector.poll_once()
+    n = connector.poll_once().inserted
     assert n == 1
 
     # 改行を追記して完了させる
@@ -254,7 +254,7 @@ def test_jsonl_incomplete_line(tmp_path):
         fh.write("\n")
 
     # 未完了だった行が取り込まれる
-    n = connector.poll_once()
+    n = connector.poll_once().inserted
     assert n == 1
 
 
@@ -269,7 +269,7 @@ def test_jsonl_path_not_exist(tmp_path):
     config = make_config(sources={"src": sdef})
     db, registry, state = make_env(tmp_path, config)
     connector = JsonlSourceConnector("src", sdef, config, registry, db, state)
-    assert connector.poll_once() == 0
+    assert connector.poll_once().inserted == 0
 
 
 # ---------------------------------------------------------------------------
@@ -300,11 +300,11 @@ def test_json_record_path_replace(tmp_path):
     db, registry, state = make_env(tmp_path, config)
     connector = JsonSourceConnector("src", sdef, config, registry, db, state)
 
-    n = connector.poll_once()
+    n = connector.poll_once().inserted
     assert n == 2
 
     # 変化なし → 0
-    n = connector.poll_once()
+    n = connector.poll_once().inserted
     assert n == 0
 
     # ファイル再生成
@@ -317,7 +317,7 @@ def test_json_record_path_replace(tmp_path):
     }
     json_path.write_text(json.dumps(data_v2))
 
-    n = connector.poll_once()
+    n = connector.poll_once().inserted
     assert n == 1  # 洗い替えで 1 行
 
     with db.connect() as conn:
@@ -336,7 +336,7 @@ def test_json_path_not_exist(tmp_path):
     config = make_config(sources={"src": sdef})
     db, registry, state = make_env(tmp_path, config)
     connector = JsonSourceConnector("src", sdef, config, registry, db, state)
-    assert connector.poll_once() == 0
+    assert connector.poll_once().inserted == 0
 
 
 # ---------------------------------------------------------------------------
@@ -372,7 +372,7 @@ def test_jsonl_mapping_dot_notation(tmp_path):
     db, registry, state = make_env(tmp_path, config)
     connector = JsonlSourceConnector("src", sdef, config, registry, db, state)
 
-    n = connector.poll_once()
+    n = connector.poll_once().inserted
     assert n == 1
 
     with db.connect() as conn:
@@ -399,7 +399,7 @@ def test_jsonl_list_value_flatten(tmp_path):
     db, registry, state = make_env(tmp_path, config)
     connector = JsonlSourceConnector("src", sdef, config, registry, db, state)
 
-    n = connector.poll_once()
+    n = connector.poll_once().inserted
     assert n == 1
 
     with db.connect() as conn:
@@ -435,7 +435,7 @@ def test_coercion_failure_skips_row(tmp_path):
     connector = JsonlSourceConnector("src", sdef, config, registry, db, state)
 
     # id 列は int 型。"not_an_int" は変換失敗 → 2 行入り 1 行スキップ
-    n = connector.poll_once()
+    n = connector.poll_once().inserted
     assert n == 2
 
     with db.connect() as conn:

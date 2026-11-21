@@ -352,7 +352,7 @@ def sync_sources(
         connectors = build_source_connectors(cfg, registry, db) or {}
         for name, connector in connectors.items():
             try:
-                n = connector.poll_once()
+                n = connector.poll_once().inserted
                 typer.echo(f"  {name}: {n} 行")
                 total += n
             except Exception as exc:  # noqa: BLE001 - 1 ソースの失敗で他を止めない

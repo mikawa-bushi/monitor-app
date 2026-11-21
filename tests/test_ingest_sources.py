@@ -15,7 +15,11 @@ from monitor_app.db.engine import Database
 from monitor_app.db.ingest_state import IngestStateStore
 from monitor_app.db.registry import TableRegistry
 from monitor_app.main import create_app
-from monitor_app.services.connectors import SourceConnector, build_connectors
+from monitor_app.services.connectors import (
+    PollResult,
+    SourceConnector,
+    build_connectors,
+)
 from monitor_app.services.importer import CsvImporter
 from monitor_app.services.ingest_watcher import IngestWatcher
 from monitor_app.settings.declarative import SourceDef
@@ -170,15 +174,15 @@ def test_watcher_poll_once_csv_and_source(tmp_path):
 class _FailConnector(SourceConnector):
     """常に例外を投げるダミーコネクタ。"""
 
-    def poll_once(self) -> int:
+    def poll_once(self) -> PollResult:
         raise RuntimeError("意図的な失敗")
 
 
 class _OkConnector(SourceConnector):
     """1 行を取り込むダミーコネクタ。"""
 
-    def poll_once(self) -> int:
-        return 1
+    def poll_once(self) -> PollResult:
+        return PollResult(inserted=1)
 
 
 def _dummy_connector(tmp_path, config, registry, db, state, cls):
@@ -242,7 +246,7 @@ def test_api_after_poll_once(tmp_path):
 
     # poll_once を直接呼ぶ(非同期ループは起動しない)
     connector = app.state.connectors["ev"]
-    n = connector.poll_once()
+    n = connector.poll_once().inserted
     assert n == 1
 
     with TestClient(app) as client:

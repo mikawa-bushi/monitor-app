@@ -257,7 +257,7 @@ class IngestWatcher(PeriodicTask):
         if self.connectors:
             for name, connector in self.connectors.items():
                 try:
-                    n = connector.poll_once()
+                    n = connector.poll_once().inserted
                     if n > 0:
                         changed.append(name)
                         rows_changed = True
