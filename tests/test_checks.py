@@ -28,6 +28,7 @@ from monitor_app.checks import (
     run_checks,
     summarize,
 )
+from monitor_app.integrations import procdiag
 from monitor_app.settings.loader import load_config
 from monitor_app.settings.runtime import AppSettings, find_unknown_env_keys
 
@@ -186,6 +187,44 @@ def test_missing_favicon_is_a_warning():
     issues = run_checks(_base(favicon_path="img/nothing-here.png"), _settings())
     assert _codes(issues) == [("warning", "favicon-missing")]
     assert "img/favicon.ico" in issues[0].hint
+
+
+# ---------------------------------------------------------------------------
+# ソースの mapping
+# ---------------------------------------------------------------------------
+def _with_mapping(mapping: dict[str, str]) -> MonitorConfig:
+    source = SourceDef(
+        kind="jsonl", path="feed.jsonl", table="sensors", mapping=mapping
+    )
+    return _base(sources={"feed": source})
+
+
+def test_mapping_entry_written_the_wrong_way_round_gets_a_warning_with_the_fix():
+    issues = run_checks(
+        _with_mapping({"line": "line", "readings.0": "temp"}), _settings()
+    )
+    assert _codes(issues) == [("warning", "source-mapping-column")]
+    message, hint = issues[0].message, issues[0].hint
+    assert all(part in message for part in ("'feed'", "'readings.0'", "'sensors'"))
+    assert "列名 → ソースのキー" in hint
+    assert "'temp': 'readings.0'" in hint
+
+
+def test_mapping_key_that_is_no_column_gets_a_warning_without_a_fix():
+    issues = run_checks(_with_mapping({"temperature": "readings.0"}), _settings())
+    assert _codes(issues) == [("warning", "source-mapping-column")]
+    assert "'temperature'" in issues[0].message
+    assert "列名 → ソースのキー" in issues[0].hint
+    assert "readings.0" not in issues[0].hint
+
+
+def test_procdiag_preset_and_scaffold_config_have_no_mapping_warning():
+    preset = procdiag.attach(
+        MonitorConfig(), db_path="procdiag.db", findings_json="findings.json"
+    )
+    for config in (preset, load_config(SCAFFOLD / "config.py")):
+        codes = [issue.code for issue in run_checks(config, _settings())]
+        assert "source-mapping-column" not in codes
 
 
 # ---------------------------------------------------------------------------

@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from .security import is_loopback_host
-from .settings.declarative import MonitorConfig
+from .settings.declarative import MonitorConfig, SourceDef, TableDef
 from .settings.runtime import AppSettings, find_unknown_env_keys
 
 if TYPE_CHECKING:
@@ -261,9 +261,41 @@ def _reinsert_issue(name: str, pk: str) -> Issue:
     )
 
 
+def _mapping_issues(name: str, source: SourceDef, tdef: TableDef) -> list[Issue]:
+    """mapping のキーのうち、取り込み先のテーブルの列でないもの。
+
+    取り込みはその対応付けを何も知らせずに読み飛ばし、列は空のままになる。
+    """
+    columns = tdef.column_names
+    issues: list[Issue] = []
+    for key, value in source.mapping.items():
+        if key in columns:
+            continue
+        hint = "mapping は「列名 → ソースのキー」の向きで書きます"
+        if value in columns:
+            hint += (
+                f"。'{value}' は列名なので、逆向きの '{value}': '{key}'"
+                " の誤りではありませんか?"
+            )
+        issues.append(
+            Issue(
+                "warning",
+                "source-mapping-column",
+                f"ソース '{name}' の mapping のキー '{key}' はテーブル '{source.table}'"
+                f" の列にないため、取り込みで無視されます(列: {_listing(columns)})",
+                hint,
+            )
+        )
+    return issues
+
+
 def _source_issues(cfg: MonitorConfig) -> list[Issue]:
-    """ファイル全体を毎回読むソース(json・watermark の無い query)を、主キー無しで
-    追記するもの(変わるたびに全行を入れ直して重複する — D3-08)。"""
+    """ソースの宣言の問題。
+
+    - 取り込み先のテーブルの列でない mapping のキー(:func:`_mapping_issues`)。
+    - ファイル全体を毎回読むソース(json・watermark の無い query)を、主キー無しで
+      追記するもの(変わるたびに全行を入れ直して重複する — D3-08)。
+    """
     issues: list[Issue] = []
     for name, source in cfg.sources.items():
         snapshot = source.kind == "json" or (
@@ -272,7 +304,10 @@ def _source_issues(cfg: MonitorConfig) -> list[Issue]:
             and source.watermark_column is None
         )
         tdef = cfg.tables.get(source.table)
-        if source.mode != "append" or not snapshot or tdef is None:
+        if tdef is None:
+            continue
+        issues.extend(_mapping_issues(name, source, tdef))
+        if source.mode != "append" or not snapshot:
             continue
         if source.mapping and tdef.primary_key not in source.mapping:
             issues.append(_reinsert_issue(name, tdef.primary_key))

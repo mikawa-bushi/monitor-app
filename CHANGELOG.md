@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Added
+- `monitor-app check` は、`sources` の `mapping` に取り込み先のテーブルの列でないキーがあると警告する(`source-mapping-column`。これまでは何も表示せず、その対応付けは取り込みで無視されて列が空のままだった)。ヒントで向き(列名 → ソースのキー)を示し、値が列名のときは逆向きに書いた誤りではないかを知らせる。警告なので `check` の終了コードは変わらないが、`--strict` では 1 になる
+
 ### Fixed
 - procdiag プリセット(`findings_json` を指定したとき)で取り込んだ診断所見の検知開始(`start_ts`)と検知終了(`end_ts`)がどの所見でも空だったのを、findings JSON の `detected_at` の 2 つの時刻(epoch 秒)が入るようにした。診断所見のビューは、同じ深刻度の所見を検知開始の新しい順に並べる。プリセットの `mapping` が、この 2 列だけ逆向き(ソースのキー → 列名)に書かれていた。取り込み済みの所見には、procdiag が findings JSON を書き直した次の取り込みで時刻が入る
 

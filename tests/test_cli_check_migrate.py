@@ -112,6 +112,20 @@ def test_strict_ignores_info_only_issues(project, runner):
     assert "orders.csv がないため" in result.stdout
 
 
+def test_mapping_key_that_is_no_column_fails_only_under_strict(project, runner):
+    _edit(
+        project / "config.py",
+        "    tables={\n",
+        '    sources={"feed": {"kind": "jsonl", "path": "feed.jsonl", "table": "users",'
+        ' "mapping": {"contact.name": "name"}}},\n    tables={\n',
+    )
+    result = runner.invoke(app, ["check"])
+    assert result.exit_code == 0, result.output
+    assert "警告(1 件):" in result.stdout
+    assert "'name': 'contact.name'" in result.stdout
+    assert runner.invoke(app, ["check", "--strict"]).exit_code == 1
+
+
 def test_errors_fail_and_are_listed_before_warnings(project, runner):
     _edit(project / "config.py", 'column="amount"', 'column="amout"')
     (project / ".env").write_text("MONITOR_PORTT=1\n", encoding="utf-8")
