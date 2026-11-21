@@ -24,6 +24,7 @@ from monitor_app.db.registry import TableRegistry
 from monitor_app.services.connectors import (
     JsonlSourceConnector,
     JsonSourceConnector,
+    PollResult,
     SqliteSourceConnector,
     build_connectors,
 )
@@ -108,7 +109,8 @@ def test_all_null_watermarks_do_not_loop_or_duplicate(tmp_path, caplog):
     config, registry, db, state = _env(tmp_path, sdef)
     conn = SqliteSourceConnector("src", sdef, config, registry, db, state)
     for _ in range(3):
-        assert conn.poll_once().inserted == 0  # (A) 例外にも主キー重複にもならない
+        # (A) 例外にも主キー重複にもならない(行のスキップなので失敗でもない)
+        assert conn.poll_once() == PollResult()
     assert _ids(db) == [] and state.get("src") is None
 
 
@@ -166,10 +168,9 @@ def test_custom_query_without_the_watermark_column_is_reported(tmp_path, caplog)
     )
     config, registry, db, state = _env(tmp_path, sdef)
     conn = SqliteSourceConnector("src", sdef, config, registry, db, state)
-    assert conn.poll_once().inserted == 0
-    assert "source 'src': query の結果に watermark 列 'ts' がありません" in (
-        caplog.messages
-    )
+    reason = "query の結果に watermark 列 'ts' がありません"
+    assert conn.poll_once() == PollResult(error=reason)
+    assert f"source 'src': {reason}" in caplog.messages
 
 
 def test_rows_and_cursor_are_committed_together(tmp_path, monkeypatch):

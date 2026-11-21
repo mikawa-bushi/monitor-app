@@ -253,7 +253,8 @@ class IngestWatcher(PeriodicTask):
         for failure in self._failed.values():
             self.note_error(failure.error)
 
-        # 各コネクタを呼び出し、取り込みがあったソース名を結果に加える
+        # 各コネクタを呼び出し、取り込みがあったソース名を結果に加える。読み取れなかった
+        # ソース(結果の error)は、コネクタが理由を warning に残している。次の回にまた読む
         if self.connectors:
             for name, connector in self.connectors.items():
                 try:

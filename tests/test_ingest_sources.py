@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import logging
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -218,6 +221,43 @@ def test_watcher_connector_exception_does_not_stop_others(tmp_path):
     # 失敗したものは含まれない、成功したものは含まれる
     assert "fail" not in result
     assert "ok" in result
+
+
+def test_watcher_keeps_polling_past_a_source_that_cannot_be_read(
+    tmp_path, caplog, monkeypatch
+):
+    """読み取れないソース(例外ではなく結果が失敗)があっても、ほかのソースを取り込み、
+    理由を warning に残して次の回も動く。"""
+    monkeypatch.setattr(logging.getLogger("monitor_app"), "propagate", True)
+    source_db = tmp_path / "ext.db"
+    with closing(sqlite3.connect(source_db)) as con:
+        con.execute("CREATE TABLE other (id INTEGER)")
+    jsonl_path = tmp_path / "events.jsonl"
+    jsonl_path.write_text(json.dumps({"id": 1, "name": "ev", "value": 1.5}) + "\n")
+    config = _make_events_config(
+        sources={
+            "broken": SourceDef(
+                kind="sqlite",
+                path=str(source_db),
+                table="events",
+                source_table="nothere",
+            ),
+            "healthy": SourceDef(kind="jsonl", path=str(jsonl_path), table="events"),
+        }
+    )
+    db, registry, state = _make_env(tmp_path, config)
+    csv_dir = tmp_path / "csv"
+    csv_dir.mkdir()
+    watcher = IngestWatcher(
+        CsvImporter(config, registry, db, csv_dir),
+        interval=1.0,
+        keep=False,
+        connectors=build_connectors(config, registry, db, state),
+    )
+
+    assert watcher.poll_once() == ["healthy"]
+    assert watcher.poll_once() == []
+    assert "source 'broken': クエリ失敗: no such table: nothere" in caplog.messages
 
 
 # ---------------------------------------------------------------------------

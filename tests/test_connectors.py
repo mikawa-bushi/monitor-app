@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import time
+
+import pytest
 
 from monitor_app.db.engine import Database
 from monitor_app.db.ingest_state import IngestStateStore
@@ -12,6 +15,7 @@ from monitor_app.db.registry import TableRegistry
 from monitor_app.services.connectors import (
     JsonlSourceConnector,
     JsonSourceConnector,
+    PollResult,
     SqliteSourceConnector,
     build_connectors,
 )
@@ -162,7 +166,7 @@ def test_sqlite_no_watermark_replace(tmp_path):
 
 
 def test_sqlite_path_not_exist(tmp_path):
-    """ファイル未存在 → 0(例外なし)。"""
+    """ファイル未存在 → 失敗ではなく「まだ無い」(例外なし)。"""
     sdef = SourceDef(
         kind="sqlite",
         path=str(tmp_path / "not_exist.db"),
@@ -173,7 +177,7 @@ def test_sqlite_path_not_exist(tmp_path):
     config = make_config(sources={"src": sdef})
     db, registry, state = make_env(tmp_path, config)
     connector = SqliteSourceConnector("src", sdef, config, registry, db, state)
-    assert connector.poll_once().inserted == 0
+    assert connector.poll_once() == PollResult(missing=True)
 
 
 # ---------------------------------------------------------------------------
@@ -201,9 +205,8 @@ def test_jsonl_incremental(tmp_path):
     n = connector.poll_once().inserted
     assert n == 2
 
-    # 変化なし
-    n = connector.poll_once().inserted
-    assert n == 0
+    # 変化なし(まだ無いでも失敗でもない)
+    assert connector.poll_once() == PollResult()
 
     # 1 行追記
     line3 = json.dumps({"id": 3, "name": "c", "value": 3.0, "ts": "t3"}) + "\n"
@@ -259,7 +262,7 @@ def test_jsonl_incomplete_line(tmp_path):
 
 
 def test_jsonl_path_not_exist(tmp_path):
-    """ファイル未存在 → 0(例外なし)。"""
+    """ファイル未存在 → 失敗ではなく「まだ無い」(例外なし)。"""
     sdef = SourceDef(
         kind="jsonl",
         path=str(tmp_path / "not_exist.jsonl"),
@@ -269,7 +272,7 @@ def test_jsonl_path_not_exist(tmp_path):
     config = make_config(sources={"src": sdef})
     db, registry, state = make_env(tmp_path, config)
     connector = JsonlSourceConnector("src", sdef, config, registry, db, state)
-    assert connector.poll_once().inserted == 0
+    assert connector.poll_once() == PollResult(missing=True)
 
 
 # ---------------------------------------------------------------------------
@@ -326,7 +329,7 @@ def test_json_record_path_replace(tmp_path):
 
 
 def test_json_path_not_exist(tmp_path):
-    """ファイル未存在 → 0(例外なし)。"""
+    """ファイル未存在 → 失敗ではなく「まだ無い」(例外なし)。"""
     sdef = SourceDef(
         kind="json",
         path=str(tmp_path / "not_exist.json"),
@@ -336,7 +339,7 @@ def test_json_path_not_exist(tmp_path):
     config = make_config(sources={"src": sdef})
     db, registry, state = make_env(tmp_path, config)
     connector = JsonSourceConnector("src", sdef, config, registry, db, state)
-    assert connector.poll_once().inserted == 0
+    assert connector.poll_once() == PollResult(missing=True)
 
 
 # ---------------------------------------------------------------------------
@@ -434,9 +437,8 @@ def test_coercion_failure_skips_row(tmp_path):
     db, registry, state = make_env(tmp_path, config)
     connector = JsonlSourceConnector("src", sdef, config, registry, db, state)
 
-    # id 列は int 型。"not_an_int" は変換失敗 → 2 行入り 1 行スキップ
-    n = connector.poll_once().inserted
-    assert n == 2
+    # id 列は int 型。"not_an_int" は変換失敗 → 2 行入り 1 行スキップ(失敗にはしない)
+    assert connector.poll_once() == PollResult(inserted=2)
 
     with db.connect() as conn:
         rows = conn.execute(registry.get("events").select()).fetchall()
@@ -444,6 +446,77 @@ def test_coercion_failure_skips_row(tmp_path):
     ids = {r[0] for r in rows}
     assert 1 in ids
     assert 3 in ids
+
+
+# ---------------------------------------------------------------------------
+# 読み取れないソース: 0 行と見分けられる失敗(error)を返す
+# ---------------------------------------------------------------------------
+
+posix_non_root = pytest.mark.skipif(
+    os.name == "nt" or os.geteuid() == 0,
+    reason="POSIX の権限(root は権限に関係なく読める)",
+)
+
+
+def _poll(tmp_path, sdef: SourceDef) -> PollResult:
+    """``sdef`` のソースを 1 回取り込んだ結果。"""
+    config = make_config(sources={"src": sdef})
+    db, registry, state = make_env(tmp_path, config)
+    return build_connectors(config, registry, db, state)["src"].poll_once()
+
+
+def _assert_failed(result: PollResult, cause: str) -> None:
+    assert result.error is not None and cause in result.error
+    assert (result.inserted, result.missing) == (0, False)
+
+
+def test_sqlite_missing_source_table_is_a_failure(tmp_path):
+    src_path = _make_src_db(tmp_path, [(1, "a", 1.0, "t1")])
+    sdef = SourceDef(
+        kind="sqlite", path=str(src_path), table="events", source_table="nothere"
+    )
+    _assert_failed(_poll(tmp_path, sdef), "no such table: nothere")
+
+
+@posix_non_root
+def test_jsonl_file_that_cannot_be_read_is_a_failure(tmp_path):
+    path = tmp_path / "events.jsonl"
+    path.write_text('{"id": 1}\n', encoding="utf-8")
+    path.chmod(0)
+    sdef = SourceDef(kind="jsonl", path=str(path), table="events")
+    try:
+        _assert_failed(_poll(tmp_path, sdef), "読み取り失敗")
+    finally:
+        path.chmod(0o600)
+
+
+def test_jsonl_line_that_is_not_json_is_skipped_without_a_failure(tmp_path):
+    path = tmp_path / "events.jsonl"
+    good = json.dumps({"id": 1, "name": "a", "value": 1.0, "ts": "t1"})
+    path.write_text(good + "\nnot json\n", encoding="utf-8")
+    sdef = SourceDef(kind="jsonl", path=str(path), table="events")
+    assert _poll(tmp_path, sdef) == PollResult(inserted=1)
+
+
+@pytest.mark.parametrize(
+    ("content", "cause"),
+    [
+        ("{not json", "JSON 読み込み失敗"),
+        ('{"other": []}', "record_path 'results' が見つかりません"),
+        ('{"results": 5}', "record_path 'results' の値が list/dict でありません"),
+    ],
+)
+def test_json_that_cannot_be_read_as_records_is_a_failure(tmp_path, content, cause):
+    path = tmp_path / "data.json"
+    path.write_text(content, encoding="utf-8")
+    sdef = SourceDef(
+        kind="json",
+        path=str(path),
+        table="events",
+        record_path="results",
+        mode="replace",
+    )
+    _assert_failed(_poll(tmp_path, sdef), cause)
 
 
 # ---------------------------------------------------------------------------
