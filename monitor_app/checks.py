@@ -32,7 +32,7 @@ from typing import TYPE_CHECKING, Literal
 
 from .security import is_loopback_host
 from .settings.declarative import MonitorConfig, SourceDef, TableDef
-from .settings.runtime import AppSettings, find_unknown_env_keys
+from .settings.runtime import AppSettings, unknown_env_problems
 
 if TYPE_CHECKING:
     from sqlalchemy import Connection
@@ -43,12 +43,6 @@ Level = Literal["error", "warning", "info"]
 #: 表示用の重要度の名前と並び順。
 LEVEL_LABELS: dict[str, str] = {"error": "エラー", "warning": "警告", "info": "情報"}
 _LEVEL_ORDER = {"error": 0, "warning": 1, "info": 2}
-#: 認証に関わる設定。綴りを誤ると認証が無効のまま起動するため、エラーとして扱う。
-_AUTH_ENV_KEYS = {
-    "MONITOR_API_KEY": "api_key",
-    "MONITOR_PROTECT_READS": "protect_reads",
-    "MONITOR_ADMIN_KEY": "admin_key",
-}
 #: 一覧として表示する列名などの最大数。
 _MAX_LISTED = 12
 
@@ -200,23 +194,9 @@ def _settings_issues(
     for problem in configured_key_problems(settings.api_key, settings.admin_key):
         issues.append(Issue("warning", problem.code, problem.message, problem.hint))
 
-    for found in find_unknown_env_keys(env_files=env_files):
-        field = _AUTH_ENV_KEYS.get(found.suggestion or "")
-        # 認証の設定の綴りを誤ったまま、その設定が実際に効いていなければエラー
-        level: Level = (
-            "error" if field is not None and not getattr(settings, field) else "warning"
-        )
-        # 「環境変数の MONITOR_X」・「/path/.env の MONITOR_X」(ファイルのパスの後だけ空ける)
-        place = found.source if found.source == "環境変数" else f"{found.source} "
-        message = f"{place}の {found.key} は monitor-app の設定ではありません"
-        if field is not None and level == "error":
-            message += "(このままでは認証が有効になりません)"
-        hint = (
-            f"{found.suggestion} の誤りではありませんか?"
-            if found.suggestion
-            else "設定の一覧は .env.example を参照してください"
-        )
-        issues.append(Issue(level, "env-unknown-key", message, hint))
+    for problem in unknown_env_problems(settings, env_files):
+        level: Level = "error" if problem.auth_unset else "warning"
+        issues.append(Issue(level, "env-unknown-key", problem.message, problem.hint))
     return issues
 
 

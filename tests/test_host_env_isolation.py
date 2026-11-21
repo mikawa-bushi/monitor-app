@@ -13,19 +13,28 @@ import sys
 from pathlib import Path
 
 TESTS = Path(__file__).parent
-#: API キーや文字コードの設定に左右されやすいテスト(認証なしの書き込み・ETag など)。
-_SENSITIVE = ("test_api.py", "test_view_payload.py", "test_ingest_on_conflict.py")
+#: API キーや文字コードの設定に左右されやすいテスト(認証なしの書き込み・ETag・
+#: 設定として読まれない MONITOR_* の警告の件数など)。
+_SENSITIVE = (
+    "test_api.py",
+    "test_view_payload.py",
+    "test_ingest_on_conflict.py",
+    "test_runserver_wiring.py",
+)
 
 
 def test_suite_ignores_host_monitor_variables_and_dotenv(tmp_path):
     (tmp_path / ".env").write_text(
-        "MONITOR_API_KEY=from-dotenv\nMONITOR_PROTECT_READS=true\n", encoding="utf-8"
+        "MONITOR_API_KEY=from-dotenv\nMONITOR_PROTECT_READS=true\n"
+        "MONITOR_ADMIN_KY=misspelt-in-dotenv\n",
+        encoding="utf-8",
     )
     env = {k: v for k, v in os.environ.items() if not k.startswith("MONITOR_")}
     env.update(
         MONITOR_API_KEY="from-shell",
         MONITOR_CSV_ENCODING="cp932",
         MONITOR_LOG_LEVEL="DEBUG",
+        MONITOR_NAME="not-a-setting",
         PYTHONUTF8="1",
     )
     proc = subprocess.run(

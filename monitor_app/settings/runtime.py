@@ -32,6 +32,13 @@ _LOG_LEVEL_ALIASES = ("warn", "fatal", "notset")
 EXTRA_ENV_KEYS = frozenset({"MONITOR_CONFIG_PATH", "MONITOR_DEBUG"})
 #: この接頭辞で始まる変数は未知として扱わない(テスト用の DB 接続先など)。
 EXTRA_ENV_PREFIXES = ("MONITOR_TEST_",)
+#: 認証に関わる設定(変数名 → AppSettings のフィールド名)。綴りを誤ると認証が無効の
+#: まま起動するため、check はエラーとして扱う。
+_AUTH_ENV_KEYS = {
+    "MONITOR_API_KEY": "api_key",
+    "MONITOR_PROTECT_READS": "protect_reads",
+    "MONITOR_ADMIN_KEY": "admin_key",
+}
 #: ``MONITOR_`` で始まらないキーを「綴りの誤り」とみなす類似度(.env のみ対象)。
 _NEAR_MISS_CUTOFF = 0.85
 #: 未知の ``MONITOR_*`` の綴りの誤りとみなす類似度。共通の接頭辞 ``MONITOR_`` を除いた
@@ -365,6 +372,43 @@ def find_unknown_env_keys(
                 if near:
                     found.append(UnknownEnvKey(key, str(path), near[0]))
     return found
+
+
+class UnknownEnvProblem(NamedTuple):
+    """未知の ``MONITOR_*`` 1 件の説明(``check`` の問題・起動時の警告に使う)。"""
+
+    message: str
+    hint: str
+    #: 認証の設定(MONITOR_API_KEY など)の綴りの誤りで、その設定が効いていない
+    #: (``check`` はエラーにする)。
+    auth_unset: bool
+
+
+def unknown_env_problems(
+    settings: AppSettings, env_files: Iterable[str | os.PathLike] | None = None
+) -> list[UnknownEnvProblem]:
+    """:func:`find_unknown_env_keys` が見つけた変数を、利用者に見せる文にする。
+
+    ``settings`` は実際に使う実行時設定、``env_files`` はそれを読んだ .env(既定:
+    作業フォルダの .env)。認証の設定の綴りを誤っていても、正しい名前でも設定して
+    あれば認証は効いているため、``settings`` の値で見分ける。
+    """
+    problems: list[UnknownEnvProblem] = []
+    for found in find_unknown_env_keys(env_files=env_files):
+        field = _AUTH_ENV_KEYS.get(found.suggestion or "")
+        auth_unset = field is not None and not getattr(settings, field)
+        # 「環境変数の MONITOR_X」・「/path/.env の MONITOR_X」(ファイルのパスの後だけ空ける)
+        place = found.source if found.source == "環境変数" else f"{found.source} "
+        message = f"{place}の {found.key} は monitor-app の設定ではありません"
+        if auth_unset:
+            message += "(このままでは認証が有効になりません)"
+        hint = (
+            f"{found.suggestion} の誤りではありませんか?"
+            if found.suggestion
+            else "設定の一覧は .env.example を参照してください"
+        )
+        problems.append(UnknownEnvProblem(message, hint, auth_unset))
+    return problems
 
 
 # ---------------------------------------------------------------------------

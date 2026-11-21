@@ -296,10 +296,11 @@ def serve(
     open_browser: bool = typer.Option(False, "--open", help="起動したらブラウザで開く"),
 ) -> None:
     """設定ファイルなしで、CSV からダッシュボードを起動する(型・グラフを自動推論)。"""
-    from ..main import create_app
+    from ..main import create_app, warn_about_unknown_env_keys
     from ..settings.infer import InferError, infer_project
 
     base = load_settings()
+    warn_about_unknown_env_keys(base)
     targets = list(paths) if paths else [_default_path()]
     try:
         project = infer_project(
