@@ -97,8 +97,8 @@ def attach(
                 "summary": "summary",
                 "confidence": "confidence",
                 "proposal": "proposal",
-                "detected_at.0": "start_ts",
-                "detected_at.1": "end_ts",
+                "start_ts": "detected_at.0",
+                "end_ts": "detected_at.1",
             },
         )
 
