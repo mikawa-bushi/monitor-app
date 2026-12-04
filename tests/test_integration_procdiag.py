@@ -1,9 +1,8 @@
 """procdiag プリセット統合テスト。
 
 attach() が返す config の正確性と、in-memory SQLite に手動投入したデータに対する
-ビュー・KPI API の動作を確認する。
-コネクタ(T02)は並列実装中のため、データ投入は ingest エンドポイント経由または
-直接 SQL で行い、コネクタを使わない。
+ビュー・KPI API の動作を確認する。findings JSON をコネクタで取り込んだ結果は
+TestFindingsSync が確認する。
 """
 
 from __future__ import annotations
@@ -187,8 +186,8 @@ class TestAttachStructure:
         assert src.kind == "sqlite"
         assert src.source_table == "sys_rollup_1m"
 
-    def test_source_findings_mapping(self):
-        """procdiag_findings ソースの mapping が detected_at のドット記法を含む。"""
+    def test_source_findings_replaces_from_findings_key(self):
+        """procdiag_findings ソースは JSON の findings 配下を洗い替えで取り込む。"""
         fp = _make_findings_json(SAMPLE_FINDINGS)
         try:
             cfg = attach(MonitorConfig(), db_path="/tmp/procdiag.db", findings_json=fp)
@@ -196,8 +195,6 @@ class TestAttachStructure:
             assert src.kind == "json"
             assert src.record_path == "findings"
             assert src.mode == "replace"
-            assert src.mapping.get("detected_at.0") == "start_ts"
-            assert src.mapping.get("detected_at.1") == "end_ts"
         finally:
             os.unlink(fp)
 
@@ -448,3 +445,37 @@ class TestFindingsView:
         alerts = res.json()["alerts"]
         # critical アラートは発火しない
         assert not any(a["level"] == "critical" for a in alerts)
+
+
+class TestFindingsSync:
+    """findings JSON をコネクタで取り込み、所見ビューに出る値を確認する。"""
+
+    def test_synced_findings_show_detection_times_newest_first(self, tmp_path):
+        """所見は detected_at の開始・終了時刻を持ち、同じ深刻度では新しい順に並ぶ。"""
+        later_warning = {
+            **SAMPLE_FINDINGS[1],
+            "rule_id": "PSI-IO-01",
+            "detected_at": [1760000300.0, 1760086700.0],
+        }
+        findings_json = tmp_path / "latest_findings.json"
+        findings_json.write_text(
+            json.dumps({"findings": [*SAMPLE_FINDINGS, later_warning], "quality": {}}),
+            encoding="utf-8",
+        )
+        cfg = attach(
+            MonitorConfig(),
+            db_path=str(tmp_path / "procdiag.db"),
+            findings_json=str(findings_json),
+        )
+        settings = AppSettings(database_url=f"sqlite:///{tmp_path / 'app.db'}")
+        app = create_app(cfg, settings)
+
+        assert app.state.connectors["procdiag_findings"].poll_once() == 4
+
+        data = TestClient(app).get("/api/views/procdiag_findings").json()["data"]
+        assert [(row["rule_id"], row["start_ts"], row["end_ts"]) for row in data] == [
+            ("MEM-LEAK-01", 1760000000.0, 1760086400.0),
+            ("PSI-IO-01", 1760000300.0, 1760086700.0),
+            ("CPU-HIGH-01", 1760000100.0, 1760086500.0),
+            ("SWAP-LOW-01", 1760000200.0, 1760086600.0),
+        ]
