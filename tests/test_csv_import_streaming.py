@@ -134,7 +134,7 @@ def test_results_match_the_dictreader_importer(tmp_path, case):
     importer = CsvImporter(config, registry, db, csv_dir, encoding="utf-8-sig")
 
     expected = _reference(columns, path)
-    assert importer.read_rows("t", path) == expected
+    assert importer.tail.read_rows("t", path) == expected
 
     result = importer.import_table("t", path, keep=True)
     assert (result.inserted, result.skipped) == (len(expected[0]), expected[1])
@@ -170,7 +170,7 @@ def test_all_empty_rows_are_skipped_with_one_warning(tmp_path):
             1,
             2,
         ]
-    rows, skipped, warnings = importer.read_rows("t", path)
+    rows, skipped, warnings = importer.tail.read_rows("t", path)
     assert [r["id"] for r in rows] == [1, 2]
     assert skipped == 3 and len(warnings) == 1
     db.dispose()
@@ -252,13 +252,13 @@ def test_count_rows_and_append_since_keep_their_semantics(tmp_path):
         encoding="utf-8",
     )
     importer = CsvImporter(config, registry, db, csv_dir)
-    assert importer.count_rows("t", path) == 2
-    assert importer.append_since("t", path, start_row=0) == (2, 2)
+    assert importer.tail.count_rows("t", path) == 2
+    assert importer.tail.append_since("t", path, start_row=0) == (2, 2)
     # 既読分を超えた行だけ。縮んだら先頭から(主キーが既にある行は読み飛ばす)
     with path.open("a", encoding="utf-8") as fh:
         fh.write("4,d,4,t,2024-01-01,x\n")
-    assert importer.append_since("t", path, start_row=2) == (1, 3)
-    assert importer.append_since("t", path, start_row=10) == (0, 3)
+    assert importer.tail.append_since("t", path, start_row=2) == (1, 3)
+    assert importer.tail.append_since("t", path, start_row=10) == (0, 3)
     with db.connect() as conn:
         assert conn.execute(text("SELECT COUNT(*) FROM t")).scalar() == 3
     db.dispose()

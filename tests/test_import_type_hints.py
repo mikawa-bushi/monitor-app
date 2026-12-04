@@ -92,10 +92,10 @@ def test_the_append_tailer_reports_too(tmp_path, caplog):
     importer, path = _importer(tmp_path, ["id", "temp"])
     path.write_text("id,temp\n1,9.5\n", encoding="utf-8")
     state = TailState()
-    importer.tail_append("m", path, state)
+    importer.tail.append("m", path, state)
     with path.open("a", encoding="utf-8") as fh:
         fh.write("2,10\n")
-    importer.tail_append("m", path, state)
+    importer.tail.append("m", path, state)
     assert len(_hints(caplog.messages)) == 1
 
 

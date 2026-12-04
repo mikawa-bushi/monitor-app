@@ -61,14 +61,14 @@ def test_tail_keeps_utf8_after_one_undecodable_line(env, caplog):
     importer = _importer(env)
     path = env[3] / "m.csv"
     path.write_bytes("id,place\n1,Café\n".encode())
-    state = importer.init_tail("m", path)
+    state = importer.tail.init("m", path)
     assert (state.encoding, state.evidence) == ("utf-8", 1)  # 既存の行から判別
     _append(path, b"3,\x82\xa0\n")  # 1 行だけ UTF-8 として読めない
-    assert importer.tail_append("m", path, state) == 0
+    assert importer.tail.append("m", path, state) == 0
     _append(path, "4,Genève\n5,東京\n".encode())
-    assert importer.tail_append("m", path, state) == 2
+    assert importer.tail.append("m", path, state) == 2
     _append(path, b"6,\xff\n7,ok\n")
-    assert importer.tail_append("m", path, state) == 1
+    assert importer.tail.append("m", path, state) == 1
     assert state.encoding == "utf-8"
     assert _places(env) == {4: "Genève", 5: "東京", 7: "ok"}
     # 読めない行はそれぞれ行番号つきで警告する(1 回だけではない)
@@ -83,9 +83,9 @@ def test_tail_still_switches_an_ascii_stream_to_cp932(env, caplog):
     importer = _importer(env)
     path = env[3] / "m.csv"
     path.write_bytes(b"id,place\n1,a\n")
-    state = importer.init_tail("m", path)
+    state = importer.tail.init("m", path)
     _append(path, "2,温度\n".encode("cp932"))
-    assert importer.tail_append("m", path, state) == 1
+    assert importer.tail.append("m", path, state) == 1
     assert state.encoding == "cp932"
     assert _places(env)[2] == "温度"
     assert sum("cp932 で読み込みました" in m for m in caplog.messages) == 1
@@ -96,10 +96,10 @@ def test_tail_start_uses_cp932_when_the_body_is_cp932(env):
     importer = _importer(env)
     path = env[3] / "m.csv"
     path.write_bytes(b"id,place\n" + "1,温度\n2,湿度\n".encode("cp932"))
-    state = importer.init_tail("m", path)
+    state = importer.tail.init("m", path)
     assert state.encoding == "cp932" and state.evidence > 0
     _append(path, "3,気圧\n".encode("cp932"))
-    assert importer.tail_append("m", path, state) == 1
+    assert importer.tail.append("m", path, state) == 1
     assert _places(env) == {3: "気圧"}
 
 
@@ -109,10 +109,10 @@ def test_tail_with_a_wrong_fixed_encoding_stops_instead_of_dropping_rows(env):
     importer = _importer(env, encoding="utf-8")
     path = env[3] / "m.csv"
     path.write_bytes(b"id,place\n")
-    state = importer.init_tail("m", path)
+    state = importer.tail.init("m", path)
     _append(path, "1,温度\n".encode("cp932"))
     with pytest.raises(CsvEncodingError):
-        importer.tail_append("m", path, state)
+        importer.tail.append("m", path, state)
     assert state.offset == len(b"id,place\n")
 
 
@@ -121,7 +121,7 @@ def test_tail_from_the_start_skips_a_corrupt_line_in_a_utf8_block(env):
     path = env[3] / "m.csv"
     path.write_bytes("id,place\n1,Café\n2,Zürich\n".encode() + b"3,\x82\xa0\n")
     state = TailState()
-    assert importer.tail_append("m", path, state) == 2
+    assert importer.tail.append("m", path, state) == 2
     assert state.encoding == "utf-8"
     assert _places(env) == {1: "Café", 2: "Zürich"}
 
@@ -199,6 +199,6 @@ def test_read_rows_skips_the_corrupt_row_too(env):
     importer = _importer(env)
     path = env[3] / "m.csv"
     path.write_bytes(_utf8_with_a_bad_byte(100, 50))
-    rows, skipped, warnings = importer.read_rows("m", path)
+    rows, skipped, warnings = importer.tail.read_rows("m", path)
     assert (len(rows), skipped) == (99, 1)
     assert "m.csv 51行目" in warnings[0]

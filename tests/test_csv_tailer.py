@@ -17,7 +17,7 @@ import pytest
 from sqlalchemy import text
 
 import monitor_app.db.bulk as bulk_mod
-import monitor_app.services.importer as importer_mod
+import monitor_app.services.csv_tail as tail_mod
 from monitor_app import MonitorConfig, TableDef
 from monitor_app.db.engine import Database
 from monitor_app.db.registry import TableRegistry
@@ -72,18 +72,18 @@ def test_partial_records_and_quoted_newlines_are_held_back(env, encoding):
         bom + "id,line,note,temp\r\n1,第1ライン,ok,1.5\r\n".encode(file_encoding)
     )
     state = TailState()
-    assert importer.tail_append("r", path, state) == 1
+    assert importer.tail.append("r", path, state) == 1
     assert state.header == ["id", "line", "note", "temp"]  # BOM は除く
 
     _append(path, '2,第2ライン,"警告: 温度上昇\n(要確認・ソ表能)'.encode(file_encoding))
-    assert importer.tail_append("r", path, state) == 0  # 引用符が閉じていない
+    assert importer.tail.append("r", path, state) == 0  # 引用符が閉じていない
     _append(path, '",98'.encode(file_encoding))
-    assert importer.tail_append("r", path, state) == 0  # 改行がまだ無い
+    assert importer.tail.append("r", path, state) == 0  # 改行がまだ無い
     _append(path, ".7\r\n3,第3ライン,停止".encode(file_encoding))
-    assert importer.tail_append("r", path, state) == 1  # 3 行目は書きかけ
+    assert importer.tail.append("r", path, state) == 1  # 3 行目は書きかけ
     _append(path, "中,30\r\n".encode(file_encoding))
-    assert importer.tail_append("r", path, state) == 1
-    assert importer.tail_append("r", path, state) == 0  # 変化なし
+    assert importer.tail.append("r", path, state) == 1
+    assert importer.tail.append("r", path, state) == 0  # 変化なし
     assert _rows(env) == [
         (1, "第1ライン", "ok", 1.5),
         (2, "第2ライン", "警告: 温度上昇\n(要確認・ソ表能)", 98.7),
@@ -98,9 +98,9 @@ def test_crlf_split_between_writes(env):
     path = env[3] / "r.csv"
     path.write_bytes(b"id,line,note,temp\r\n1,a,b,1\r")
     state = TailState()
-    assert importer.tail_append("r", path, state) == 1
+    assert importer.tail.append("r", path, state) == 1
     _append(path, b"\n2,a,b,2\r\n")
-    assert importer.tail_append("r", path, state) == 1
+    assert importer.tail.append("r", path, state) == 1
     assert [r[0] for r in _rows(env)] == [1, 2]
 
 
@@ -109,11 +109,11 @@ def test_bom_only_at_the_start_and_utf8_continuation(env):
     path = env[3] / "r.csv"
     path.write_bytes("\ufeffid,line,note,temp\n".encode("utf-8"))
     state = TailState()
-    assert importer.tail_append("r", path, state) == 0
+    assert importer.tail.append("r", path, state) == 0
     assert state.header == ["id", "line", "note", "temp"]
     # 途中のデータ行の先頭の U+FEFF はデータとして残る(BOM として捨てない)
     _append(path, "1,\ufeffx,y,1\n".encode("utf-8"))
-    assert importer.tail_append("r", path, state) == 1
+    assert importer.tail.append("r", path, state) == 1
     assert _rows(env) == [(1, "\ufeffx", "y", 1.0)]
 
 
@@ -122,11 +122,11 @@ def test_auto_switches_to_cp932_when_appended_rows_need_it(env, caplog):
     path = env[3] / "r.csv"
     path.write_bytes(b"id,line,note,temp\n1,a,b,1\n")
     state = TailState()
-    assert importer.tail_append("r", path, state) == 1
+    assert importer.tail.append("r", path, state) == 1
     _append(path, "2,ライン,注,2\n".encode("cp932"))
-    assert importer.tail_append("r", path, state) == 1
+    assert importer.tail.append("r", path, state) == 1
     _append(path, "3,ライン3,x,3\n".encode("cp932"))
-    assert importer.tail_append("r", path, state) == 1
+    assert importer.tail.append("r", path, state) == 1
     assert state.encoding == "cp932"
     assert [r[1] for r in _rows(env)] == ["a", "ライン", "ライン3"]
     assert sum("cp932 で読み込みました" in m for m in caplog.messages) == 1
@@ -136,12 +136,12 @@ def test_init_starts_after_the_last_complete_record(env):
     importer = _importer(env)
     path = env[3] / "r.csv"
     path.write_bytes(b'id,line,note,temp\n1,a,b,1\n2,a,"multi\nline",2\n3,a,"open')
-    state = importer.init_tail("r", path)
+    state = importer.tail.init("r", path)
     assert state.records == 2  # 完全なデータ行の数(参考値)
     assert state.offset == len(b'id,line,note,temp\n1,a,b,1\n2,a,"multi\nline",2\n')
     assert state.header == ["id", "line", "note", "temp"]
     _append(path, b' quote",3\n4,a,b,4\n')
-    assert importer.tail_append("r", path, state) == 2
+    assert importer.tail.append("r", path, state) == 2
     assert [(r[0], r[2]) for r in _rows(env)] == [(3, "open quote"), (4, "b")]
 
 
@@ -149,13 +149,13 @@ def test_init_with_a_quoted_header_and_an_empty_file(env):
     importer = _importer(env)
     path = env[3] / "r.csv"
     path.write_bytes(b"")
-    state = importer.init_tail("r", path)
+    state = importer.tail.init("r", path)
     assert (state.offset, state.header) == (0, None)
     path.write_bytes(b'"id","line"\n"1","a"\n')
-    state = importer.init_tail("r", path)
+    state = importer.tail.init("r", path)
     assert state.header == ["id", "line"] and state.offset == path.stat().st_size
     _append(path, b'"2","b"\n')
-    assert importer.tail_append("r", path, state) == 1
+    assert importer.tail.append("r", path, state) == 1
     assert _rows(env) == [(2, "b", None, None)]
 
 
@@ -164,9 +164,9 @@ def test_truncation_restarts_and_rereads_a_changed_header(env, caplog):
     path = env[3] / "r.csv"
     path.write_bytes(b"id,line,note,temp\n1,a,b,1\n2,a,b,2\n")
     state = TailState()
-    assert importer.tail_append("r", path, state) == 2
+    assert importer.tail.append("r", path, state) == 2
     path.write_bytes(b"temp,id\n9.5,9\n")  # 小さくなった・列の並びも違う
-    assert importer.tail_append("r", path, state) == 1
+    assert importer.tail.append("r", path, state) == 1
     assert state.header == ["temp", "id"]
     assert _rows(env)[-1] == (9, None, None, 9.5)
     assert any("ファイルが小さくなったため先頭から" in m for m in caplog.messages)
@@ -177,19 +177,19 @@ def test_rotation_restarts_and_skips_existing_primary_keys(env, caplog):
     path = env[3] / "r.csv"
     path.write_bytes(b"id,line,note,temp\n1,a,b,1\n2,a,b,2\n")
     state = TailState()
-    importer.tail_append("r", path, state)
+    importer.tail.append("r", path, state)
     rotated = path.with_suffix(".new")
     rotated.write_bytes(
         b"id,line,note,temp\n10,new,x,1\n11,new,x,2\n12,new,x,3\n13,new,x,4\n"
     )
     os.replace(rotated, path)
-    assert importer.tail_append("r", path, state) == 4
+    assert importer.tail.append("r", path, state) == 4
     assert [r[0] for r in _rows(env)] == [1, 2, 10, 11, 12, 13]
     assert any("ファイルが差し替えられたため先頭から" in m for m in caplog.messages)
     # 先頭から読み直しても、主キーが既にある行は重複しない
     rotated.write_bytes(path.read_bytes().replace(b"13,new,x,4\n", b"") + b"14,n,x,5\n")
     os.replace(rotated, path)
-    assert importer.tail_append("r", path, state) == 1
+    assert importer.tail.append("r", path, state) == 1
     assert [r[0] for r in _rows(env)] == [1, 2, 10, 11, 12, 13, 14]
 
 
@@ -206,12 +206,12 @@ def test_an_editor_saving_a_new_file_with_the_same_content_continues(env, caplog
     path = csv_dir / "s.csv"
     path.write_bytes(b"ts,v\n08:00,1\n")  # id は CSV に無い(採番される)
     state = TailState()
-    assert importer.tail_append("s", path, state) == 1
+    assert importer.tail.append("s", path, state) == 1
     saved = path.with_suffix(".tmp")
     saved.write_bytes(path.read_bytes() + b"08:01,2\n")
     os.replace(saved, path)
     caplog.set_level(logging.INFO, logger="monitor_app.importer")
-    assert importer.tail_append("s", path, state) == 1
+    assert importer.tail.append("s", path, state) == 1
     assert (
         "s.csv: ファイルが置き換わりましたが内容が続いているため、続きから読みます"
         in caplog.messages
@@ -231,12 +231,12 @@ def test_in_place_rewrite_of_earlier_rows_restarts(env, caplog):
     path.write_bytes(header + body)
     assert len(header + body) > 2 * 4096  # 先頭の 4 KB は変わらない
     state = TailState()
-    assert importer.tail_append("r", path, state) == 500
+    assert importer.tail.append("r", path, state) == 500
     # 終わり近くの行を書き換え(長さが変わり、読み取り位置の直前が変わる)+ 追記
     path.write_bytes(
         header + body.replace(b"499,line,", b"499,LINE-LONGER,") + b"501,a,b,3\n"
     )
-    assert importer.tail_append("r", path, state) == 1  # ほかは主キーが既にある
+    assert importer.tail.append("r", path, state) == 1  # ほかは主キーが既にある
     assert len(_rows(env)) == 501
     assert any("書き換えられたため先頭から" in m for m in caplog.messages)
 
@@ -246,9 +246,9 @@ def test_small_files_detect_changes_in_the_head(env, caplog):
     path = env[3] / "r.csv"
     path.write_bytes(b"id,line,note,temp\n1,a,b,1\n2,a,b,2\n")
     state = TailState()
-    importer.tail_append("r", path, state)
+    importer.tail.append("r", path, state)
     path.write_bytes(b"id,line,note,temp\n1,a,b,1\n2,aaaa,b,2\n3,a,b,3\n")
-    assert importer.tail_append("r", path, state) == 1
+    assert importer.tail.append("r", path, state) == 1
     assert [r[0] for r in _rows(env)] == [1, 2, 3]
     assert any("差し替えられたため先頭から" in m for m in caplog.messages)
 
@@ -269,9 +269,9 @@ def test_state_is_not_advanced_when_the_insert_fails(env, monkeypatch):
 
     monkeypatch.setattr(bulk_mod, "insert_in_chunks", flaky)
     with pytest.raises(RuntimeError):
-        importer.tail_append("r", path, state)
+        importer.tail.append("r", path, state)
     assert (state.offset, state.header) == (0, None)
-    assert importer.tail_append("r", path, state) == 1
+    assert importer.tail.append("r", path, state) == 1
     assert [r[0] for r in _rows(env)] == [1]
 
 
@@ -279,9 +279,9 @@ def test_coercion_failures_are_logged_with_record_numbers(env, caplog):
     importer = _importer(env)
     path = env[3] / "r.csv"
     path.write_bytes(b"id,line,note,temp\n1,a,b,1\n")
-    state = importer.init_tail("r", path)
+    state = importer.tail.init("r", path)
     _append(path, b"2,a,b,bad\n\n3,a,b,3\n,,,\n")
-    assert importer.tail_append("r", path, state) == 1
+    assert importer.tail.append("r", path, state) == 1
     assert "r.csv 3行目: 'bad' を float に変換できません" in caplog.messages
     assert "r.csv: 値がすべて空の行を 1 行スキップしました(5 行目)" in caplog.messages
 
@@ -290,9 +290,9 @@ def test_an_integer_beyond_64_bits_is_skipped_with_its_record_number(env, caplog
     importer = _importer(env)
     path = env[3] / "r.csv"
     path.write_bytes(b"id,line,note,temp\n1,a,b,1\n")
-    state = importer.init_tail("r", path)
+    state = importer.tail.init("r", path)
     _append(path, f"{2**70},a,b,2\n3,a,b,3\n".encode())
-    assert importer.tail_append("r", path, state) == 1
+    assert importer.tail.append("r", path, state) == 1
     assert [r[0] for r in _rows(env)] == [3]
     assert any(
         m.startswith(f"r.csv 3行目: 列 id の値 {2**70} は SQLite")
@@ -304,11 +304,11 @@ def test_encodings_that_cannot_be_tailed_fall_back_to_full_reads(env):
     importer = _importer(env, encoding="utf-16")
     path = env[3] / "r.csv"
     path.write_text("id,line,note,temp\n1,a,b,1\n", encoding="utf-16")
-    state = importer.init_tail("r", path)
+    state = importer.tail.init("r", path)
     assert state.full_read and state.records == 1
     # 全体を読み直し、既読の行数より後ろだけを取り込む(従来の方式)
     path.write_text("id,line,note,temp\n1,a,b,1\n2,a,b,2\n", encoding="utf-16")
-    assert importer.tail_append("r", path, state) == 1
+    assert importer.tail.append("r", path, state) == 1
     assert state.records == 2
     assert [r[0] for r in _rows(env)] == [2]
 
@@ -317,11 +317,11 @@ def test_full_reads_skip_an_integer_beyond_64_bits_too(env, caplog):
     importer = _importer(env, encoding="utf-16")
     path = env[3] / "r.csv"
     path.write_text("id,line,note,temp\n1,a,b,1\n", encoding="utf-16")
-    state = importer.init_tail("r", path)
+    state = importer.tail.init("r", path)
     path.write_text(
         f"id,line,note,temp\n1,a,b,1\n{2**70},a,b,2\n3,a,b,3\n", encoding="utf-16"
     )
-    assert importer.tail_append("r", path, state) == 1
+    assert importer.tail.append("r", path, state) == 1
     # 読み飛ばした行は既読の行数に数えない(型変換の失敗と同じ)
     assert state.records == 2
     assert [r[0] for r in _rows(env)] == [3]
@@ -365,9 +365,9 @@ def test_watcher_poll_cost_does_not_depend_on_the_file_size(env, monkeypatch):
     watcher = IngestWatcher(importer, interval=1.0, keep=True)
     watcher.setup()
     parsed = []
-    real = importer_mod._parse_complete
+    real = tail_mod._parse_complete
     monkeypatch.setattr(
-        importer_mod,
+        tail_mod,
         "_parse_complete",
         lambda data, cut, text_: parsed.append(len(data)) or real(data, cut, text_),
     )

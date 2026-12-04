@@ -148,7 +148,7 @@ def test_a_broken_saved_position_is_ignored(env):
     importer = CsvImporter(config, registry, db, csv_dir)
     importer.import_all()
     store.set("csv:m", '{"o": "x"}')
-    state, resumed = importer.start_tail("m", path)
+    state, resumed = importer.tail.start("m", path)
     assert not resumed and state.offset == path.stat().st_size
     assert json.loads(store.get("csv:m"))["o"] == state.offset
 

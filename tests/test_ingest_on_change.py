@@ -71,7 +71,7 @@ def test_importer_notifies_after_committed_changes_only(env, monkeypatch):
     assert calls == [1]
     monkeypatch.undo()
     state = TailState()
-    importer.tail_append("t", path, state)  # 1 は既存 → 2 だけ入る
+    importer.tail.append("t", path, state)  # 1 は既存 → 2 だけ入る
     assert calls == [1, 1]
 
 

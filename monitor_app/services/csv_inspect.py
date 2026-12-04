@@ -18,6 +18,7 @@ from .csv_reading import (
     _STRIP_NUL,
     CsvRules,
     _all_blank,
+    _BadRow,
     _CheckedPlan,
     _KeyTracker,
     _MostlyUndecodable,
@@ -27,7 +28,6 @@ from .csv_reading import (
     _read_header,
     _Stats,
 )
-from .csv_tail import _BadRow
 from .rows import HeaderPlan
 from .value_limits import ValueLimits
 
