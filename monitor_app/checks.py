@@ -10,8 +10,8 @@
   SQL の方言の違いがあり得るため SQL の問題は警告にとどめる。
 - **データ**(``data=True``)… CSV の有無・見出しと列の対応・文字コード・列名から
   型を推論した列のデータが数値か(#DX-08)・宣言した型に変換できない値・主キーの
-  重複・DB の列に入らない値・読めない行。取り込み(CsvImporter)と
-  同じ処理で調べる(点検が OK と言った CSV が取り込みで行を落とさない)。
+  重複・DB の列に入らない値・読めない行。取り込みと同じ規則(CsvRules)で
+  調べる(点検が OK と言った CSV が取り込みで行を落とさない)。
 - **接続 URL** … サーバーの起動・取り込みがエンジンを作るときに止まる誤り
   (``postgres://``・入っていないドライバ・解釈できない URL)。説明は CLI のエラーと同じ。
 - **セキュリティ** … API キーなしで LAN に公開している・未知の ``MONITOR_*``
@@ -703,8 +703,8 @@ class _SqlChecker:
 # ---------------------------------------------------------------------------
 # データ(CSV)
 #
-# 見出しと列の対応・文字コード・値の変換は、取り込み(CsvImporter)と同じ処理で調べる
-# (CsvImporter.inspect_file)。点検だけの別の判定を持たないため、点検が OK と言った
+# 見出しと列の対応・文字コード・値の変換は、取り込みと同じ規則(CsvRules)で調べる
+# (csv_inspect.inspect_csv)。点検だけの別の判定を持たないため、点検が OK と言った
 # CSV が取り込みで行を落とすことがない(D7-01, D7-02)。
 # ---------------------------------------------------------------------------
 def _is_utf8_with_non_ascii(path: Path) -> bool:
@@ -770,7 +770,12 @@ class _DataChecker:
                     "MONITOR_CSV_DIR で CSV のフォルダを指定してください",
                 )
             return self.issues
-        importer = self._importer()
+        from .db.registry import TableRegistry
+        from .services.value_limits import declared_limits
+
+        registry = TableRegistry(self.cfg)
+        rules = self._rules()
+        url = self.settings.database_url
         for table, tdef in self.cfg.tables.items():
             path = self.csv_dir / f"{table}.csv"
             if not path.is_file():
@@ -781,33 +786,30 @@ class _DataChecker:
                         f"{path} がないため、テーブル '{table}' には CSV を取り込みません",
                     )
                 continue
-            if importer is not None:
-                self._check_csv(importer, table, tdef, path)
+            if rules is not None:
+                limits = declared_limits(registry.get(table), url) if url else None
+                self._check_csv(rules, limits, table, tdef, path)
         self._check_unmatched()
         return self.issues
 
-    def _importer(self):
-        """取り込みと同じ設定の CsvImporter(文字コード名の誤りがあれば None)。
+    def _rules(self):
+        """取り込みと同じ設定の CSV の読み方(文字コード名の誤りがあれば None)。
 
         文字コード名の誤りは _encoding_issues が報告する(CSV ごとには報告しない)。
         """
-        from .db.registry import TableRegistry
         from .exceptions import CsvEncodingError
-        from .services.importer import CsvImporter
+        from .services.csv_reading import CsvRules
 
-        importer = CsvImporter(
+        rules = CsvRules(
             self.cfg,
-            TableRegistry(self.cfg),
-            None,  # 点検は DB に書き込まない
-            self.csv_dir,
             self.settings.csv_encoding,
             encoding_fallback=self.settings.csv_encoding_fallback,
         )
         try:
-            importer.rules.encoding_candidates()
+            rules.encoding_candidates()
         except CsvEncodingError:
             return None
-        return importer
+        return rules
 
     def _check_sources(self) -> None:
         for name, source in self.cfg.sources.items():
@@ -848,9 +850,10 @@ class _DataChecker:
         if sample and not any(r.get(pk) is not None for r in sample):
             self.issues.append(_reinsert_issue(name, pk))
 
-    def _check_csv(self, importer, table, tdef, path: Path) -> None:
+    def _check_csv(self, rules, limits, table, tdef, path: Path) -> None:
         from .exceptions import CsvEncodingError
         from .services import csv_encoding
+        from .services.csv_inspect import inspect_csv
         from .settings.infer import (
             FULL_SCAN_MAX_BYTES,
             SAMPLE_ROWS,
@@ -871,9 +874,7 @@ class _DataChecker:
                 )
                 return
             limit = SAMPLE_ROWS if path.stat().st_size > FULL_SCAN_MAX_BYTES else None
-            check = importer.inspect_file(
-                table, path, limit=limit, database_url=self.settings.database_url
-            )
+            check = inspect_csv(rules, table, path, limit=limit, limits=limits)
         except CsvEncodingError as exc:
             hint = exc.hint
             if not auto:

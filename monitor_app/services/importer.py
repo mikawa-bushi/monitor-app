@@ -28,7 +28,6 @@ from __future__ import annotations
 import csv
 import logging
 import os
-import re
 import threading
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
@@ -78,8 +77,6 @@ from .csv_reading import (
     _KeyTracker,
     _MostlyUndecodable,
     _numbered_rows,
-    _plan_key,
-    _PlanMismatch,
     _read_header,
     _row_warnings,
     _Stats,
@@ -101,7 +98,7 @@ from .csv_tail import (
     tail_cursor,
 )
 from .rows import HeaderPlan, normalize_name
-from .value_limits import ValueLimits, declared_limits, reflected_limits
+from .value_limits import ValueLimits, reflected_limits
 
 logger = logging.getLogger("monitor_app.importer")
 
@@ -110,8 +107,6 @@ IMPORT_MODES = ("replace", "append", "if-empty")
 
 #: 追記監視の読み取り位置を保存する ``_ingest_state`` のキーの接頭辞。
 TAIL_KEY_PREFIX = "csv:"
-#: 先頭が 0 の数値(int / float として取り込むと 0 が落ちる)。
-_LEADING_ZERO = re.compile(r"[+-]?0[0-9]")
 
 
 def duplicates_message(name: str, count: int) -> str:
@@ -180,42 +175,6 @@ class ImportReport:
     @property
     def total_duplicates(self) -> int:
         return sum(r.duplicates for r in self.results)
-
-
-@dataclass
-class CsvFileCheck:
-    """取り込みと同じ読み方で CSV を 1 つ調べた結果(``monitor-app check --data`` 用)。
-
-    行番号は取り込みの警告と同じ数え方(見出しが 1 行目。空行は数えない)。値の例は
-    (行番号, CSV のセルの値)。
-    """
-
-    table: str
-    path: Path
-    #: 取り込みが使う文字コード(見出しが無いときなどは None)。
-    encoding: str | None = None
-    #: ``auto`` で UTF-8 以外を使う。
-    fallback: bool = False
-    plan: HeaderPlan | None = None
-    #: 取り込まれる行の数。
-    rows: int = 0
-    #: True なら先頭の ``limit`` 行だけを調べた。
-    sampled: bool = False
-    #: 列 → 宣言した型に変換できない最初の値。
-    failures: dict[str, tuple[int, str]] = field(default_factory=dict)
-    #: int / float の列 → 先頭の 0 が落ちる最初の値(``007`` など)。
-    leading_zeros: dict[str, tuple[int, str]] = field(default_factory=dict)
-    #: 列 → DB の列に入らない最初の値と理由(D3-06)。
-    too_large: dict[str, tuple[int, str]] = field(default_factory=dict)
-    #: 列名から str と推論した列のうち、値がすべて数値の列 → 勧める型(DX-08)。
-    numeric: dict[str, str] = field(default_factory=dict)
-    #: CSV の中で重複した主キー(値, 最初の行, 重複した行)。
-    duplicate_key: tuple[Any, int, int] | None = None
-    #: 文字コードとして読めないバイトを含む行 / CSV として読めない行の行番号。
-    undecodable: list[int] = field(default_factory=list)
-    unparsable: list[int] = field(default_factory=list)
-    #: 値がすべて空のため取り込まれない行の数。
-    blank: int = 0
 
 
 class _NoValidRows(Exception):
@@ -516,137 +475,6 @@ class CsvImporter:
         """有効行数のみ返す。"""
         rows, _skipped, _warnings = self.read_rows(table_name, csv_path)
         return len(rows)
-
-    # ------------------------------------------------------------------
-    # 点検(取り込みと同じ読み方で、書き込まずに調べる — D7-01, D7-02)
-    # ------------------------------------------------------------------
-    def inspect_file(
-        self,
-        table_name: str,
-        csv_path: Path,
-        *,
-        limit: int | None = None,
-        database_url: str | None = None,
-    ) -> CsvFileCheck:
-        """CSV を取り込みと同じ規則(文字コードの判別・見出しの対応・値の変換・読めない
-        行の扱い)で読み、取り込んだらどうなるかを調べる(DB には書き込まない)。
-
-        ``limit`` は調べるデータ行の上限(大きなファイル用)。``database_url`` を渡すと、
-        その DB の列に入らない値(D3-06)も調べる。読めない CSV は
-        :class:`CsvEncodingError`。
-        """
-        path = Path(csv_path)
-        encodings, header = self.rules.sniff(path)
-        check = CsvFileCheck(table=table_name, path=path)
-        if header is None:
-            return check
-        plan = self.rules.converter(table_name).header_plan(header)
-        limits = (
-            declared_limits(self.registry.get(table_name), database_url)
-            if database_url
-            else None
-        )
-
-        def attempt(encoding: str, expect: HeaderPlan | None, lossy: bool):
-            result = CsvFileCheck(table=table_name, path=path, encoding=encoding)
-            stats = _Stats()
-            self._inspect_rows(result, stats, expect, lossy, limit, limits)
-            if lossy and stats.good <= stats.bad:
-                raise _MostlyUndecodable()
-            return result
-
-        check = self.rules.read_with_fallback(path, encodings, plan, attempt)
-        check.fallback = self.rules.is_fallback(check.encoding or "utf-8")
-        return check
-
-    def _inspect_rows(
-        self,
-        check: CsvFileCheck,
-        stats: _Stats,
-        expect: HeaderPlan | None,
-        lossy: bool,
-        limit: int | None,
-        limits: ValueLimits | None,
-    ) -> None:
-        """:meth:`inspect_file` の 1 回分の読み取り(``check`` に結果を書く)。"""
-        encoding = check.encoding or "utf-8"
-        table = check.table
-        tdef = self.config.tables[table]
-        errors = "surrogateescape" if lossy else "strict"
-        with check.path.open(newline="", encoding=encoding, errors=errors) as fh:
-            reader = csv.reader(map(_STRIP_NUL, fh))
-            header = _read_header(reader, check.path)
-            if header is None:
-                return
-            plan = self.rules.converter(table).header_plan(header)
-            if expect is not None and _plan_key(plan) != _plan_key(expect):
-                raise _PlanMismatch()
-            check.plan = plan
-            convert = _CheckedPlan(plan, encoding, stats if lossy else None).convert
-            hint = self.rules.new_hint(table, quiet=True)
-            numeric_cells = [
-                (idx, col)
-                for idx, col, _conv in plan.cells
-                if tdef.column_type(col) in ("int", "float")
-            ]
-            pk = tdef.primary_key
-            keys = _KeyTracker()
-            for line, raw in _numbered_rows(reader):
-                if limit is not None and check.rows >= limit:
-                    check.sampled = True
-                    break
-                try:
-                    record = convert(raw)
-                except CoercionError:
-                    self._note_failure(check, plan, line, raw, encoding)
-                    continue
-                if not record or _all_blank(record):
-                    check.blank += 1
-                    continue
-                if limits is not None:
-                    for col, value in record.items():
-                        reason = limits.violation(col, value)
-                        if reason is not None and col not in check.too_large:
-                            check.too_large[col] = (line, reason)
-                for idx, col in numeric_cells:
-                    if col in check.leading_zeros or idx >= len(raw):
-                        continue
-                    value = raw[idx].strip()
-                    if value[:1] in ("0", "+", "-") and _LEADING_ZERO.match(value):
-                        check.leading_zeros[col] = (line, value)
-                key = record.get(pk)
-                if key is not None and check.duplicate_key is None:
-                    first = keys.first_line(key, line)
-                    if first is not None:
-                        check.duplicate_key = (key, first, line)
-                if hint is not None and hint.active:
-                    hint.observe(record)
-                check.rows += 1
-        if hint is not None:
-            check.numeric = dict(hint.finish())
-
-    def _note_failure(
-        self,
-        check: CsvFileCheck,
-        plan: HeaderPlan,
-        line: int,
-        raw: Sequence[str],
-        encoding: str,
-    ) -> None:
-        """変換できなかった行の、どの列のどの値が原因かを記録する。"""
-        if type(raw) is _BadRow:
-            check.unparsable.append(line)
-            return
-        if any(csv_encoding.has_escaped(cell) for cell in raw):
-            check.undecodable.append(line)
-            return
-        for idx, col, conv in plan.cells:
-            if col in check.failures or idx >= len(raw):
-                continue
-            try:
-                conv(raw[idx])
-            except CoercionError:
-                check.failures[col] = (line, raw[idx].strip())
 
     # ------------------------------------------------------------------
     # 追記監視(バイト位置から完全な行だけを読む — PERF-05, PERF-06)
