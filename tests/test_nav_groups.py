@@ -1,14 +1,9 @@
-"""ナビゲーション用グループ(pages._nav_groups)の chart 絞り込みのテスト。
-
-``_nav_groups_filtered`` は後方互換の別名として残り、同じ結果を返す。
-"""
+"""ナビゲーション用グループ(pages._nav_groups)の chart 絞り込みのテスト。"""
 
 from __future__ import annotations
 
-import pytest
-
 from monitor_app import ChartDef, MonitorConfig, ViewDef
-from monitor_app.api.routers.pages import _nav_groups, _nav_groups_filtered
+from monitor_app.api.routers.pages import _nav_groups
 
 
 def _config() -> MonitorConfig:
@@ -67,10 +62,3 @@ def test_no_named_group_after_filtering_returns_single_unnamed_group():
     assert _nav_groups(cfg, chart=False) == [
         {"group": "", "views": [{"name": "b", "title": "b"}]}
     ]
-
-
-@pytest.mark.parametrize("chart", [None, True, False])
-def test_filtered_alias_matches(chart):
-    assert _nav_groups_filtered(_config(), chart=chart) == _nav_groups(
-        _config(), chart=chart
-    )

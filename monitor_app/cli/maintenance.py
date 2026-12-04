@@ -16,15 +16,14 @@ import typer
 
 from ._common import (
     CONFIG_HELP,
-    StopRequested,
     check_relative_paths,
     fail,
     load_project,
     load_settings,
     open_database,
     resolve_config,
-    stop_signals,
 )
+from ._signals import StopRequested, stop_signals
 
 if TYPE_CHECKING:
     from sqlalchemy.engine import URL

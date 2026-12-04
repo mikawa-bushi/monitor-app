@@ -9,9 +9,8 @@
 - データベースとテーブル定義を開く
 
 エラーの短い表示と :class:`MonitorGroup` は :mod:`._errors`、停止のシグナルの扱い
-(:func:`stop_signals`)は :mod:`._signals` にあり、ここからも同じ名前で import できる
-(従来の import 先を保つ)。SQLAlchemy などの重いモジュールは必要になった時点で
-import し、``--help`` や ``check`` の起動を軽く保つ。
+(:func:`stop_signals`)は :mod:`._signals` にある。SQLAlchemy などの重いモジュールは
+必要になった時点で import し、``--help`` や ``check`` の起動を軽く保つ。
 """
 
 from __future__ import annotations
@@ -29,36 +28,7 @@ import typer
 from .. import logging_conf
 from ..settings.loader import ConfigError, load_config, resolve_config_path
 from ..settings.runtime import AppSettings, load_app_settings, same_path
-
-# エラーの短い表示・停止のシグナルは別のモジュールに分けた。従来どおり
-# ``monitor_app.cli._common`` から import できるよう、同じ名前で公開する。
-from ._errors import (  # noqa: F401
-    _DB_DRIVER_HINT,
-    _DB_DRIVER_MODULES,
-    _DB_URL_EXAMPLES,
-    _DB_URL_HINT,
-    _DB_URL_HINT_PG8000,
-    _SETTINGS_HINT,
-    _SQLITE_PATH_ATTR,
-    _SQLITE_PERMISSION_HINT,
-    DEBUG_HINT,
-    SELF_MANAGED_SIGNAL_COMMANDS,
-    MonitorGroup,
-    _db_detail,
-    _db_hint,
-    _db_url_hint,
-    _echo_error,
-    _is_db_driver_module,
-    _is_sqlite_error,
-    _is_utf8,
-    _sqlite_hint,
-    debug_enabled,
-    explain_error,
-    is_address_in_use,
-    make_streams_safe,
-    remember_sqlite_path,
-)
-from ._signals import StopRequested, stop_signals  # noqa: F401
+from ._errors import _echo_error, remember_sqlite_path
 
 if TYPE_CHECKING:
     from ..db.engine import Database

@@ -16,7 +16,7 @@ import monitor_app
 from monitor_app import main as main_mod
 from monitor_app.cli import app
 from monitor_app.cli import server as server_mod
-from monitor_app.cli._common import stop_signals
+from monitor_app.cli._signals import stop_signals
 from monitor_app.cli.server import describe_database_url, is_loopback, lan_urls
 from monitor_app.logging_conf import build_logging_config
 

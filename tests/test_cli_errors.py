@@ -25,7 +25,8 @@ from typer.testing import CliRunner
 import monitor_app.cli
 from monitor_app import __version__
 from monitor_app.cli import app
-from monitor_app.cli._common import DEBUG_HINT, MISSING_CONFIG_HINT, make_streams_safe
+from monitor_app.cli._common import MISSING_CONFIG_HINT
+from monitor_app.cli._errors import DEBUG_HINT, make_streams_safe
 from monitor_app.cli.server import ensure_port_available
 from monitor_app.settings.loader import ConfigError
 

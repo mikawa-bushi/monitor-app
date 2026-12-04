@@ -187,7 +187,7 @@ def test_missing_database_driver_is_reported_briefly(tmp_path, monkeypatch):
 
 
 def test_other_missing_modules_are_not_hidden():
-    from monitor_app.cli._common import explain_error
+    from monitor_app.cli._errors import explain_error
 
     exc = ModuleNotFoundError("No module named 'foo'", name="foo")
     assert explain_error(exc) is None

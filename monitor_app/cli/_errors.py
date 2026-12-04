@@ -6,8 +6,8 @@
 - UTF-8 以外の出力先でも表示で落ちないようにする :func:`make_streams_safe`
 - 1 回で終わるコマンドの実行中は停止のシグナルで中断できる :class:`MonitorGroup`
 
-:mod:`monitor_app.cli._common` からも同じ名前で import できる。SQLAlchemy などの重い
-モジュールは例外が起きたときだけ import する(CLI の起動を軽く保つ)。
+SQLAlchemy などの重いモジュールは例外が起きたときだけ import する(CLI の起動を
+軽く保つ)。
 """
 
 from __future__ import annotations
@@ -24,14 +24,7 @@ import typer
 from typer.core import TyperGroup
 
 from ..settings.loader import ConfigError
-from ..settings.runtime import (  # noqa: F401 - _DB_* などは従来の import 先(cli._common)のため
-    _DB_DRIVER_HINT,
-    _DB_DRIVER_MODULES,
-    _DB_URL_EXAMPLES,
-    _DB_URL_HINT,
-    _DB_URL_HINT_PG8000,
-    _db_url_hint,
-    _is_db_driver_module,
+from ..settings.runtime import (
     database_url_error,
     settings_error_message,
 )
