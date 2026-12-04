@@ -188,6 +188,26 @@ def test_too_long_string_is_a_422_json_error(server_url):
         assert "INSERT" not in body["message"]  # SQL を漏らさない
 
 
+def test_an_integer_outside_the_column_is_a_422_naming_the_column(server_url):
+    """API も取り込みと同じ列の制限で断る(値と列名を示す)。"""
+    config = MonitorConfig(
+        tables={"u": TableDef(columns={"id": "int", "n": "int"}, primary_key="id")}
+    )
+    client = TestClient(
+        create_app(config, _settings(server_url)), raise_server_exceptions=False
+    )
+    # 主キーは INTEGER(32 ビット)、それ以外の整数列は BIGINT(64 ビット)
+    for res, column, value in (
+        (client.post("/api/ingest/u", json={"id": 2**31, "n": 1}), "id", 2**31),
+        (client.post("/api/tables/u", json={"n": 2**63}), "n", 2**63),
+    ):
+        assert res.status_code == 422, res.text
+        body = res.json()["detail"]
+        assert body["code"] == "INVALID_PAYLOAD"
+        assert f"列 {column} の値 {value} は" in body["message"]
+    assert _count(server_url, "u") == 0
+
+
 def test_deleting_a_referenced_row_is_a_409(project, server_url):
     assert _cli("import-csv").exit_code == 0
     client = TestClient(
