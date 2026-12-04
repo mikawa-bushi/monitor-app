@@ -30,6 +30,9 @@ dependencies = [
     # fastapi <0.133 は starlette を <1.0 に固定しており、starlette の脆弱性修正
     # (>=1.3.1) と両立しない。0.133 で starlette の上限が外れた
     "fastapi>=0.133,<1.0",
+    # fastapi が使う。1.46.0 は fastapi の get_logger の呼び方と合わず、すべてのリクエストが
+    # TypeError で失敗する(2026-12-04 公開)。1.45.2 未満には CVE-2026-126360 がある
+    "opentelemetry-api>=1.45.2,<1.46",
     # 0.47 未満は SSE 接続中に SIGTERM で停止できない(sse-starlette の
     # handle_exit パッチが間に合わない)。0.47 以降は即時に停止する。
     # [standard](uvloop・httptools など)は依存を減らすため付けない。利用者が同じ環境に
