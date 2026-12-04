@@ -155,10 +155,6 @@ def _url(host: str, port: int) -> str:
     return f"http://{host}:{port}/"
 
 
-def _in_container() -> bool:
-    return os.path.exists("/.dockerenv") or os.path.exists("/run/.containerenv")
-
-
 def _primary_ip() -> str | None:
     """LAN 側の IP アドレス(既定の経路のもの)。分からなければ None。
 
@@ -185,14 +181,9 @@ def lan_urls(host: str, port: int) -> list[str]:
 
 
 def access_hint(host: str, port: int) -> str | None:
-    """ほかの PC から開くときの案内(LAN の URL・コンテナの案内)。ループバックなら None。"""
+    """ほかの PC から開くときの案内(LAN の URL)。ループバックなら None。"""
     if is_loopback(host):
         return None
-    if _in_container():
-        return (
-            "コンテナの外からは http://<ホストの IP アドレスまたは名前>:<公開したポート>/"
-            " で開けます"
-        )
     urls = lan_urls(host, port)
     if not urls:
         return None

@@ -37,7 +37,6 @@ def project(tmp_path, monkeypatch, runner) -> Path:
     proj = tmp_path / "proj"
     monkeypatch.chdir(proj)
     monkeypatch.setenv("MONITOR_CONFIG_PATH", "")  # runserver が書き換える値の後始末
-    monkeypatch.setattr(server_mod, "_in_container", lambda: False)
     return proj
 
 
@@ -135,13 +134,6 @@ def test_public_bind_with_api_key_only_shows_lan_urls(project, runner, calls):
     assert "【注意】" not in result.output
     assert "ほかの PC からは" in result.output
     assert SECRET not in result.output
-
-
-def test_container_hint_replaces_lan_urls(project, runner, calls, monkeypatch):
-    monkeypatch.setattr(server_mod, "_in_container", lambda: True)
-    result = _run(runner, "--host", "0.0.0.0", env={"MONITOR_API_KEY": "k"})
-    assert "コンテナの外からは" in result.output
-    assert "ほかの PC からは" not in result.output
 
 
 def test_root_path_is_mentioned(project, runner, calls):
