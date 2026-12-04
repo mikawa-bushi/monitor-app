@@ -131,6 +131,28 @@ def test_replace_twice_and_mixed_modes_with_enforced_foreign_keys(env):
         assert _counts(db) == {"users": 2, "products": 2, "orders": 3}
 
 
+@pytest.mark.parametrize("mode", ["replace", "append", "if-empty"])
+def test_an_integer_beyond_64_bits_skips_only_its_row(env, mode):
+    """SQLite の整数に入らない値の行だけを、行番号と列名つきの警告を残して読み飛ばす。"""
+    config, registry, db, csv_dir = env
+    huge = 2**70
+    (csv_dir / "orders.csv").write_text(
+        f"id,user_id,product_id,amount\n1,1,1,2\n2,{huge},2,1\n{huge},2,2,1\n3,1,2,5\n",
+        encoding="utf-8",
+    )
+    report = CsvImporter(config, registry, db, csv_dir).import_all(mode=mode)
+    orders = next(r for r in report.results if r.table == "orders")
+    assert (orders.inserted, orders.skipped) == (2, 2)
+    assert orders.warnings[0].startswith(
+        f"orders.csv 3行目: 列 user_id の値 {huge} は SQLite"
+    )
+    assert orders.warnings[1].startswith(
+        f"orders.csv 4行目: 列 id の値 {huge} は SQLite"
+    )
+    assert _rows(db, "SELECT id FROM orders ORDER BY id") == [(1,), (3,)]
+    assert _counts(db) == {"users": 2, "products": 2, "orders": 2}
+
+
 def test_mode_arguments_are_validated(env):
     config, registry, db, csv_dir = env
     importer = CsvImporter(config, registry, db, csv_dir)
@@ -372,3 +394,16 @@ def test_import_csv_keep_reports_skipped_duplicates(tmp_path, monkeypatch):
     result = runner.invoke(cli_app, ["import-csv", "--keep"])
     assert result.exit_code == 0, result.output
     assert "主キーが既にある 5 行を読み飛ばしました(追記)" in result.output
+
+
+def test_import_csv_reports_a_row_with_an_integer_beyond_64_bits(tmp_path, monkeypatch):
+    runner = CliRunner()
+    monkeypatch.chdir(tmp_path)
+    assert runner.invoke(cli_app, ["startproject", "proj"]).exit_code == 0
+    monkeypatch.chdir(tmp_path / "proj")
+    with open("csv/orders.csv", "a", encoding="utf-8") as fh:
+        fh.write(f"6,{2**70},1,3\n7,1,1,3\n")
+    result = runner.invoke(cli_app, ["import-csv"])
+    assert result.exit_code == 0, result.output
+    assert "orders: 6 行 (skip 1)" in result.output
+    assert f"orders.csv 7行目: 列 user_id の値 {2**70} は SQLite" in result.output

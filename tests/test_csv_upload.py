@@ -66,6 +66,21 @@ def test_append_imports_rows_and_refreshes_views():
     assert [r["temp"] for r in _rows(client)] == [20.5, 21.0, 22.0]
 
 
+@pytest.mark.parametrize("mode", ["append", "replace"])
+def test_an_integer_beyond_64_bits_skips_its_row_and_is_reported(mode):
+    client = TestClient(_app(), raise_server_exceptions=False)
+    content = f"id,name\n1,A\n{2**70},B\n3,C\n".encode()
+    res = _upload(client, "lines", content, mode=mode)
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert (body["inserted"], body["skipped"]) == (2, 1)
+    assert body["warnings"][0].startswith(
+        f"data.csv 3行目: 列 id の値 {2**70} は SQLite"
+    )
+    rows = client.get("/api/tables/lines").json()["data"]
+    assert [r["id"] for r in rows] == [1, 3]
+
+
 def test_replace_swaps_all_rows():
     client = TestClient(_app())
     _upload(client, "lines", b"id,name\n1,A\n2,B\n")

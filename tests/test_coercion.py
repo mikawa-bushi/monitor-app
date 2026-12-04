@@ -66,6 +66,32 @@ def test_float_invalid_raises(value):
 
 
 # ---------------------------------------------------------------------------
+# 型に対して大きすぎる数値
+# ---------------------------------------------------------------------------
+def test_int_keeps_integers_of_any_size():
+    # DB の列に入るかどうかは変換ではなく services/value_limits が決める
+    assert coerce(2**70, "int") == 2**70
+    assert coerce(str(2**70), "int") == 2**70
+
+
+@pytest.mark.parametrize("value", ["1e400", 10**400])
+def test_float_overflow_becomes_none(value):
+    # 桁あふれした値は inf と同じく欠損値にする
+    assert coerce(value, "float") is None
+
+
+def test_float_and_str_take_a_huge_integer():
+    assert coerce(2**70, "float") == float(2**70)
+    assert coerce(2**70, "str") == str(2**70)
+
+
+@pytest.mark.parametrize("logical", ["bool", "date", "datetime"])
+def test_a_huge_integer_is_not_a_bool_or_a_date(logical):
+    with pytest.raises(CoercionError):
+        coerce(2**70, logical)
+
+
+# ---------------------------------------------------------------------------
 # bool
 # ---------------------------------------------------------------------------
 @pytest.mark.parametrize("value", ["1", "true", "TRUE", "Yes", "y", "t", "on", " on "])
