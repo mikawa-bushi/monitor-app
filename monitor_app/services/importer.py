@@ -25,19 +25,14 @@ pandas の ``to_sql(if_exists="replace")`` のようにデータ側の推論で�
 
 from __future__ import annotations
 
-import codecs
 import csv
-import difflib
 import logging
 import os
 import re
 import threading
-from array import array
-from bisect import bisect_left
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from itertools import islice
-from operator import methodcaller
 from pathlib import Path
 from typing import Any
 
@@ -64,14 +59,32 @@ from ..db.registry import TableRegistry
 from ..exceptions import (
     ConflictError,
     CsvEncodingError,
-    CsvFormatError,
     InvalidPayloadError,
     MonitorAppError,
 )
 from ..settings.declarative import MonitorConfig
-from ..settings.infer import numeric_kind
 from . import csv_encoding
 from .coercion import CoercionError
+from .csv_reading import (
+    _SNIFF_BYTES,
+    _STRIP_NUL,
+    IN_RESULT,
+    CsvRules,
+    _all_blank,
+    _blank_message,
+    _CheckedPlan,
+    _convert_rows,
+    _did_you_mean,
+    _KeyTracker,
+    _MostlyUndecodable,
+    _numbered_rows,
+    _plan_key,
+    _PlanMismatch,
+    _read_header,
+    _row_warnings,
+    _Stats,
+    _undecodable_message,
+)
 from .csv_tail import (
     _TAIL_BLOCK,
     _WINDOW,
@@ -82,13 +95,12 @@ from .csv_tail import (
     _parse_complete,
     _parse_complete_safe,
     _read_at,
-    _unparsable_message,
     _whole_lines,
     parse_tail_cursor,
     restore_windows,
     tail_cursor,
 )
-from .rows import HeaderPlan, RowConverter, normalize_name
+from .rows import HeaderPlan, normalize_name
 from .value_limits import ValueLimits, declared_limits, reflected_limits
 
 logger = logging.getLogger("monitor_app.importer")
@@ -96,23 +108,10 @@ logger = logging.getLogger("monitor_app.importer")
 #: 取り込みモード(:meth:`CsvImporter.import_all` の ``mode``)。
 IMPORT_MODES = ("replace", "append", "if-empty")
 
-#: 文字コードの判別に読むファイル先頭のバイト数。
-_SNIFF_BYTES = 64 * 1024
-#: 列名から str と推論した列が数値ばかりか(DX-08)を確かめる値の数(列ごと)。
-_TYPE_HINT_SAMPLE = 10_000
-#: 取り込み警告に並べる行番号の最大数。
-_MAX_LISTED_LINES = 10
-#: 警告に載せる型変換のエラー文の最大の長さ(長い値をそのまま並べない — D3-09)。
-_MAX_MESSAGE = 200
-#: 行から NUL を取り除く(電源断で 0 埋めになった部分。行の区切りは変わらない)。
-_STRIP_NUL = methodcaller("replace", "\x00", "")
 #: 追記監視の読み取り位置を保存する ``_ingest_state`` のキーの接頭辞。
 TAIL_KEY_PREFIX = "csv:"
 #: 先頭が 0 の数値(int / float として取り込むと 0 が落ちる)。
 _LEADING_ZERO = re.compile(r"[+-]?0[0-9]")
-#: 取り込み結果(TableImportResult・ImportReport)にも同じ内容が入るログの印。
-#: ``import-csv`` は結果の一覧に表示するため、このログを出さない(D5-06)。
-IN_RESULT = {"monitor_in_result": True}
 
 
 def duplicates_message(name: str, count: int) -> str:
@@ -227,15 +226,6 @@ class _NoValidRows(Exception):
         self.source = source
 
 
-class _PlanMismatch(Exception):
-    """別の文字コードで読み直したらヘッダの対応が変わった(その文字コードは使わない)。"""
-
-
-class _MostlyUndecodable(Exception):
-    """読めない行を飛ばして読んだが、読めた ASCII 以外の行の方が多くなかった
-    (その文字コードのファイルではない)。"""
-
-
 class _SourceDbError(Exception):
     """1 つの CSV を書き込む途中で DB がエラーを返した(どの CSV の何行目付近かを持つ)。"""
 
@@ -254,54 +244,6 @@ class _SourceDbError(Exception):
         self.lossy = lossy
         #: エラーまでに渡した行の数(書き込みの途中でなければ None)。
         self.produced = produced
-
-
-class _CheckedPlan:
-    """読めなかった行を、型変換の失敗(行番号つきの警告を残して読み飛ばす)にする変換。
-
-    ``stats`` を渡すと、セルの中の読めないバイト(``surrogateescape`` の代用文字)も
-    調べ、読めた ASCII 以外の行・読めなかった行を数える(読めない行だけを飛ばして読む
-    ときだけ使う。ふだんの取り込みには挟まない)。
-    """
-
-    def __init__(self, plan: Any, encoding: str, stats: _Stats | None = None) -> None:
-        self._convert = plan.convert
-        self._stats = stats
-        self._message = _undecodable_message(encoding)
-
-    def convert(self, raw: Sequence[str]) -> dict[str, Any]:
-        if type(raw) is _BadRow:
-            raise CoercionError(raw.message)
-        stats = self._stats
-        if stats is not None:
-            non_ascii = False
-            for cell in raw:
-                if not cell.isascii():
-                    if csv_encoding.has_escaped(cell):
-                        stats.bad += 1
-                        raise CoercionError(self._message)
-                    non_ascii = True
-            if non_ascii:
-                stats.good += 1
-        return self._convert(raw)
-
-
-@dataclass
-class _Stats:
-    """1 回の読み取りの集計(スキップ数・警告・行番号)。"""
-
-    skipped: int = 0
-    rows: int = 0
-    warnings: list[str] = field(default_factory=list)
-    blank_lines: list[int] = field(default_factory=list)
-    #: 直前に読んだ行の行番号(ヘッダが 1 行目。空行は数えない)。
-    line: int = 1
-    hint: _NumericHint | None = None
-    #: 読めない行を飛ばして読んだときの、読めた ASCII 以外の行 / 読めなかった行の数。
-    good: int = 0
-    bad: int = 0
-    #: すべての行を書き込み終えた(DB のエラーが行の書き込み中か後かを見分ける)。
-    written: bool = False
 
 
 @dataclass
@@ -331,86 +273,6 @@ class _Source:
         return self.path.name
 
 
-class _KeyTracker:
-    """CSV の中で重複した主キーを探す(重複したら最初の行番号を返す)。
-
-    昇順に並んだ整数の主キー(よくある CSV)は 8 バイト整数の配列で覚え、並びが崩れた
-    分だけを辞書で覚える(大きな CSV でもメモリを使いすぎない)。
-    """
-
-    _LIMIT = 2**63
-
-    def __init__(self) -> None:
-        self.keys = array("q")
-        self.lines = array("q")
-        self.others: dict[Any, int] = {}
-
-    def first_line(self, key: Any, line: int) -> int | None:
-        """``key`` が既に出ていればその行番号、初めてなら覚えて None。"""
-        keys = self.keys
-        if type(key) is int and -self._LIMIT <= key < self._LIMIT:
-            if not keys or key > keys[-1]:
-                # 覚えたどの主キーより大きい(並びが崩れた分もそれより小さい)
-                keys.append(key)
-                self.lines.append(line)
-                return None
-            i = bisect_left(keys, key)
-            if i < len(keys) and keys[i] == key:
-                return self.lines[i]
-        first = self.others.setdefault(key, line)
-        return first if first != line else None
-
-
-class _NumericHint:
-    """列名から str と推論した列の値が数値ばかりかを見る(DX-08)。
-
-    列ごとに空でない値を最大 ``limit`` 個まで調べ、数値でない値が 1 つでもあれば
-    その列は対象から外す(先頭の数行で外れるため、通常は負荷にならない)。数値かどうかは
-    ``serve`` の推論・``check`` と同じ判定(:func:`~monitor_app.settings.infer.numeric_kind`。
-    先頭が 0 の ``007`` や 2**53 を超える長い番号は数値にしない — D7-03)。
-    """
-
-    def __init__(self, columns: Sequence[str], limit: int = _TYPE_HINT_SAMPLE) -> None:
-        #: 列 → [数値の個数, すべて整数か]
-        self.pending: dict[str, list[Any]] = {col: [0, True] for col in columns}
-        self.numeric: dict[str, str] = {}
-        self.limit = limit
-        self.active = bool(self.pending)
-
-    def observe(self, record: dict[str, Any]) -> None:
-        decided: list[tuple[str, bool]] = []
-        for col, state in self.pending.items():
-            value = record.get(col)
-            if value is None or type(value) is not str:
-                continue
-            text = value.strip()
-            if not text:
-                continue
-            kind = numeric_kind(text)
-            if kind is None:
-                decided.append((col, False))
-                continue
-            state[0] += 1
-            if state[1] and kind != "int":
-                state[1] = False
-            if state[0] >= self.limit:
-                decided.append((col, True))
-        for col, numeric in decided:
-            _count, integral = self.pending.pop(col)
-            if numeric:
-                self.numeric[col] = "int" if integral else "float"
-        self.active = bool(self.pending)
-
-    def finish(self) -> dict[str, str]:
-        """空でない値がすべて数値だった列 → 勧める型(int / float)。"""
-        for col, (count, integral) in self.pending.items():
-            if count:
-                self.numeric[col] = "int" if integral else "float"
-        self.pending = {}
-        self.active = False
-        return self.numeric
-
-
 def _resolve_mode(keep: bool, mode: str | None) -> str:
     if mode is None:
         return "append" if keep else "replace"
@@ -430,36 +292,12 @@ def _same_file(a: Path, b: Path) -> bool:
         return False
 
 
-def _line_list(lines: Sequence[int]) -> str:
-    """``3, 4, 6 行目`` / ``3, 4, …, 12 行目ほか 15 行`` の形の行番号の並び。"""
-    shown = ", ".join(str(n) for n in lines[:_MAX_LISTED_LINES]) + " 行目"
-    if len(lines) > _MAX_LISTED_LINES:
-        shown += f"ほか {len(lines) - _MAX_LISTED_LINES} 行"
-    return shown
-
-
-def _clip(message: str, limit: int = _MAX_MESSAGE) -> str:
-    """長いエラー文の真ん中を省く(長い値を警告にそのまま並べない — D3-09)。"""
-    if len(message) <= limit:
-        return message
-    half = limit // 2
-    return message[:half] + " … " + message[-half:]
-
-
-def _undecodable_message(encoding: str) -> str:
-    return (
-        f"文字コード {csv_encoding.label(encoding)} として読めないバイトを含むため、"
-        "この行は取り込みません"
-    )
-
-
 class CsvImporter:
     """csv/ フォルダの CSV をテーブルへ取り込む。
 
-    ``encoding`` は ``"auto"``(既定。UTF-8 で読み、読めなければ ``encoding_fallback``
-    の文字コードを順に試す)か、``"utf-8-sig"`` / ``"cp932"`` などの固定の文字コード。
-    ``on_change`` はデータが変わる書き込みを確定した後に呼ぶ(ビューのキャッシュを
-    捨てるなど)。
+    ``encoding`` と ``encoding_fallback`` は CSV の読み方
+    (:class:`~monitor_app.services.csv_reading.CsvRules`)の文字コード。``on_change`` は
+    データが変わる書き込みを確定した後に呼ぶ(ビューのキャッシュを捨てるなど)。
     """
 
     def __init__(
@@ -477,14 +315,8 @@ class CsvImporter:
         self.registry = registry
         self.db = db
         self.csv_dir = Path(csv_dir)
-        self.encoding = encoding
-        self.encoding_fallback: list[str] = csv_encoding.split_encodings(
-            encoding_fallback
-        )
+        self.rules = CsvRules(config, encoding, encoding_fallback=encoding_fallback)
         self.on_change = on_change
-        self._converters: dict[str, RowConverter] = {}
-        #: 一度だけ出す警告の記録(文字コードの判別、DX-08 の型の推奨)。
-        self._warned: set = set()
         #: テーブル → DB の列の制限(DB の列の型から 1 度だけ作る)。
         self._limits: dict[str, ValueLimits | None] = {}
         self._tail_store = None
@@ -630,14 +462,13 @@ class CsvImporter:
         警告に積む。DB の列に入らない値の行も同じ(取り込みと同じ行を数える)。
         """
         path = Path(csv_path)
-        src = _Source(table_name, path, TableImportResult(table=table_name))
-        src.encodings, _header = self._sniff(path)
+        encodings, _header = self.rules.sniff(path)
         with self.db.connect() as conn:
             limits = self._value_limits(conn, table_name)
 
         def attempt(encoding: str, _expect: HeaderPlan | None, lossy: bool):
             stats = _Stats()
-            records = self._records(
+            records = self.rules.records(
                 table_name, path, encoding, stats, lossy=lossy, limits=limits
             )
             try:
@@ -648,8 +479,8 @@ class CsvImporter:
                 raise _MostlyUndecodable()
             return rows, stats
 
-        rows, stats = self._read_with_fallback(src, attempt)
-        return rows, stats.skipped, self._row_warnings(path, stats)
+        rows, stats = self.rules.read_with_fallback(path, encodings, None, attempt)
+        return rows, stats.skipped, _row_warnings(path, stats)
 
     def append_since(
         self, table_name: str, csv_path: Path, *, start_row: int
@@ -705,12 +536,11 @@ class CsvImporter:
         :class:`CsvEncodingError`。
         """
         path = Path(csv_path)
-        src = _Source(table_name, path, TableImportResult(table=table_name))
-        src.encodings, header = self._sniff(path)
+        encodings, header = self.rules.sniff(path)
         check = CsvFileCheck(table=table_name, path=path)
         if header is None:
             return check
-        src.plan = self._converter(table_name).header_plan(header)
+        plan = self.rules.converter(table_name).header_plan(header)
         limits = (
             declared_limits(self.registry.get(table_name), database_url)
             if database_url
@@ -725,8 +555,8 @@ class CsvImporter:
                 raise _MostlyUndecodable()
             return result
 
-        check = self._read_with_fallback(src, attempt)
-        check.fallback = self._is_fallback(check.encoding or "utf-8")
+        check = self.rules.read_with_fallback(path, encodings, plan, attempt)
+        check.fallback = self.rules.is_fallback(check.encoding or "utf-8")
         return check
 
     def _inspect_rows(
@@ -745,15 +575,15 @@ class CsvImporter:
         errors = "surrogateescape" if lossy else "strict"
         with check.path.open(newline="", encoding=encoding, errors=errors) as fh:
             reader = csv.reader(map(_STRIP_NUL, fh))
-            header = self._read_header(reader, check.path)
+            header = _read_header(reader, check.path)
             if header is None:
                 return
-            plan = self._converter(table).header_plan(header)
+            plan = self.rules.converter(table).header_plan(header)
             if expect is not None and _plan_key(plan) != _plan_key(expect):
                 raise _PlanMismatch()
             check.plan = plan
             convert = _CheckedPlan(plan, encoding, stats if lossy else None).convert
-            hint = self._new_hint(table, quiet=True)
+            hint = self.rules.new_hint(table, quiet=True)
             numeric_cells = [
                 (idx, col)
                 for idx, col, _conv in plan.cells
@@ -883,8 +713,8 @@ class CsvImporter:
             return
         current = state.encoding or csv_encoding.UTF8_FIRST
         chain = {csv_encoding.codec_name(current): current}
-        if self._auto:
-            for encoding in self.encoding_candidates():
+        if self.rules.auto:
+            for encoding in self.rules.encoding_candidates():
                 chain.setdefault(csv_encoding.codec_name(encoding), encoding)
         for encoding in chain.values():
             evidence = csv_encoding.line_evidence(sample, encoding)
@@ -1045,7 +875,7 @@ class CsvImporter:
             if st.st_size <= state.offset:
                 return 0
             work = replace(state)
-            stats = _Stats(line=1 + work.records, hint=self._new_hint(table_name))
+            stats = _Stats(line=1 + work.records, hint=self.rules.new_hint(table_name))
             inserted = 0
             table = self.registry.get(table_name)
             with self.db.connect() as conn:
@@ -1073,7 +903,7 @@ class CsvImporter:
                                 plan = limits.guard(plan)
                             if checked:
                                 plan = _CheckedPlan(plan, work.encoding or "utf-8")
-                            records = self._convert_rows(rows, plan, path.name, stats)
+                            records = _convert_rows(rows, plan, path.name, stats)
                             inserted += (
                                 bulk.insert_in_chunks(
                                     conn, table, records, on_conflict="ignore"
@@ -1088,10 +918,10 @@ class CsvImporter:
                 if work.key is not None and work.offset != state.offset:
                     self.save_tail(work, conn=conn)
         state.__dict__.update(work.__dict__)
-        for w in self._row_warnings(path, stats):
+        for w in _row_warnings(path, stats):
             logger.warning("%s", w)
         if stats.hint is not None:
-            self._warn_numeric(table_name, stats.hint.finish())
+            self.rules.warn_numeric(table_name, stats.hint.finish())
         if stats.rows:
             logger.info(
                 "appended %s: %d new rows (total %d)",
@@ -1309,8 +1139,8 @@ class CsvImporter:
         limits = self._value_limits(conn, src.table)
 
         def attempt(encoding: str, expect: HeaderPlan | None, lossy: bool):
-            stats = _Stats(hint=self._new_hint(src.table))
-            records = self._records(
+            stats = _Stats(hint=self.rules.new_hint(src.table))
+            records = self.rules.records(
                 src.table,
                 src.path,
                 encoding,
@@ -1332,40 +1162,12 @@ class CsvImporter:
                 records.close()
             return result, stats, encoding
 
-        result, stats, encoding = self._read_with_fallback(src, attempt)
+        result, stats, encoding = self.rules.read_with_fallback(
+            src.path, src.encodings, src.plan, attempt
+        )
         inserted = stats.rows if result is None else result
         self._finish_source(src, stats, encoding, inserted, mode)
         return inserted
-
-    def _read_with_fallback(self, src: _Source, attempt: Callable[..., Any]) -> Any:
-        """``src.encodings`` を順に試して ``attempt(文字コード, 期待する見出しの対応,
-        読めない行を飛ばすか)`` を実行し、その結果を返す。
-
-        途中で読めなくなったら(UnicodeDecodeError)、同じ文字コードで読めない行だけを
-        飛ばして読み直す。読めた ASCII 以外の行が読めなかった行より多ければ(UTF-8 の
-        CSV に壊れたバイトが混じっただけ — D3-02)その結果を使い、そうでなければ次の
-        文字コードで最初から読み直す(先頭がたまたま UTF-8 として読めた cp932 の CSV)。
-        どれでも読めなければ :class:`CsvEncodingError`。
-        """
-        candidates = src.encodings
-        for i, encoding in enumerate(candidates):
-            last = i == len(candidates) - 1
-            expect = None if i == 0 else src.plan
-            error: UnicodeDecodeError | None = None
-            for lossy in (False, True):
-                try:
-                    return attempt(encoding, expect, lossy)
-                except _PlanMismatch:
-                    if last:
-                        raise self._encoding_error(src.path, None) from None
-                    break
-                except UnicodeDecodeError as exc:
-                    error = exc  # 読めない行だけを飛ばして読み直す
-                except _MostlyUndecodable:
-                    if last:
-                        raise self._encoding_error(src.path, error) from error
-                    break
-        raise AssertionError("unreachable")  # pragma: no cover - 候補は 1 つ以上
 
     def _insert(
         self, conn, table, rows: Iterator[dict[str, Any]], mode: str, stats: _Stats
@@ -1415,13 +1217,13 @@ class CsvImporter:
         result.duplicates = stats.rows - inserted if mode == "append" else 0
         result.encoding = encoding
         result.warnings = list(src.header_warnings)
-        if self._is_fallback(encoding):
-            message = self._fallback_message(src.path, encoding)
+        if self.rules.is_fallback(encoding):
+            message = self.rules.fallback_message(src.path, encoding)
             result.warnings.append(message)
-            self._warn_once(("encoding", str(src.path)), message)
+            self.rules.warn_once(("encoding", str(src.path)), message)
         # 型変換の失敗は従来どおり結果の警告に積む(ログには出さない)。
         result.warnings.extend(stats.warnings)
-        blank = self._blank_message(src.path, stats)
+        blank = _blank_message(src.path, stats)
         if blank:
             result.warnings.append(blank)
             logger.info("%s", blank, extra=IN_RESULT)
@@ -1430,7 +1232,7 @@ class CsvImporter:
             result.warnings.append(message)
             logger.info("%s", message, extra=IN_RESULT)
         if stats.hint is not None:
-            src.notes.extend(self._warn_numeric(src.table, stats.hint.finish()))
+            src.notes.extend(self.rules.warn_numeric(src.table, stats.hint.finish()))
         result.warnings.extend(src.notes)
         if stats.rows == 0 and mode != "append":
             message = self._kept_message(src.path)
@@ -1442,13 +1244,13 @@ class CsvImporter:
 
     def _inspect(self, src: _Source, mode: str, force: bool) -> None:
         """文字コードを判別してヘッダを読み、config.py の列と突き合わせる。"""
-        src.encodings, header = self._sniff(src.path)
+        src.encodings, header = self.rules.sniff(src.path)
         src.plan = None
         src.header_warnings = []
         result = src.result
         if header is None:
             return
-        plan = self._converter(src.table).header_plan(header)
+        plan = self.rules.converter(src.table).header_plan(header)
         src.plan = plan
         result.matched = list(plan.matched)
         result.missing = list(plan.missing)
@@ -1474,7 +1276,7 @@ class CsvImporter:
         if not missing:
             return
         columns = ", ".join(missing)
-        detail = self._did_you_mean(plan, missing)
+        detail = _did_you_mean(plan, missing)
         if mode == "replace" and not force:
             src.refused = True
             result.refused = True
@@ -1491,22 +1293,6 @@ class CsvImporter:
         logger.warning("%s", message, extra=IN_RESULT)
         src.header_warnings.append(message)
         result.warnings = list(src.header_warnings)
-
-    @staticmethod
-    def _did_you_mean(plan: HeaderPlan, missing: Sequence[str]) -> str:
-        if not plan.unknown:
-            return ""
-        by_norm = {normalize_name(cell): cell for cell in plan.unknown}
-        hints = []
-        for col in missing:
-            close = difflib.get_close_matches(
-                normalize_name(col), list(by_norm), n=1, cutoff=0.6
-            )
-            if close:
-                hints.append(f"'{by_norm[close[0]]}' → {col}?")
-        if hints:
-            return "(CSV の列: " + ", ".join(hints) + ")"
-        return "(CSV にある列: " + ", ".join(plan.unknown) + ")"
 
     # ------------------------------------------------------------------
     # 内部: DB のエラーの説明(D3-06, D5-08)
@@ -1554,10 +1340,10 @@ class CsvImporter:
         errors = "surrogateescape" if lossy else "strict"
         with src.path.open(newline="", encoding=encoding, errors=errors) as fh:
             reader = csv.reader(map(_STRIP_NUL, fh))
-            header = self._read_header(reader, src.path)
+            header = _read_header(reader, src.path)
             if header is None:
                 return
-            plan: Any = self._converter(src.table).header_plan(header)
+            plan: Any = self.rules.converter(src.table).header_plan(header)
             if limits is not None:
                 plan = limits.guard(plan)
             convert = _CheckedPlan(plan, encoding, _Stats() if lossy else None).convert
@@ -1600,25 +1386,8 @@ class CsvImporter:
         return (lines[0], lines[-1]) if lines else None
 
     # ------------------------------------------------------------------
-    # 内部: 読み取りと変換
+    # 内部: DB の列の制限
     # ------------------------------------------------------------------
-    def _converter(self, table_name: str) -> RowConverter:
-        conv = self._converters.get(table_name)
-        if conv is None:
-            conv = self._converters[table_name] = RowConverter(
-                self.config.tables[table_name]
-            )
-        return conv
-
-    def _new_hint(self, table_name: str, *, quiet: bool = False) -> _NumericHint | None:
-        """DX-08 の型の推奨を調べる準備(警告済みの列は調べない。``quiet`` は全列)。"""
-        columns = [
-            col
-            for col in self._converter(table_name).inferred_str_columns()
-            if quiet or ("numeric", table_name, col) not in self._warned
-        ]
-        return _NumericHint(columns) if columns else None
-
     def _value_limits(self, conn, table_name: str) -> ValueLimits | None:
         """DB の列の制限。DB の列の型から 1 度だけ作る。"""
         if table_name not in self._limits:
@@ -1627,206 +1396,12 @@ class CsvImporter:
             )
         return self._limits[table_name]
 
-    @staticmethod
-    def _read_header(reader, path: Path) -> list[str] | None:
-        try:
-            return next(reader, None)
-        except csv.Error as exc:
-            raise CsvFormatError(
-                f"{path.name} の見出し(1 行目)を CSV として読めません({exc})",
-                "CSV ファイルが壊れていないか、カンマ区切りの CSV かを確認してください",
-            ) from exc
-
-    def _records(
-        self,
-        table_name: str,
-        path: Path,
-        encoding: str,
-        stats: _Stats,
-        *,
-        expect: HeaderPlan | None = None,
-        lossy: bool = False,
-        limits: ValueLimits | None = None,
-    ) -> Iterator[dict[str, Any]]:
-        """CSV を 1 行ずつ変換して返す(``csv.DictReader`` と同じ解釈)。
-
-        ``lossy=True`` は読めないバイトを含む行を読み飛ばす(警告に残す)。``limits`` は
-        DB の列の制限(超える値の行を読み飛ばす)。
-        """
-        errors = "surrogateescape" if lossy else "strict"
-        with path.open(newline="", encoding=encoding, errors=errors) as fh:
-            reader = csv.reader(map(_STRIP_NUL, fh))
-            header = self._read_header(reader, path)
-            if header is None:
-                return
-            plan = self._converter(table_name).header_plan(header)
-            if expect is not None and _plan_key(plan) != _plan_key(expect):
-                raise _PlanMismatch()
-            converter: Any = plan
-            if limits is not None:
-                converter = limits.guard(plan)
-            if lossy:
-                converter = _CheckedPlan(converter, encoding, stats)
-            yield from self._convert_rows(reader, converter, path.name, stats)
-
-    @staticmethod
-    def _convert_rows(
-        rows: Iterable[list[str]], plan: Any, name: str, stats: _Stats
-    ) -> Iterator[dict[str, Any]]:
-        convert = plan.convert
-        hint = stats.hint
-        line = stats.line
-        produced = 0
-        it = iter(rows)
-        try:
-            while True:
-                try:
-                    for raw in it:
-                        if not raw:  # 空行(csv.DictReader と同じく行番号にも数えない)
-                            continue
-                        line += 1
-                        try:
-                            record = convert(raw)
-                        except CoercionError as exc:
-                            stats.skipped += 1
-                            stats.warnings.append(
-                                f"{name} {line}行目: {_clip(str(exc))}"
-                            )
-                            continue
-                        if not record:
-                            continue
-                        for value in record.values():
-                            if value is not None and (
-                                type(value) is not str or value.strip()
-                            ):
-                                break
-                        else:  # 値がすべて空(Excel のカンマだけの行)
-                            stats.skipped += 1
-                            stats.blank_lines.append(line)
-                            continue
-                        if hint is not None and hint.active:
-                            hint.observe(record)
-                        produced += 1
-                        yield record
-                except csv.Error as exc:
-                    # CSV として読めない行(長すぎるセルなど): その行だけを読み飛ばす(D3-09)
-                    line += 1
-                    stats.skipped += 1
-                    stats.warnings.append(
-                        f"{name} {line}行目: {_unparsable_message(exc)}"
-                    )
-                    continue
-                break
-        finally:
-            stats.line = line
-            stats.rows += produced
-
-    @staticmethod
-    def _blank_message(path: Path, stats: _Stats) -> str | None:
-        if not stats.blank_lines:
-            return None
-        return (
-            f"{path.name}: 値がすべて空の行を {len(stats.blank_lines)} 行スキップ"
-            f"しました({_line_list(stats.blank_lines)})"
-        )
-
-    def _row_warnings(self, path: Path, stats: _Stats) -> list[str]:
-        """行ごとの警告(型変換の失敗)と、値がすべて空の行のまとめ。"""
-        blank = self._blank_message(path, stats)
-        return stats.warnings + ([blank] if blank else [])
-
-    def _warn_numeric(self, table_name: str, numeric: dict[str, str]) -> list[str]:
-        """数値ばかりの str 列を 1 度だけ警告し、出した警告文を返す(DX-08)。"""
-        messages = []
-        for col, kind in numeric.items():
-            key = ("numeric", table_name, col)
-            if key in self._warned:
-                continue
-            self._warned.add(key)
-            message = (
-                f"{table_name}.{col}: 列名から str(文字列)と推論しましたが、CSV の値は"
-                "すべて数値です。数値として集計・並べ替え・比較するには config.py の"
-                f' columns で型を明示してください(例: {{"{col}": "{kind}"}}。作成済みの'
-                "テーブルの列の型は変わりません)"
-            )
-            logger.warning("%s", message, extra=IN_RESULT)
-            messages.append(message)
-        return messages
-
     # ------------------------------------------------------------------
-    # 内部: 文字コード
+    # 内部: 追記監視の文字コードと行
     # ------------------------------------------------------------------
-    @property
-    def _auto(self) -> bool:
-        return csv_encoding.is_auto(self.encoding)
-
-    def encoding_candidates(self) -> list[str]:
-        """全体を読むときに試す文字コード(``auto`` なら UTF-8 → 予備の順)。"""
-        return csv_encoding.candidates(self.encoding, self.encoding_fallback)
-
-    def _is_fallback(self, encoding: str) -> bool:
-        return self._auto and not csv_encoding.is_utf8(encoding)
-
-    def _fallback_message(self, path: Path, encoding: str) -> str:
-        return (
-            f"{path.name}: UTF-8 として読めないため {encoding} で読み込みました"
-            "(文字化けする場合は .env の MONITOR_CSV_ENCODING で CSV の文字コードを"
-            f"指定してください。例: MONITOR_CSV_ENCODING={encoding})"
-        )
-
-    def _warn_once(self, key: tuple[str, ...], message: str) -> None:
-        if key not in self._warned:
-            self._warned.add(key)
-            logger.warning("%s", message, extra=IN_RESULT)
-
-    def _sniff(self, path: Path) -> tuple[list[str], list[str] | None]:
-        """先頭を読んで文字コードを選び、(試す文字コード, ヘッダ) を返す。
-
-        先頭が読めなくても、読めた ASCII 以外の行の方が多ければその文字コードを選ぶ
-        (UTF-8 の CSV に壊れたバイトが混じっただけ。読めない行は取り込みで飛ばす)。
-        """
-        candidates = self.encoding_candidates()
-        with path.open("rb") as fh:
-            head = fh.read(_SNIFF_BYTES)
-            at_eof = not fh.read(1)
-        lines = _whole_lines(head, from_start=True, to_end=at_eof)
-        error: UnicodeDecodeError | None = None
-        for i, encoding in enumerate(candidates):
-            errors = "strict"
-            try:
-                _decode_head(encoding, head, at_eof)
-            except UnicodeDecodeError as exc:
-                error = exc
-                if csv_encoding.line_evidence(lines, encoding) <= 0:
-                    continue
-                errors = "surrogateescape"
-            with path.open(newline="", encoding=encoding, errors=errors) as fh:
-                header = self._read_header(csv.reader(map(_STRIP_NUL, fh)), path)
-            if header is not None and any(map(csv_encoding.has_escaped, header)):
-                continue
-            return candidates[i:], header
-        raise self._encoding_error(path, error)
-
-    def _encoding_error(
-        self, path: Path, exc: UnicodeDecodeError | None
-    ) -> CsvEncodingError:
-        reason = f"({exc.reason})" if exc is not None else ""
-        if self._auto:
-            tried = ", ".join(self.encoding_candidates())
-            return CsvEncodingError(
-                f"{path.name} を文字コード {tried} のどれでも読めません{reason}",
-                "CSV の文字コードを .env の MONITOR_CSV_ENCODING で指定してください"
-                "(例: MONITOR_CSV_ENCODING=cp932)",
-            )
-        return CsvEncodingError(
-            f"{path.name} を文字コード {self.encoding} として読めません{reason}",
-            "Excel で保存した CSV なら .env に MONITOR_CSV_ENCODING=cp932 を設定するか、"
-            "MONITOR_CSV_ENCODING=auto(自動判別)にしてください",
-        )
-
     def _tailable(self) -> bool:
         try:
-            names = self.encoding_candidates()
+            names = self.rules.encoding_candidates()
         except CsvEncodingError:
             return False
         return csv_encoding.is_tailable(names)
@@ -1834,13 +1409,18 @@ class CsvImporter:
     def _tail_encodings(self, state: TailState) -> list[str]:
         """追記を読む文字コードの順(今使っている文字コードが先頭)。"""
         at_start = state.offset == 0
-        if self._auto:
-            chain = ["utf-8-sig" if at_start else "utf-8", *self.encoding_fallback]
-        elif not at_start and csv_encoding.codec_name(self.encoding) == "utf-8-sig":
+        if self.rules.auto:
+            chain = [
+                "utf-8-sig" if at_start else "utf-8",
+                *self.rules.encoding_fallback,
+            ]
+        elif (
+            not at_start and csv_encoding.codec_name(self.rules.encoding) == "utf-8-sig"
+        ):
             chain = ["utf-8"]  # BOM はファイルの先頭にしかない
         else:
-            chain = [self.encoding]
-        if state.encoding and self._auto and not at_start:
+            chain = [self.rules.encoding]
+        if state.encoding and self.rules.auto and not at_start:
             chain = [state.encoding] + [e for e in chain if e != state.encoding]
         unique: dict[str, str] = {}
         for encoding in chain:
@@ -1879,7 +1459,7 @@ class CsvImporter:
             except UnicodeDecodeError:
                 continue
             return text, encoding, 0 if data.isascii() else 1, False
-        raise self._encoding_error(path, error)
+        raise self.rules.encoding_error(path, error)
 
     def _tail_rows(
         self, path: Path, data: bytes, state: TailState
@@ -1912,16 +1492,16 @@ class CsvImporter:
             name = csv_encoding.codec_name(encoding)
             state.encoding = "utf-8" if name == "utf-8-sig" else encoding
             state.evidence = evidence
-            if self._is_fallback(encoding):
-                self._warn_once(
-                    ("encoding", str(path)), self._fallback_message(path, encoding)
+            if self.rules.is_fallback(encoding):
+                self.rules.warn_once(
+                    ("encoding", str(path)), self.rules.fallback_message(path, encoding)
                 )
         return rows, consumed, checked
 
     def _set_tail_header(
         self, table_name: str, path: Path, state: TailState, header: list[str]
     ) -> None:
-        plan = self._converter(table_name).header_plan(header)
+        plan = self.rules.converter(table_name).header_plan(header)
         state.header = list(header)
         state.plan = plan
         for cell, column in plan.renamed.items():
@@ -1935,7 +1515,7 @@ class CsvImporter:
                 "%s: config.py の列 %s が CSV のヘッダにありません(空のまま取り込みます)%s",
                 path.name,
                 ", ".join(missing),
-                self._did_you_mean(plan, missing),
+                _did_you_mean(plan, missing),
             )
 
     @staticmethod
@@ -1983,39 +1563,6 @@ class CsvImporter:
             result.inserted,
             result.skipped,
         )
-
-
-def _decode_head(encoding: str, head: bytes, at_eof: bool) -> str:
-    """ファイルの先頭 ``head`` を ``encoding`` で読む(末尾で切れた多バイト文字は許す)。"""
-    return codecs.getincrementaldecoder(encoding)().decode(head, final=at_eof)
-
-
-def _numbered_rows(reader) -> Iterator[tuple[int, list[str]]]:
-    """CSV の行を (行番号, セル) で返す(行番号は取り込みの警告と同じ数え方)。
-
-    CSV として読めない行は :class:`_BadRow` で返す。
-    """
-    line = 1
-    it = iter(reader)
-    while True:
-        try:
-            for raw in it:
-                if not raw:
-                    continue
-                line += 1
-                yield line, raw
-        except csv.Error as exc:
-            line += 1
-            yield line, _BadRow(_unparsable_message(exc))
-            continue
-        return
-
-
-def _all_blank(record: dict[str, Any]) -> bool:
-    return all(
-        value is None or (type(value) is str and not value.strip())
-        for value in record.values()
-    )
 
 
 def _self_references(table) -> list[str]:
@@ -2098,7 +1645,3 @@ def _drop_stages(conn, stages: Iterable[Table]) -> None:
         if not isinstance(exc, Exception):
             raise
         logger.debug("一時テーブルを消せないため、接続を閉じます: %s", exc)
-
-
-def _plan_key(plan: HeaderPlan) -> list[tuple[int, str]]:
-    return [(idx, col) for idx, col, _conv in plan.cells]

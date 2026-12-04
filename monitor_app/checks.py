@@ -804,7 +804,7 @@ class _DataChecker:
             encoding_fallback=self.settings.csv_encoding_fallback,
         )
         try:
-            importer.encoding_candidates()
+            importer.rules.encoding_candidates()
         except CsvEncodingError:
             return None
         return importer
