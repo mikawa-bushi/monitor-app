@@ -76,7 +76,7 @@ MODULES = [
             ("api/routers/audit.py", "変更履歴"),
             ("api/routers/settings.py", "画面での設定の編集"),
             ("api/routers/auth.py", "ログイン(セッション)"),
-            ("api/routers/meta.py", "表の一覧・ヘルスチェック"),
+            ("api/routers/meta.py", "表の一覧・KPI・ヘルスチェック"),
             ("web/serving.py", "テンプレート・静的ファイル・圧縮"),
             ("web/api_docs.py", "/docs・/redoc"),
         ],
@@ -220,7 +220,13 @@ FLOW = [
     ("kpi", "kpi_service\n(KPI カード)", "#fff2cc", 1200, 0),
     ("alert", "alert_scheduler・alert_service\n(アラートの判定)", "#fff2cc", 1200, 300),
     ("notify", "notifiers\n(console・メール・Webhook)", "#fff2cc", 1500, 400),
-    ("routers", "views・pages ルーター\n(JSON・SSE・HTML)", "#d5e8d4", 1500, 100),
+    (
+        "routers",
+        "views・meta・alerts・pages\nルーター(JSON・SSE・HTML)",
+        "#d5e8d4",
+        1500,
+        100,
+    ),
     ("browser", "ブラウザ\n(ダッシュボード・大型表示)", "#dae8fc", 1800, 100),
     ("people", "担当者\n(メール・チャット)", "#dae8fc", 1800, 400),
 ]
