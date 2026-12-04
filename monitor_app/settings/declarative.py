@@ -284,7 +284,9 @@ class FormDef(_ConfigModel):
     """作業者向け入力フォームの定義(フェーズ3)。テーブルに付与する。"""
 
     title: str = ""  # 見出しとトップページのリンク。空なら「<テーブル名> の入力」
-    fields: list[str] | None = None  # 入力対象列。None なら主キー以外の全列
+    #: 入力対象列。None なら全列。自動採番の主キーは並べても欄を出さず、採番しない
+    #: 主キーは並べなくても先頭に必須の欄を出す。
+    fields: list[str] | None = None
     labels: dict[str, str] = Field(default_factory=dict)  # 列 → 表示名
     choices: dict[str, list[str]] = Field(default_factory=dict)  # 列 → 選択肢
     submit_label: str = "登録"
@@ -358,6 +360,18 @@ class TableDef(_ConfigModel):
         if isinstance(self.columns, dict):
             return list(self.columns.keys())
         return list(self.columns)
+
+    @property
+    def numbers_own_keys(self) -> bool:
+        """主キーをデータベースが採番するか(外部キーではない整数の主キー)。
+
+        表を作るときは、これで主キーに連番(SERIAL・AUTO_INCREMENT)を付けるかを
+        決める。False の表では、行を追加する側が主キーの値を渡す。
+        """
+        return (
+            self.column_type(self.primary_key) == "int"
+            and self.primary_key not in self.foreign_keys
+        )
 
     def column_type(self, col: str) -> ColumnType:
         """列の論理型を解決する。明示指定 > 命名規則 > ``str`` の順。"""

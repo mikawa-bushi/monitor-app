@@ -186,10 +186,17 @@ class CrudService:
         self, table_name: str, data: dict[str, Any], actor: str = "system"
     ) -> dict[str, Any]:
         self._require_table(table_name)
-        values = self._clean_payload(table_name, data, drop_pk=True)
+        tdef = self.config.tables[table_name]
+        pk = tdef.primary_key
+        values = self._clean_payload(table_name, data, drop_pk=tdef.numbers_own_keys)
+        key = values.get(pk)
+        if not tdef.numbers_own_keys and (key is None or str(key).strip() == ""):
+            raise InvalidPayloadError(
+                f"主キーの列 '{pk}' に値がありません"
+                f"(テーブル '{table_name}' の主キーは自動で採番されません)"
+            )
         row = self.repo.insert(table_name, values)
         self._invalidate_views()
-        pk = self.config.tables[table_name].primary_key
         self._audit(table_name, row.get(pk), "create", after=row, actor=actor)
         return row
 
@@ -249,16 +256,18 @@ class CrudService:
         """作業者入力フォーム(フェーズ3・F)のフィールド定義を返す。
 
         対象列・表示名・入力タイプ・選択肢を解決する。フォーム未定義のテーブルも
-        主キー以外の全列を入力対象として既定生成する。
+        全列を入力対象として既定生成する。自動採番の主キーは欄を出さず、採番しない
+        主キーは ``fields`` に無くても先頭に必須の欄として出す(無いと行を追加できない)。
         """
         self._require_table(table_name)
         tdef = self.config.tables[table_name]
         form = tdef.form or FormDef()
-        fields_src = (
-            form.fields
-            if form.fields is not None
-            else [c for c in tdef.column_names if c != tdef.primary_key]
-        )
+        pk = tdef.primary_key
+        fields_src = form.fields if form.fields is not None else tdef.column_names
+        if tdef.numbers_own_keys:
+            fields_src = [c for c in fields_src if c != pk]
+        elif pk not in fields_src:
+            fields_src = [pk, *fields_src]
 
         fields: list[dict[str, Any]] = []
         for col in fields_src:
@@ -270,6 +279,7 @@ class CrudService:
                     "input": self._INPUT_TYPES.get(logical, "text"),
                     "step": "any" if logical == "float" else None,
                     "choices": form.choices.get(col),
+                    "required": col == pk,
                 }
             )
         return {

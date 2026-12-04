@@ -1,5 +1,12 @@
 """REST API のテスト。"""
 
+import pytest
+from fastapi.testclient import TestClient
+
+from monitor_app import MonitorConfig, TableDef
+from monitor_app.main import create_app
+from monitor_app.settings.runtime import AppSettings
+
 
 class TestSchema:
     def test_schema_lists_tables(self, client):
@@ -45,6 +52,18 @@ class TestWrite:
     def test_create_rejects_empty_payload(self, client):
         assert client.post("/api/tables/users", json={"junk": 1}).status_code == 422
 
+    def test_create_assigns_a_new_number_to_an_integer_key(self, client):
+        res = client.post(
+            "/api/tables/products", json={"id": 1, "name": "Date", "price": 1}
+        )
+        assert res.status_code == 201
+        new_id = res.json()["data"]["id"]
+        assert new_id != 1
+        assert client.get(f"/api/tables/products/{new_id}").json()["data"]["name"] == (
+            "Date"
+        )
+        assert client.get("/api/tables/products/1").json()["data"]["name"] != "Date"
+
     def test_update(self, client):
         res = client.put("/api/tables/products/1", json={"price": 1234})
         assert res.json()["data"]["price"] == 1234.0
@@ -79,3 +98,97 @@ class TestOpenAPI:
     def test_docs_available(self, client):
         assert client.get("/docs").status_code == 200
         assert client.get("/openapi.json").status_code == 200
+
+
+class TestCreateWithKeyFromClient:
+    """主キーを自動で採番しない表(整数でない主キー・外部キーの主キー)への追加。"""
+
+    @pytest.fixture
+    def kclient(self) -> TestClient:
+        config = MonitorConfig(
+            tables={
+                "products": TableDef(columns={"id": "int", "name": "str"}),
+                "locations": TableDef(
+                    columns={"code": "str", "zone": "str"}, primary_key="code"
+                ),
+                "daily": TableDef(
+                    columns={"day": "date", "qty": "int"}, primary_key="day"
+                ),
+                "product_notes": TableDef(
+                    columns={"product_id": "int", "note": "str"},
+                    primary_key="product_id",
+                    foreign_keys={"product_id": "products.id"},
+                ),
+            }
+        )
+        settings = AppSettings(database_url="sqlite:///:memory:", audit_enabled=True)
+        return TestClient(create_app(config, settings))
+
+    def test_text_key_is_the_one_sent(self, kclient):
+        res = kclient.post(
+            "/api/tables/locations", json={"code": "A-01", "zone": "常温"}
+        )
+        assert res.status_code == 201
+        assert res.json()["data"] == {"code": "A-01", "zone": "常温"}
+        row = kclient.get("/api/tables/locations/A-01").json()["data"]
+        assert row == {"code": "A-01", "zone": "常温"}
+
+    def test_date_key_is_the_one_sent(self, kclient):
+        res = kclient.post("/api/tables/daily", json={"day": "2026-12-01", "qty": 3})
+        assert res.status_code == 201
+        assert kclient.get("/api/tables/daily/2026-12-01").json()["data"]["qty"] == 3
+
+    def test_integer_key_that_is_a_foreign_key_is_the_one_sent(self, kclient):
+        kclient.post("/api/tables/products", json={"name": "a"})
+        product_id = kclient.post("/api/tables/products", json={"name": "b"}).json()[
+            "data"
+        ]["id"]
+        res = kclient.post(
+            "/api/tables/product_notes", json={"product_id": product_id, "note": "n"}
+        )
+        assert res.status_code == 201
+        assert res.json()["data"] == {"product_id": product_id, "note": "n"}
+        note = kclient.get(f"/api/tables/product_notes/{product_id}").json()["data"]
+        assert note["note"] == "n"
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            {"zone": "常温"},
+            {"code": "", "zone": "常温"},
+            {"code": "  ", "zone": "常温"},
+        ],
+    )
+    def test_missing_key_is_an_invalid_payload_naming_the_column(self, kclient, body):
+        res = kclient.post("/api/tables/locations", json=body)
+        assert res.status_code == 422
+        assert res.json()["detail"]["code"] == "INVALID_PAYLOAD"
+        assert "code" in res.json()["detail"]["message"]
+        assert kclient.get("/api/tables/locations").json()["count"] == 0
+
+    def test_duplicate_key_is_a_conflict_and_keeps_the_first_row(self, kclient):
+        kclient.post("/api/tables/locations", json={"code": "A-01", "zone": "常温"})
+        res = kclient.post(
+            "/api/tables/locations", json={"code": "A-01", "zone": "冷凍"}
+        )
+        assert res.status_code == 409
+        assert res.json()["detail"]["code"] == "CONFLICT"
+        row = kclient.get("/api/tables/locations/A-01").json()["data"]
+        assert row["zone"] == "常温"
+
+    def test_update_keeps_the_key_of_the_url(self, kclient):
+        kclient.post("/api/tables/locations", json={"code": "A-01", "zone": "常温"})
+        res = kclient.put(
+            "/api/tables/locations/A-01", json={"code": "B-02", "zone": "冷凍"}
+        )
+        assert res.status_code == 200
+        assert res.json()["data"] == {"code": "A-01", "zone": "冷凍"}
+        assert kclient.get("/api/tables/locations/B-02").status_code == 404
+
+    def test_create_is_audited_with_the_sent_key(self, kclient):
+        kclient.post("/api/tables/locations", json={"code": "A-01", "zone": "常温"})
+        entries = kclient.get("/api/audit").json()["entries"]
+        assert [(e["table_name"], e["record_id"], e["action"]) for e in entries] == [
+            ("locations", "A-01", "create")
+        ]
+        assert entries[0]["after"] == {"code": "A-01", "zone": "常温"}

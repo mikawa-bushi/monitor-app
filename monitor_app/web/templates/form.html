@@ -4,7 +4,7 @@
   base.html を継承する。受け取るコンテキスト(pages.py の show_form() が渡す):
     table_name : str
     form       : dict — CrudService.form_schema() の戻り値
-                 { table, heading, submit_label, fields: [{name,label,input,step,choices}] }
+                 { table, heading, submit_label, fields: [{name,label,input,step,choices,required}] }
 
   送信は form.js が行う(POST /api/tables/{table_name})。サーバー側ではここで
   入力欄の HTML だけを生成する(タッチ操作向けに大きめ)。
@@ -30,7 +30,7 @@
         <div class="form-row">
             <label for="f-{{ field.name }}">{{ field.label }}</label>
             {% if field.choices %}
-            <select id="f-{{ field.name }}" name="{{ field.name }}">
+            <select id="f-{{ field.name }}" name="{{ field.name }}"{% if field.required %} required{% endif %}>
                 <option value="">—</option>
                 {% for choice in field.choices %}
                 <option value="{{ choice }}">{{ choice }}</option>
@@ -41,7 +41,8 @@
             {% else %}
             <input type="{{ field.input }}" id="f-{{ field.name }}" name="{{ field.name }}"
                    {% if field.step %}step="{{ field.step }}"{% endif %}
-                   {% if field.input == "number" %}inputmode="decimal"{% endif %}>
+                   {% if field.input == "number" %}inputmode="decimal"{% endif %}
+                   {% if field.required %}required{% endif %}>
             {% endif %}
         </div>
         {% endfor %}

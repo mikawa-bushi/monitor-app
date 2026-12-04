@@ -1,5 +1,6 @@
 """v2.1 機能拡張(製造現場向け)のテスト。"""
 
+from html.parser import HTMLParser
 from pathlib import Path
 
 import pytest
@@ -199,6 +200,92 @@ class TestFormTitle:
     def test_without_title_the_form_is_named_after_the_table(self, client):
         assert "<h1>checks の入力</h1>" in client.get("/form/checks").text
         assert '<a href="/form/checks">checks の入力</a>' in client.get("/").text
+
+
+class _FormFields(HTMLParser):
+    """入力フォームの欄: name → (ラベル, required か)。"""
+
+    def __init__(self, html: str) -> None:
+        super().__init__()
+        self.labels: dict[str, str] = {}
+        self.fields: dict[str, tuple[str, bool]] = {}
+        self._label_for: str | None = None
+        self.feed(html)
+
+    def handle_starttag(self, tag, attrs):
+        attr = dict(attrs)
+        if tag == "label":
+            self._label_for = attr.get("for")
+        elif tag in ("input", "select") and attr.get("name"):
+            label = self.labels.get(f"f-{attr['name']}", "")
+            self.fields[attr["name"]] = (label, "required" in attr)
+
+    def handle_data(self, data):
+        if self._label_for:
+            self.labels[self._label_for] = data.strip()
+            self._label_for = None
+
+
+class TestFormKeyField:
+    """主キーの欄は、主キーを自動で採番しない表のフォームにだけ出る。"""
+
+    @pytest.fixture
+    def client(self) -> TestClient:
+        config = MonitorConfig(
+            tables={
+                "products": TableDef(columns={"id": "int", "name": "str"}),
+                "listed_id": TableDef(
+                    columns={"id": "int", "name": "str"},
+                    form=FormDef(fields=["id", "name"]),
+                ),
+                "locations": TableDef(
+                    columns={"zone": "str", "code": "str"},
+                    primary_key="code",
+                    form=FormDef(labels={"code": "棚番"}),
+                ),
+                "unlisted_code": TableDef(
+                    columns={"code": "str", "zone": "str", "note": "str"},
+                    primary_key="code",
+                    form=FormDef(fields=["zone"]),
+                ),
+                "product_notes": TableDef(
+                    columns={"product_id": "int", "note": "str"},
+                    primary_key="product_id",
+                    foreign_keys={"product_id": "products.id"},
+                ),
+            }
+        )
+        settings = AppSettings(database_url="sqlite:///:memory:")
+        return TestClient(create_app(config, settings))
+
+    def _fields(self, client, table) -> dict[str, tuple[str, bool]]:
+        res = client.get(f"/form/{table}")
+        assert res.status_code == 200
+        return _FormFields(res.text).fields
+
+    def test_auto_numbered_key_has_no_field(self, client):
+        assert self._fields(client, "products") == {"name": ("name", False)}
+
+    def test_auto_numbered_key_listed_in_fields_has_no_field(self, client):
+        assert self._fields(client, "listed_id") == {"name": ("name", False)}
+
+    def test_text_key_is_a_required_field_with_its_label(self, client):
+        assert self._fields(client, "locations") == {
+            "zone": ("zone", False),
+            "code": ("棚番", True),
+        }
+
+    def test_text_key_left_out_of_fields_comes_first(self, client):
+        assert list(self._fields(client, "unlisted_code").items()) == [
+            ("code", ("code", True)),
+            ("zone", ("zone", False)),
+        ]
+
+    def test_foreign_key_that_is_the_primary_key_is_a_required_field(self, client):
+        assert self._fields(client, "product_notes") == {
+            "product_id": ("product_id", True),
+            "note": ("note", False),
+        }
 
 
 # --- G 監査 / H エクスポート ----------------------------------------------

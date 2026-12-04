@@ -88,7 +88,12 @@ def _build_table(
         args = [col, col_type]
         if col in fks:
             args.append(ForeignKey(fks[col]))
-        columns.append(Column(*args, primary_key=(col == tdef.primary_key)))
+        is_pk = col == tdef.primary_key
+        columns.append(
+            Column(
+                *args, primary_key=is_pk, autoincrement=is_pk and tdef.numbers_own_keys
+            )
+        )
     table = Table(name, metadata, *columns)
 
     # 外部キー列と宣言インデックスへ索引を張る(#V6)。JOIN や時系列ビューの
