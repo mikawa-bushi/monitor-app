@@ -16,8 +16,8 @@ works on offline factory networks.
 日本語のドキュメントは [README_ja.md](https://github.com/mikawa-bushi/monitor-app/blob/main/README_ja.md) を参照してください。
 
 > The command-line messages and the built-in UI labels are in Japanese. Titles, column
-> labels and alert messages you write in `config.py` are shown as you write them, and
-> the REST API is language-neutral JSON.
+> labels and alert messages you write in `config.py` are shown as you write them. The
+> REST API speaks JSON; its error responses carry a stable `code` and a Japanese `message`.
 
 ---
 
@@ -178,7 +178,7 @@ The `[postgres]` extra is not available on 32-bit ARM. Use the built-in pg8000 d
 
 | Extra | Adds | Needed for |
 |---|---|---|
-| `xlsx` | openpyxl | Excel export: `/api/views/{view}/export?format=xlsx` |
+| `xlsx` | openpyxl | Excel export: `/api/views/{view}/export?format=xlsx` (the view page has a CSV button only, so open this URL) |
 | `postgres` | psycopg (binary) | the fast PostgreSQL driver `postgresql+psycopg://` (pg8000 and PyMySQL are always included) |
 
 ```sh
@@ -199,7 +199,7 @@ uv pip compile requirements.in -o requirements.txt --only-binary :all: \
 python3 -m pip download --no-deps --only-binary=:all: -d wheelhouse -r requirements.txt \
     --python-version 3.12 --platform manylinux_2_28_x86_64 \
     --platform manylinux_2_17_x86_64 --platform manylinux2014_x86_64
-# Copy requirements.txt and the wheelhouse folder (about 20 MB) to the target PC, then there:
+# Copy requirements.txt and the wheelhouse folder (about 12 MB) to the target PC, then there:
 python3 -m venv ~/monitor-app
 ~/monitor-app/bin/pip install --no-index --find-links wheelhouse "monitor-app[xlsx]"
 ~/monitor-app/bin/monitor-app --version
@@ -224,7 +224,8 @@ uvx monitor-app serve ./my-csv-folder     # or a single file: serve ./data/tempe
 
 Open http://127.0.0.1:9990 and press Ctrl+C to stop. (If you installed Monitor App,
 leave out `uvx`.) Every CSV file becomes a table, a view and a row-count KPI card, plus a
-line chart when the file has numeric columns. Monitor App infers:
+line chart when the file has numeric columns other than the primary key, `id` and `*_id`.
+Monitor App infers:
 
 - **The encoding of each file**: UTF-8 (with or without BOM) or Excel's
   「CSV(コンマ区切り)」 format (cp932). Japanese headers such as `温度(℃)` work.
@@ -233,13 +234,15 @@ line chart when the file has numeric columns. Monitor App infers:
   such as `0012` stay text.
 - **The primary key**: `id` when it is a unique whole number; otherwise an `_row_id`
   column is added.
-- **Charts**: x = the first date/time column (else the row number), y = up to four numeric
-  columns. Views of big files show the newest 5,000 rows; the home page shows the first 6
-  charts.
+- **Charts**: x = the first date/time column (else the primary key: the file's `id` or the
+  added `_row_id`), y = up to four numeric columns. Views of big files show the newest
+  5,000 rows; the home page shows the first 6 charts.
 
-The data goes into a temporary database that is deleted when you stop (`--db data.db`
-keeps it). Changed CSV files are imported again automatically; `--append` imports only
-the rows appended to the files (logs, measurements), `--no-watch` imports once. It
+The data goes into a temporary database that is deleted when you stop. `--db data.db`
+keeps it in a file, but the next `serve` with the same `--db` replaces every table with
+the content of its CSV file unless you add `--append`, so rows added in the UI or through
+the API are lost. Changed CSV files are imported again automatically; `--append` imports
+only the rows appended to the files (logs, measurements), `--no-watch` imports once. It
 listens on this PC only; with `--host 0.0.0.0` other PCs can connect, so also set
 `MONITOR_API_KEY` (see **Settings** below).
 
@@ -280,7 +283,9 @@ from the entry forms, the UI and the API. Choose what should happen to those row
 | `import-csv --keep` | kept; CSV rows whose primary key already exists are skipped | you added rows to a CSV file |
 | `import-csv --if-empty` | kept (same as `--import-csv-if-empty`) | scripts |
 
-Two safety rules: an import runs in one transaction, so a failure changes nothing; and a
+Two safety rules: an import runs in one transaction, so nothing changes when a file cannot
+be read or a primary key repeats inside one file (a row whose value cannot be converted is
+skipped with a warning that gives its line, and the other rows are imported); and a
 replacing import leaves a table as it is when its CSV header lacks a column declared in
 `config.py` (other than the primary key). The other tables are still imported, and
 `import-csv` then exits with code 1. `--force` replaces anyway, and that column becomes
@@ -297,22 +302,29 @@ Note that `--keep` adds back rows you deleted in the UI if the CSV file still co
 | `monitor-app runserver` | Start the web server | `--import-csv-if-empty`, `--import-csv`, `--force`, `--host`, `--port`, `--reload`, `--config` |
 | `monitor-app check` | Check `config.py`, SQL, settings and the database tables without starting | `--data` (also the CSV files), `--strict` (warnings fail, for CI), `--fix-schema`, `--config` |
 | `monitor-app import-csv` | Import `csv/` into the database (replace) | `--keep`, `--if-empty`, `--force`, `--config` |
-| `monitor-app sync-sources` | Import all `sources` once (for cron) | `--config` |
+| `monitor-app sync-sources` | Import all `sources` once (for cron). If a source cannot be read, the others are still imported and the command exits with code 1 (a source whose file does not exist yet is not an error) | `--config` |
 | `monitor-app migrate` | Add columns you added to `config.py` to existing tables (and repair PostgreSQL id sequences left behind by 2.3) | `--dry-run`, `--config` |
 | `monitor-app backup` | Consistent SQLite backup, also while the server runs | `--dest DIR`, `--keep N`, `--config` |
 | `monitor-app restore FILE` | Restore a backup (stop the server first) | `--yes` / `-y`, `--config` |
 | `monitor-app deploy [TARGET...]` | Write start-up files: `systemd`, `windows`, `all` (default: the one for this OS); generates an API key into `.env` | `--project DIR`, `--port N`, `--config FILE`, `--force` |
 
 - `monitor-app --version` (`-V`), and `monitor-app --debug <command>` (or `MONITOR_DEBUG=1`)
-  for a full traceback. Errors are otherwise reported in at most three lines on stderr.
+  for a full traceback. Otherwise, errors the command knows (a wrong setting, an
+  unreachable database, an unreadable CSV file and so on) are reported as a message and a
+  hint in at most three lines on stderr (`serve` prints one line per CSV file it cannot
+  use). Any other, unexpected error prints a traceback.
 - `--config` takes the path to `config.py` or the project folder (`~` works too). Run from
   another folder, the command also reads that project's `.env`. Relative paths in the
   settings (`instances/`, `csv/`, `backups/`) still count from the folder you are in. If
   the database (or, when importing, the CSV folder) exists only in the project's folder,
   the command stops with a hint to `cd` there instead of creating an empty database.
+  `check` alone does not stop: it prints the hint as a warning and checks `config.py`,
+  the SQL and `.env`, but it does not compare the project's database tables, and `--data`
+  does not read the project's CSV files. `deploy --config` is different: it takes a file
+  path relative to the `--project` folder, or an absolute one (a folder or `~` is refused).
 - `monitor-app <command> --help` lists every option. Exit codes: 0 success, 1 error, 2
   wrong usage, 143 when a one-off command such as `import-csv` was stopped by SIGTERM
-  (`docker stop`, `systemctl stop`).
+  (`systemctl stop`, for example).
 
 ## 📝 Configuration (`config.py`)
 
@@ -396,6 +408,156 @@ config = MonitorConfig(
 - Columns you add to a table later are added to an existing database by
   `monitor-app migrate` (tables are created at the first start and not changed after that).
 
+<details>
+<summary>Every config.py key and its default</summary>
+
+**`MonitorConfig`** (`config = MonitorConfig(...)`)
+
+| Key | Default | Description |
+|---|---|---|
+| `app_title` | `"Monitor App"` | App name, shown in the browser tab and the top bar |
+| `header_text` | `Monitor Dashboard` (with a chart emoji in front) | Heading at the top of the sidebar, on the wallboard and on the login page |
+| `footer_text` | `"© 2026 Monitor App"` | Text at the bottom of the page |
+| `favicon_path` | `"img/favicon.ico"` | Browser-tab icon, a path inside the app's bundled static files |
+| `refresh_interval_ms` | `2000` | How often the pages check for new data, in ms. Alerts are evaluated at the same interval (at least 1 s) |
+| `refresh_mode` | `"sse"` | `"sse"` (the server pushes changes) or `"polling"` (the page asks at every interval) |
+| `tables` | `{}` | Table name → `TableDef` |
+| `views` | `{}` | View name → `ViewDef` |
+| `alerts` | `[]` | List of `AlertRule` |
+| `kpis` | `{}` | KPI name → `KpiCard` |
+| `kiosk` | (unset) | `KioskConfig`. Without it `/kiosk` still works and rotates all views every 15 seconds in the dark theme |
+| `sources` | `{}` | Source name → `SourceDef` |
+| `dashboard` | `DashboardConfig()` | Mini charts on the home page: `DashboardConfig` |
+
+**`TableDef`** (values of `tables`)
+
+| Key | Default | Description |
+|---|---|---|
+| `columns` | (required) | Dict of column name → type (`"int"` `"float"` `"str"` `"bool"` `"date"` `"datetime"`). A plain list of names makes the types guessed from the names |
+| `primary_key` | `"id"` | Primary-key column (must be in `columns`) |
+| `foreign_keys` | `{}` | Column → referenced column (for example `{"user_id": "users.id"}`). Creates a foreign-key constraint and an index. Only PostgreSQL and MySQL enforce it: a row whose parent does not exist, or deleting a row that other rows reference, gets `409`. SQLite does not check it |
+| `indexes` | `[]` | Lists of columns to index (for example `[["ts"], ["line", "ts"]]`) |
+| `form` | (unset) | `FormDef`. Adds a link to the entry form on the home page and customises the form. `/form/{table}` works without it |
+| `retention` | (unset) | `Retention`: delete old rows on a schedule |
+
+**`Retention`** (`TableDef(retention=...)`; needs `keep_days`, `keep_rows` or both)
+
+| Key | Default | Description |
+|---|---|---|
+| `keep_days` | (unset) | Delete rows older than this many days (a number above 0; needs `column`) |
+| `keep_rows` | (unset) | Keep only this many newest rows (1 or more) |
+| `column` | (unset) | Column that tells the age. For `keep_days` a `date`/`datetime` column or text in ISO format; for `keep_rows` the sort column, the primary key when unset |
+
+**`FormDef`** (`TableDef(form=...)`)
+
+| Key | Default | Description |
+|---|---|---|
+| `title` | `""` | Heading of the form and text of its home-page link. Empty: made from the table name, for example 「readings の入力」 |
+| `fields` | (unset) | Columns to enter. Unset: every column except the primary key |
+| `labels` | `{}` | Column → label |
+| `choices` | `{}` | Column → list of choices |
+| `submit_label` | `"登録"` | Text of the submit button |
+
+**`ViewDef`** (values of `views`)
+
+| Key | Default | Description |
+|---|---|---|
+| `query` | (required) | SQL that starts with `SELECT` or `WITH`. A trailing `;` is removed |
+| `title` | `""` | Name shown on the pages. Empty: the view name |
+| `description` | `""` | Text under the title on the view's page |
+| `labels` | `{}` | Column → heading |
+| `styles` | `{}` | Column → `CellStyle` |
+| `chart` | (unset) | `ChartDef`. The view's page then shows the chart on top and folds the table |
+| `group` | `""` | Heading that groups views in the sidebar and the home-page list. When other groups exist, views without one go under 「その他」 (other) |
+| `max_rows` | (unset) | Most rows the view returns (1 or more) |
+
+**`CellStyle`** (values of `ViewDef(styles=...)`; the three conditions are checked in the order `greater_than`, `less_than`, `equal_to`, and the first match wins)
+
+| Key | Default | Description |
+|---|---|---|
+| `greater_than` | (unset) | `Threshold` for values above it |
+| `less_than` | (unset) | `Threshold` for values below it |
+| `equal_to` | (unset) | `Threshold` for equal values |
+| `width` | (unset) | Cell width, as a CSS value (for example `"120px"`) |
+| `font_size` | (unset) | Font size, as a CSS value (for example `"1.2rem"`) |
+| `align` | (unset) | Text alignment (`"left"`, `"center"`, `"right"`) |
+| `bold` | `False` | Bold text |
+
+**`Threshold`** (a condition of `CellStyle`)
+
+| Key | Default | Description |
+|---|---|---|
+| `value` | (required) | Number to compare with |
+| `class` (`css_class`) | (required) | Classes for a matching cell, separated by spaces (for example `bg-danger text-white`). `class` is a Python keyword, so pass it with `**{...}` as in the example above, or write `css_class=` |
+
+**`ChartDef`** (`ViewDef(chart=...)`)
+
+| Key | Default | Description |
+|---|---|---|
+| `type` | `"line"` | `"line"` or `"bar"` |
+| `x` | (required) | Column for the x axis |
+| `y` | (required) | Column for the y axis; a list draws several series |
+| `x_label` | (unset) | Title of the x axis. Unset: the column name |
+| `y_label` | (unset) | Title or unit of the y axis |
+| `ucl` | (unset) | Upper control limit line |
+| `lcl` | (unset) | Lower control limit line |
+| `target` | (unset) | Target line |
+
+**`AlertRule`** (items of `alerts`)
+
+| Key | Default | Description |
+|---|---|---|
+| `view` | (required) | View to watch |
+| `column` | (required) | Column to watch |
+| `op` | (required) | `">"`, `">="`, `"<"`, `"<="`, `"=="` or `"!="` |
+| `value` | (required) | Number to compare with |
+| `level` | `"warning"` | `"info"`, `"warning"` or `"critical"` |
+| `message` | `""` | Text for the banner and the notifications. Empty: a text such as `temp_trend.temp > 80.0` |
+| `notify` | `[]` | Channels (`"console"`, `"webhook"`, `"email"`). The banner shows without any channel |
+
+**`KpiCard`** (values of `kpis`)
+
+| Key | Default | Description |
+|---|---|---|
+| `title` | (required) | Card heading |
+| `query` | (required) | SQL that returns one value (starts with `SELECT` or `WITH`) |
+| `unit` | `""` | Unit |
+| `target` | (unset) | Target. The card then shows it and changes colour by whether the value meets it |
+| `higher_is_better` | `True` | Whether higher values are better (`False`: lower is better) |
+| `format` | `"{:.0f}"` | Number format (Python format string; `"{:.1f}"` shows one decimal) |
+| `link_view` | (unset) | View opened when the card is clicked |
+
+**`KioskConfig`** (`kiosk=...`)
+
+| Key | Default | Description |
+|---|---|---|
+| `views` | `[]` | Views to rotate. Empty: all views |
+| `rotate_seconds` | `15` | Seconds per view |
+| `theme` | `"dark"` | `"dark"` or `"light"` |
+
+**`DashboardConfig`** (`dashboard=...`)
+
+| Key | Default | Description |
+|---|---|---|
+| `views` | `[]` | Views with a mini chart on the home page (only views with a `chart`). Empty: every view with a `chart` |
+| `columns` | `3` | Charts per row (1–4) |
+
+**`SourceDef`** (values of `sources`: read-only import from files of other tools; the rules are in [docs/design/integrations_v2_2.md](https://github.com/mikawa-bushi/monitor-app/blob/main/docs/design/integrations_v2_2.md), Japanese)
+
+| Key | Default | Description |
+|---|---|---|
+| `kind` | (required) | `"sqlite"`, `"jsonl"` or `"json"` |
+| `path` | (required) | File to read (`~` works) |
+| `table` | (required) | Target table (must be in `tables`) |
+| `source_table` | (unset) | `sqlite`: table to read (required without `query`) |
+| `query` | (unset) | `sqlite`: your own `SELECT` (`:wm` receives the last read position) |
+| `watermark_column` | (unset) | `sqlite`: column used to read only new rows (only with `mode="append"`) |
+| `record_path` | (unset) | `json`: dotted path to the list of records |
+| `mapping` | `{}` | Source key → column name |
+| `mode` | `"append"` | `"append"` or `"replace"` (`jsonl`: `"append"` only) |
+
+</details>
+
 **Check your work before you start the server:**
 
 ```sh
@@ -413,20 +575,21 @@ A misspelled key is reported with its line, and the configuration still loads:
 
 (“config.py line 15: unknown key 'primay_key' in TableDef is ignored — did you mean
 'primary_key'?”) `check` also reports misspelled `MONITOR_*` names in `.env` (a typo in
-`MONITOR_API_KEY` is an error, because authentication would stay off), API keys that are
+`MONITOR_API_KEY` is an error, because authentication would stay off; the server also
+logs a warning about them at start), API keys that are
 example values (`change-me`), shorter than 16 characters or not ASCII, alert and chart
 columns that do not exist in the view, and alert channels that are not configured.
 `check --data` reads the CSV files exactly as `import-csv` does, so it reports the same
 header matches, conversion problems and duplicate primary keys, and, with a PostgreSQL or
 MySQL `MONITOR_DATABASE_URL`, values those databases would reject.
 
-The legacy v1 dict-style `config.py` (`ALLOWED_TABLES` ...) still loads; see
-**Migrating from v0.x** below.
+The legacy dict-style `config.py` of v0.x (`ALLOWED_TABLES` ...; the app's messages call
+it 「v1 形式」, the v1 format) still loads; see **Migrating from v0.x** below.
 
 ## 🖱 Change settings and upload CSV files in the browser
 
-The **⚙️ Settings** page (`/settings`) changes the following without editing
-`config.py`. Saving applies the change at once, without restarting the server,
+The **Settings** page (「設定」 in the sidebar, `/settings`) changes the following without
+editing `config.py`. Saving applies the change at once, without restarting the server,
 and open pages (the wallboard too) reload themselves.
 
 | Tab | What you can change |
@@ -456,12 +619,14 @@ and open pages (the wallboard too) reload themselves.
   removed there), the server starts with `config.py` alone and the settings page
   says so.
 
-**📤 Upload CSV** (`/upload`) imports a CSV file into a table with the same code
-as `monitor-app import-csv`: encoding detection (UTF-8, Excel's Shift_JIS),
-header variants, one transaction (nothing changes on failure) and refusing to
-replace a table from a CSV that lacks its columns. Choose **append** (rows whose
-key exists are skipped) or **replace** (all rows become the CSV's rows). The
-uploaded file is not kept on the server.
+**Upload CSV** (「CSV の取り込み」 in the sidebar, `/upload`) imports a CSV file into a
+table with the same code as `monitor-app import-csv`: encoding detection (UTF-8, Excel's
+Shift_JIS), header variants, one transaction (nothing changes when the file cannot be read
+or a primary key repeats inside it) and refusing to replace a table from a CSV that lacks
+its columns. A row whose value cannot be converted does not fail the import. That row is
+skipped with a warning that names the line, and the other rows are imported. Choose
+**append** (rows whose key exists are skipped) or **replace** (all rows become the CSV's
+rows). The uploaded file is not kept on the server.
 
 **Who can use them.** Settings and CSV upload are *admin features*:
 
@@ -488,7 +653,7 @@ setting) or set them as environment variables, which win over `.env`.
 | `MONITOR_SQLITE_JOURNAL_MODE` | `wal` | SQLite journal mode: `wal` (readers and writers don't wait for each other), `delete`, `truncate`, `persist`, `memory` or `off`. Databases on network shares use `delete` automatically. |
 | `MONITOR_SQLITE_SYNCHRONOUS` | `normal` | `off`, `normal`, `full` or `extra`. `normal` applies only in WAL mode: a power cut can lose the last commits but never corrupts the file. Otherwise SQLite's `full` is used. |
 | `MONITOR_SQLITE_BUSY_TIMEOUT_MS` | `5000` | How long SQLite waits for a lock, in milliseconds. |
-| `MONITOR_DB_WAIT_TIMEOUT` | `15` | Seconds to wait at startup until PostgreSQL/MySQL accepts connections (`0` = don't wait). Wrong passwords fail at once. Each connection attempt gives up after 10 s unless the URL sets its own timeout. |
+| `MONITOR_DB_WAIT_TIMEOUT` | `15` | Seconds to wait at startup until PostgreSQL/MySQL accepts connections (`0` = don't wait). Wrong passwords fail at once. Establishing a connection gives up after 10 s unless the URL sets its own timeout (this does not cover a MySQL port that accepts the connection and then sends nothing). |
 | **Server and web** | | |
 | `MONITOR_HOST` | `127.0.0.1` | Address to listen on. `127.0.0.1` = this PC only; `0.0.0.0` = other PCs too (then set `MONITOR_API_KEY`). |
 | `MONITOR_PORT` | `9990` | Port to listen on (0–65535). |
@@ -499,9 +664,9 @@ setting) or set them as environment variables, which win over `.env`.
 | `MONITOR_API_DOCS` | `true` | Serve the API documentation (`/docs`, `/redoc`, `/openapi.json`). `false` removes all three. |
 | **Security** | | |
 | `MONITOR_API_KEY` | (unset) | Turns on authentication: writes (API, forms, ingest) need the key — `X-API-Key` header, or a login in the browser (the session lasts 12 hours). Use 16 or more random characters; `monitor-app deploy` writes one into `.env`. An empty value counts as unset. |
-| `MONITOR_PROTECT_READS` | `false` | Require the key for reading too (pages, read APIs and the API documentation). |
+| `MONITOR_PROTECT_READS` | `false` | Require the key for reading too (pages, read APIs and the API documentation). Has no effect unless `MONITOR_API_KEY` is set (with `MONITOR_ADMIN_KEY` alone, reading and writing need no key). |
 | `MONITOR_ADMIN_KEY` | (unset) | Key for the admin features only (settings page, CSV upload). When set, they accept this key and nothing else; logging in with it also allows reading and writing. Unset: `MONITOR_API_KEY` works. See **Change settings and upload CSV files in the browser** above. |
-| `MONITOR_ALLOWED_HOSTS` | (unset) | Host names the server answers to (comma list; `*.example.com` matches subdomains, `*` turns the check off). Unset: a server that listens on `127.0.0.1` refuses host names other than `localhost`, its own names and IP addresses (DNS-rebinding protection); LAN, Docker and the reverse-proxy setups below are not checked. A list is enforced on every interface. |
+| `MONITOR_ALLOWED_HOSTS` | (unset) | Host names the server answers to (comma list; `*.example.com` matches subdomains, `*` turns the check off). Unset: a server that listens on `127.0.0.1` refuses host names other than `localhost`, its own names and IP addresses (DNS-rebinding protection); a server that listens on `0.0.0.0` or another address, and the reverse-proxy setups below, are not checked. A list is enforced on every interface. |
 | `MONITOR_CORS_ORIGINS` | `[]` | Other web origins allowed to call the API, as JSON: `["http://localhost:3000"]`. Empty = same origin only. |
 | **CSV import** | | |
 | `MONITOR_CSV_DIR` | `csv` | Folder with the CSV files (relative to the folder you start the command in). |
@@ -509,7 +674,7 @@ setting) or set them as environment variables, which win over `.env`.
 | `MONITOR_CSV_ENCODING_FALLBACK` | `cp932` | Encodings `auto` tries after UTF-8 (comma list). |
 | `MONITOR_INGEST_WATCH` | `false` | Watch the CSV folder and import changed files automatically (also polls `sources`). |
 | `MONITOR_INGEST_INTERVAL` | `5` | Seconds between checks of the CSV folder. |
-| `MONITOR_INGEST_MODE` | `replace` | `replace` (the table becomes the CSV's content) or `append` (only rows appended to the CSV; the read position is kept in the database, so rows appended while the server was stopped are imported at the next start). |
+| `MONITOR_INGEST_MODE` | `replace` | `replace` (the table becomes the CSV's content) or `append` (only rows appended to the CSV; the read position is kept in the database, so rows appended while the server was stopped are imported at the next start; a file with no saved position is read from its end, see **Folder watching** below). |
 | **View cache** | | |
 | `MONITOR_VIEW_CACHE_TTL_MS` | `1000` | How long a view result is shared between clients, in ms (`0` = no cache). Applies to PostgreSQL/MySQL and to time-dependent SQL. |
 | `MONITOR_VIEW_CACHE_MAX_AGE_MS` | `15000` | File SQLite: changes are detected at once; an unchanged result is reused for at most this long (ms). |
@@ -530,7 +695,7 @@ setting) or set them as environment variables, which win over `.env`.
 | `MONITOR_ALERT_EMAIL_TO` | (unset) | Recipients (comma list). |
 | `MONITOR_NOTIFY_RETRIES` | `2` | Retries after a failed notification (waits 1, 2, 4 … s, at most 30 s). |
 | **Audit log** | | |
-| `MONITOR_AUDIT_ENABLED` | `false` | Record changes made through the table API and the entry forms (who, when, before/after); read them at `/api/audit`. Bulk ingest, CSV imports, `sources` and retention are not recorded. |
+| `MONITOR_AUDIT_ENABLED` | `false` | Record changes made through the table API and the entry forms (who, when, before/after), settings saved or reset on the settings page (table `_settings`) and CSV files uploaded in the browser (action `import`); read them at `/api/audit`. Bulk ingest (`/api/ingest/{table}`), the `import-csv` command, folder watching, `sources` and retention are not recorded. |
 | **Logging** | | |
 | `MONITOR_LOG_LEVEL` | `INFO` | `critical`, `error`, `warning`, `info`, `debug` or `trace` (any case). |
 | `MONITOR_LOG_FORMAT` | `text` | `text` or `json` (one JSON object per line, for log collectors). |
@@ -542,7 +707,10 @@ setting) or set them as environment variables, which win over `.env`.
 - A wrong value is explained in a short message instead of a traceback, for example
   `MONITOR_PORT='abc'(整数を指定してください)` ("give a whole number"). Passwords, keys
   and URLs are never printed.
-- `monitor-app check` reports `MONITOR_*` names that are not settings (typos).
+- `monitor-app check` reports `MONITOR_*` names that are not settings (typos), and the
+  server logs a warning about them at start.
+- Every response carries the headers `X-Content-Type-Options: nosniff`,
+  `X-Frame-Options: SAMEORIGIN` and `Referrer-Policy: same-origin`.
 
 ## ⚡ Performance and data safety
 
@@ -553,7 +721,8 @@ A power cut can lose the last few commits, but does not corrupt the database; se
 next to the database (`database.db-wal`, `database.db-shm`): move or copy them together,
 or better, use `monitor-app backup`. On network shares WAL does not work, so Monitor App
 switches to `delete` automatically for UNC paths, mapped network drives, NFS/SMB mounts,
-WSL's `/mnt/c` and Docker Desktop folders. macOS network shares are not detected: set
+WSL's `/mnt/c` and folders a virtual machine shares with its host (for example 9p and
+virtiofs). macOS network shares are not detected: set
 `MONITOR_SQLITE_JOURNAL_MODE=delete` there. `delete` is also the setting to get the
 2.3 behaviour back.
 
@@ -596,22 +765,26 @@ compressed once per change, not once per request.
 **CSV encodings.** With the default `MONITOR_CSV_ENCODING=auto`, each file is read as
 UTF-8 (with or without BOM) and, if that fails, as cp932 (Excel's
 「CSV(コンマ区切り)」); a warning names the file and the encoding used. Caution:
-Western-European Windows files (cp1252) are then also read as cp932 and get garbled
-characters (`25°C` → `25ｰC`). For such files set `MONITOR_CSV_ENCODING=cp1252` (or
+Western-European Windows files (cp1252) are then also read as cp932. Depending on their
+bytes, they import with garbled characters (`25°C` → `25ｰC`) or fail as unreadable. For
+such files set `MONITOR_CSV_ENCODING=cp1252` (or
 `MONITOR_CSV_ENCODING_FALLBACK=cp1252`). A few corrupt bytes in a UTF-8 file do not switch
 it to cp932: only the rows that contain them are skipped, each with a warning that names
 the line. NUL bytes (left by a power cut on SD cards) are removed, and rows that cannot be
 parsed as CSV are skipped with a warning.
 
-**Importing safely.** Every import runs in one transaction (all or nothing). Header
-spelling variants (`Name` vs `name`, full-width letters, extra spaces, BOM) are matched to
-the declared columns. A replacing import keeps a table as it is when a declared column
+**Importing safely.** Every import runs in one transaction, so when an import stops on
+an unreadable file or a repeated primary key, no table changes. A value that cannot be
+converted does not stop it; only that row is skipped, with a warning that names the line.
+Header spelling variants (`Name` vs `name`, full-width letters, extra spaces, BOM) are
+matched to the declared columns. A replacing import keeps a table as it is when a declared column
 (other than the primary key) is missing from its header (`--force` overrides). CSV files
 that match no table are listed, with a suggestion when only the letter case differs. Rows
 whose values are all empty (Excel's `,,,` lines) are skipped. A primary key that appears
-twice in one CSV stops the import with both line numbers. On PostgreSQL/MySQL, a value
-that does not fit its column (text longer than 255 characters, a number out of range) skips
-only that row, with a warning. On SQLite, a replacing import first reads the CSV into a
+twice in one CSV stops the import with both line numbers. A whole number that does not
+fit in 64 bits skips only that row, with a warning, on every database. On PostgreSQL/MySQL
+the same happens to any other value that does not fit its column (text longer than 255
+characters, a number out of range). On SQLite, a replacing import first reads the CSV into a
 temporary table and locks the database only for the final swap, so forms and the API keep
 working during a large import (it needs temporary disk space about the size of the table).
 
@@ -622,18 +795,31 @@ so a 1-million-row log costs nothing extra, and a half-written last line waits u
 is complete. If a file is rotated or rewritten, it is read again from the top; rows whose
 primary key exists are skipped, but files without a primary-key column get those rows
 again. The read position is saved in the database, so rows appended while the server was
-stopped are imported at the next start. Two exceptions: right after a full import at
+stopped are imported at the next start. A file with no saved position is read from its
+end, and the rows already in it are not imported. A file has no saved position the first
+time append watching reads it (the first start after upgrading from 2.3 counts too),
+after `MONITOR_CSV_ENCODING` or `MONITOR_CSV_ENCODING_FALLBACK` changes between encodings
+that can be read from the middle of a file (UTF-8, Shift_JIS (cp932), EUC-JP, Latin-1,
+cp1252) only and a setting that includes any other encoding, and after any import that
+wrote rows to its table, whether or not the server was running:
+`import-csv` (with `--keep` or `--if-empty` only when it added rows),
+`runserver --import-csv`, `--import-csv-if-empty` when it filled an empty table, and an
+upload in the browser in either mode. To lose no rows, make the first start
+`runserver --import-csv-if-empty`, so the rows already in the file are imported before
+watching begins. After an import while the server is stopped, start the server before
+rows are appended to that CSV file. After an import while it runs, keep it running until
+the next row appended to that file has been imported. Right after a full import at
 startup (`runserver --import-csv`, or the first start with `--import-csv-if-empty`), rows
-appended during the few seconds before the watcher starts are not imported
-(`monitor-app serve --append` has no such gap), and the first start after upgrading from
-2.3 begins at the end of the file. A file whose import failed (for example "database is
-locked") is tried again at the next check, then at growing intervals up to 60 s, and
-`/api/health` shows the error until it succeeds.
+appended during the few seconds before the watcher starts are not imported either
+(`monitor-app serve --append` has no such gap). A file whose import failed (for example
+"database is locked") is tried again at the next check, then at growing intervals up to
+60 s. Until it succeeds, `tasks."ingest watcher".last_error` in `/api/health` names the
+error type; `status` stays `ok` and the HTTP code stays `200`.
 
-**Stopping.** `docker stop`, `systemctl stop` and Ctrl+C stop running background work
+**Stopping.** `systemctl stop` (SIGTERM) and Ctrl+C stop running background work
 (folder watching, retention, alert checks, `sources`) at its next SQL statement and roll
-back its transaction. The server waits at most about 4.5 s for it, so a long import never
-delays the shutdown until the container is killed.
+back its transaction. The server waits at most about 4.5 s for it, so even during a long
+import it stops before systemd kills it (after 15 s in the unit that `deploy` writes).
 
 ## 🖥 Deploy
 
@@ -659,7 +845,9 @@ journalctl -u monitor-app -f     # logs
 
 The service runs `runserver --import-csv-if-empty` as your user, restarts after a crash
 and reads the project's `.env` (where `deploy` put a generated API key; with `sudo`, the
-new `.env` belongs to the user who ran `sudo`). `deploy systemd` stops when the folder has
+new `.env` belongs to the user who ran `sudo`). The service listens on `127.0.0.1`, so
+only this PC can open it. To open it from other PCs, set `MONITOR_HOST=0.0.0.0` in `.env`
+and restart the service (`deploy` says so too). `deploy systemd` stops when the folder has
 no `config.py` (`--force` writes the unit anyway; `--config FILE` uses another settings
 file). For more than one project, rename the unit file (`monitor-app-line2.service`).
 
@@ -678,9 +866,11 @@ powershell -ExecutionPolicy Bypass -File .\install-task.ps1 -AtLogon
 powershell -ExecutionPolicy Bypass -File .\install-task.ps1 -Uninstall
 ```
 
-Keep the project on a local drive (the boot task cannot use network drives). The script
-warns when other users of the PC can change the project folder, `config.py` or
-`start-monitor.bat`. `-AsSystem` runs the task as the SYSTEM account instead (not
+`start-monitor.bat` also listens on `127.0.0.1`. To open the app from other PCs, set
+`MONITOR_HOST=0.0.0.0` in `.env` before you start it. Keep the project on a local drive
+(the boot task cannot use network drives). The script warns when other users of the PC
+can change the project folder, `config.py` or `start-monitor.bat` (it does not check
+when run with `-AtLogon`). `-AsSystem` runs the task as the SYSTEM account instead (not
 recommended: anything in the project folder then runs with full rights). Task Scheduler
 does not restart a server that crashed: check `logs\monitor.log`.
 
@@ -714,12 +904,12 @@ Caddy:
 ```
 
 - Monitor App trusts `X-Forwarded-*` headers only from `MONITOR_FORWARDED_ALLOW_IPS`
-  (default `127.0.0.1`). If the proxy runs on another machine, or Monitor App runs in
-  Docker (connections then come from the Docker gateway, e.g. `172.17.0.1`), set it to
-  the proxy's address, or to `*` when only the proxy can reach the port. Only then does
+  (default `127.0.0.1`). If the proxy runs on another machine, set it to the proxy's
+  address, or to `*` when only the proxy can reach the port. Only then does
   the login cookie get the `Secure` flag behind HTTPS.
 - Do not choose a sub-path that is also an app path (`/api`, `/static`, `/table`,
-  `/form`, `/kiosk`, `/login`, `/docs`); a warning is logged if you do.
+  `/form`, `/kiosk`, `/login`, `/settings`, `/upload`, `/docs`, `/redoc`,
+  `/openapi.json`); a warning is logged if you do.
 - The login cookie is limited to the sub-path, so several instances on one host keep
   separate sessions.
 - A proxy on the same machine that serves Monitor App at the root path (no
@@ -746,8 +936,9 @@ MONITOR_DATABASE_URL=postgresql+psycopg://monitor:change-me@db-server:5432/monit
   services) are rejected with a hint to write `postgresql+psycopg://...` (or
   `postgresql+pg8000://...` when psycopg is not installed).
 - At startup Monitor App waits up to `MONITOR_DB_WAIT_TIMEOUT` (15 s) for the database
-  server, so it can start together with it (Docker Compose, boot). Each connection
-  attempt gives up after 10 s, also for a host that does not answer.
+  server, so it can start together with it (at boot, for example). Establishing a
+  connection gives up after 10 s, also for a host that does not answer. Neither limit
+  covers a MySQL port that accepts the connection and then sends nothing.
 - Tables are created at the first start. `monitor-app check` compares `config.py` with
   the existing tables and `monitor-app migrate` adds new columns.
 - **Tables created by 2.4** store whole-number columns other than keys as `BIGINT` (Unix
@@ -789,24 +980,26 @@ It answers `200` when the database responds to `SELECT 1` and `503` (with
 |---|---|
 | `/` | Home: dashboard with mini charts, KPI cards and the list of views |
 | `/table/{view}` | Live table / chart page |
-| `/kiosk` | Andon wallboard (full screen, rotating) |
-| `/form/{table}` | Operator entry form |
+| `/kiosk` | Andon wallboard (full screen, rotating). Without `kiosk=` it rotates all views every 15 seconds in the dark theme |
+| `/form/{table}` | Operator entry form, for every table. `TableDef.form` adds a link on the home page and customises the form |
 | `/settings` | Settings page (admin feature) |
 | `/upload` | CSV upload (admin feature) |
 | `/login` | Login page (used when `MONITOR_API_KEY` or `MONITOR_ADMIN_KEY` is set) |
 | `/docs`, `/redoc` | OpenAPI documentation (these two pages load pinned Swagger UI / ReDoc versions from a CDN; login needed with `MONITOR_PROTECT_READS`; off with `MONITOR_API_DOCS=false`) |
-| `GET/POST /api/tables/{table}` | List rows (`?limit=`, `?offset=`; pages are ordered by primary key) / add a row |
+| `GET/POST /api/tables/{table}` | List rows (`?limit=`, `?offset=`; `?offset=` works only together with `?limit=`; pages are ordered by primary key) / add a row (an integer primary key you send is ignored and a new number is assigned; a primary key that is not an integer is taken from the request; use `/api/ingest/{table}` to keep your own integer keys) |
 | `GET/PUT/DELETE /api/tables/{table}/{id}` | One row |
 | `POST /api/ingest/{table}` | Bulk insert (one object or a list). `?on_conflict=error` (default: duplicate key → `409`, nothing saved), `ignore` (skip existing keys; safe to resend), `update` (overwrite) |
-| `GET /api/views/{view}` | View data (`?limit=`, `?offset=`); sends an `ETag`, answers `304` when unchanged |
+| `GET /api/views/{view}` | View data (`?limit=`, `?offset=`; `?offset=` works only together with `?limit=`); sends an `ETag`, answers `304` when unchanged |
 | `GET /api/views/batch?names=a,b` | Several views in one request |
 | `GET /api/views/{view}/stream` | Live updates (Server-Sent Events) |
-| `GET /api/views/{view}/export` | `?format=csv` or `xlsx`; `?bom=1` adds a UTF-8 BOM so Excel shows Japanese text correctly. Text that starts with `=` `+` `-` `@` is exported so that spreadsheets do not run it as a formula; `?raw=1` exports the values exactly as stored |
+| `GET /api/views/{view}/export` | `?format=csv` (default) or `xlsx`. `xlsx` without the `xlsx` extra, and any other value, return CSV. `?bom=1` adds a UTF-8 BOM so Excel shows Japanese text correctly. Text that starts with `=` `+` `-` `@` is exported so that spreadsheets do not run it as a formula; `?raw=1` exports the values exactly as stored |
 | `GET /api/kpis`, `/api/alerts`, `/api/schema` | KPI values, active alerts, table definitions |
 | `GET /api/audit` | Change history (`?table=`, `?limit=`) when `MONITOR_AUDIT_ENABLED=true` |
 | `GET/PUT/DELETE /api/settings` | Settings editable in the browser / check and save (`{"settings": {...}, "revision": "..."}`; errors → `422`, saved by someone else first → `409`) / return to `config.py`. Admin feature |
 | `POST /api/settings/check` | Check without saving (same rules as `monitor-app check`). Admin feature |
 | `POST /api/upload/{table}` | CSV upload (multipart `file`, `mode=append` or `replace`, `force`). Admin feature |
+| `POST /api/login` | Log in (form fields `key` and `next`). A matching key sets the session cookie and redirects to `next` (default `/`); a wrong key redirects to `/login?error=1` (both `303`) |
+| `POST /api/logout` | Log out: ends the session on the server (until the server restarts), deletes the cookie and redirects to `/login` (`303`) |
 | `GET/HEAD /api/health` | Health check (see above) |
 
 With `MONITOR_API_KEY` set, send the key in the `X-API-Key` header:
@@ -818,14 +1011,27 @@ curl -X POST "http://127.0.0.1:9990/api/ingest/readings?on_conflict=ignore" \
 # {"success":true,"inserted":1,"skipped":0}
 ```
 
-Errors come back as JSON with a code, for example
-`{"detail": {"code": "CONFLICT", "message": "..."}}`: `404` (`TABLE_NOT_FOUND`,
-`VIEW_NOT_FOUND`, `RECORD_NOT_FOUND`), `409 CONFLICT` (duplicate key, row still
-referenced), `422 INVALID_PAYLOAD` (value too long, out of range or malformed),
-`503 DATABASE_BUSY` (the database is locked, for example by a large import; retry after
-the `Retry-After` seconds) and `500` (`DB_SCHEMA_MISMATCH`, `DATABASE_ERROR`,
-`INTERNAL_ERROR`) with a `ref=` that points to the details in the server log. SQL and the
-values you sent are never echoed.
+Errors raised by the app come back as JSON with a code, for example
+`{"detail": {"code": "CONFLICT", "message": "..."}}`:
+
+- `401 UNAUTHORIZED` (no key or a wrong key)
+- `403 ADMIN_DISABLED` (the admin features are off in this configuration),
+  `403 CROSS_SITE_REQUEST` (a request sent from a page on another site)
+- `404` (`TABLE_NOT_FOUND`, `VIEW_NOT_FOUND`, `RECORD_NOT_FOUND`)
+- `409 CONFLICT` (duplicate primary key; on PostgreSQL/MySQL also a row whose parent does
+  not exist, or deleting a row that other rows reference; SQLite does not check foreign
+  keys), `409 STALE_SETTINGS` (someone else saved the settings first)
+- `422 INVALID_PAYLOAD` (a malformed value, or a whole number that does not fit in 64 bits;
+  on PostgreSQL/MySQL also text that is too long or a number out of the column's range),
+  `422 INVALID_SETTINGS` (the settings have errors and were not saved)
+- `503 DATABASE_BUSY` (the database is locked, for example by a large import; retry after
+  the `Retry-After` seconds)
+- `500` (`DB_SCHEMA_MISMATCH`, `DATABASE_ERROR`, `INTERNAL_ERROR`,
+  `QUERY_EXECUTION_ERROR`) with a `ref=` that points to the details in the server log
+
+SQL and the values you sent are never echoed. Some errors carry no code: a request that
+fails FastAPI's own validation (`422` with `detail` as a list), an unknown path or method
+(`404`, `405`, with `{"detail": "..."}`) and a refused host name (`400`, plain text).
 
 ## 🔌 External tool integrations
 
@@ -840,7 +1046,9 @@ config = netdiag.attach(config)
 config = network_checker.attach(config, hosts=["plc-01", "gateway"])
 ```
 
-Each `attach()` call merges tables, views, KPIs and alert rules into your config. Run
+Each `attach()` call merges tables, `sources`, views and KPIs into your config. netdiag
+and network_checker also add an alert rule; procdiag adds one only when you pass
+`findings_json`. Run
 `monitor-app sync-sources` to import on demand (for example from cron), or set
 `MONITOR_INGEST_WATCH=true` for continuous polling. Full reference (Japanese):
 [docs/design/integrations_v2_2.md](https://github.com/mikawa-bushi/monitor-app/blob/main/docs/design/integrations_v2_2.md)
@@ -889,8 +1097,8 @@ Existing projects and databases keep working. Things you may notice:
   appear next to the database. Back up with `monitor-app backup` instead of copying
   `database.db` alone. `MONITOR_SQLITE_JOURNAL_MODE=delete` restores the old mode.
 - **CSV encoding is detected** (`MONITOR_CSV_ENCODING=auto`): cp932 files that used to
-  fail now import. cp1252 files now import with garbled characters instead of failing;
-  set `MONITOR_CSV_ENCODING=cp1252` for them.
+  fail now import. cp1252 files, depending on their bytes, import with garbled characters
+  or fail as unreadable; in both cases set `MONITOR_CSV_ENCODING=cp1252` for them.
 - **Use `runserver --import-csv-if-empty`.** `--import-csv` still replaces the tables at
   every start and now warns when a table with an entry form is replaced.
 - **Imports are stricter and safer**: a replacing import keeps the rows of a table whose
@@ -904,7 +1112,9 @@ Existing projects and databases keep working. Things you may notice:
 - **`/api/health`** returns `503` when the database is unreachable, and its body gained
   `version`, `database` and `tasks`.
 - **Log in again once**: login sessions from 2.3.x are no longer accepted. A session now
-  ends after 12 hours, and logging out ends it on the server too.
+  ends after 12 hours, and logging out ends it on the server too. The server keeps the
+  logged-out sessions in memory only, so after a restart a logged-out cookie works again
+  until its 12 hours are up.
 - **An empty `MONITOR_API_KEY=` line** now means "no key". Before, authentication looked
   switched on, but it could be bypassed. Set a real key or remove the line.
 - **E-mail notifications verify the SMTP server's certificate.** A relay with a
@@ -1010,7 +1220,9 @@ uv run pre-commit run --all-files  # optional: run across the repo now
 - **check-commit-identity** (pre-push) — rejects commits whose author/committer e-mail is off the allowlist, keeping work/other identities out of history (`scripts/check_commit_identity.py`; extend via the `MONITOR_ALLOWED_EMAILS` env var)
 - **check-ai-traces** (commit + pre-push) — flags traces of AI-agent tools (config dirs, file content, commit metadata) so they don't leak into the repo. Tool patterns are data-driven in `scripts/check_ai_traces.py` (extend the `TOOLS` list or `MONITOR_AI_TRACE_EXTRA`; ignore paths via `.ai-trace-ignore`)
 
-Audit the **whole working tree and full git history** on demand:
+Audit **every file git tracks and the full git history** on demand (untracked files are
+not scanned; `README.md`, `README_ja.md`, `.pre-commit-config.yaml`,
+`scripts/check_ai_traces.py` and the paths in `.ai-trace-ignore` are always skipped):
 
 ```sh
 python3 scripts/check_ai_traces.py --all   # exit 0 = no traces found
