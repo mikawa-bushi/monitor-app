@@ -62,7 +62,10 @@ def parse_stored_datetime(value: Any) -> Any:
     if parsed.tzinfo is not None:
         from ..services.coercion import to_local_naive
 
-        return to_local_naive(parsed)
+        try:
+            return to_local_naive(parsed)
+        except ValueError:
+            return value
     return parsed
 
 

@@ -10,6 +10,10 @@ from typing import Any
 
 from pydantic import BaseModel
 
+#: ``?limit=`` / ``?offset=`` の上限。SQLite・PostgreSQL(bigint)が LIMIT・OFFSET に
+#: 受け付けるのは符号付き 64 ビットの整数まで(MySQL は符号なし 64 ビットまで)。
+MAX_ROWS = 2**63 - 1
+
 
 class TableDataResponse(BaseModel):
     table_name: str

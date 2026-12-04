@@ -35,7 +35,7 @@ from ...services.view_service import ViewService, ViewSnapshot, dumps
 from ...settings.declarative import MonitorConfig
 from ...web.serving import GZIP_COMPRESSLEVEL, GZIP_MINIMUM_SIZE, accepts_gzip
 from ..deps import get_alert_engine, get_config, get_view_service, require_read_auth
-from ..schemas import ViewDataResponse
+from ..schemas import MAX_ROWS, ViewDataResponse
 
 router = APIRouter(prefix="/api/views", tags=["Views"])
 
@@ -169,8 +169,10 @@ def get_views_batch(
 def get_view(
     view_name: str,
     request: Request,
-    limit: int | None = Query(None, ge=1, description="返す最大行数"),
-    offset: int = Query(0, ge=0, description="先頭から飛ばす行数(limit 指定時のみ)"),
+    limit: int | None = Query(None, ge=1, le=MAX_ROWS, description="返す最大行数"),
+    offset: int = Query(
+        0, ge=0, le=MAX_ROWS, description="先頭から飛ばす行数(limit 指定時のみ)"
+    ),
     service: ViewService = Depends(get_view_service),
     engine: AlertEngine = Depends(get_alert_engine),
     _: None = Depends(require_read_auth),

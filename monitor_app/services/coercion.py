@@ -69,6 +69,8 @@ def to_local_naive(value: _dt.datetime) -> _dt.datetime:
     DB の日時列はタイムゾーンを持たない(SQLite / MySQL の DATETIME、PostgreSQL の
     timestamp without time zone)。``2026-10-21T08:00:00Z`` などは保存前に現地時刻へ
     揃え、ほかの行(現地時刻で書かれた値)と並べ替え・比較できるようにする。
+    現地時刻が 1〜9999 年を外れる値(``9999-12-31T23:59:59-01:00`` など)は ValueError
+    (ほかの読めない値と同じく、変換できない値として扱う)。
     """
     if value.tzinfo is None or value.utcoffset() is None:
         return value
@@ -78,7 +80,10 @@ def to_local_naive(value: _dt.datetime) -> _dt.datetime:
         # 1970 年より前などで OS の現地時刻変換が使えないとき(Windows)は、現在の
         # UTC からのずれで換算する。
         offset = _dt.datetime.now().astimezone().utcoffset() or _dt.timedelta(0)
-        local = value.astimezone(_dt.timezone(offset))
+        try:
+            local = value.astimezone(_dt.timezone(offset))
+        except OverflowError:
+            raise ValueError(f"{value} は現地時刻にすると範囲外です") from None
     return local.replace(tzinfo=None)
 
 
