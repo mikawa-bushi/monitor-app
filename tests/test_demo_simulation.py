@@ -18,6 +18,7 @@ from monitor_app.demo.simulation import (
     HISTORY_STEP,
     KEEP_DAYS,
     LIVE_STEP,
+    REPLENISH_CYCLE,
     Item,
     Location,
     Lot,
@@ -181,7 +182,7 @@ def _tiny(shelf_life: int | None = 10, safety: int = 100) -> Masters:
     )
 
 
-MID_CYCLE_DELIVERY = datetime(2026, 11, 5, 6, 0)
+MID_CYCLE_DELIVERY = datetime(2026, 11, 5, 12, 0)
 
 
 def _seeded(masters: Masters, lots: list[Lot], rows: list[tuple]) -> Warehouse:
@@ -243,14 +244,15 @@ def test_replenishment_waits_for_the_cycle_and_respects_capacity():
     wh = Warehouse(masters, [lot], {"SKU-0001": t0})
     wh.apply([Movement(t0, "入荷", "L-A", "A-01-01", 100)])
     rng = random.Random(0)
-    within = wh.step(t0 + timedelta(hours=23, minutes=59), LIVE_STEP, rng)
+    cycle = timedelta(seconds=REPLENISH_CYCLE)
+    within = wh.step(t0 + cycle - timedelta(minutes=1), LIVE_STEP, rng)
     assert all(m.kind != "入荷" for m in within.movements)
     room = sum(wh.free_cases(loc) for loc in masters.locations)
-    due = wh.step(t0 + timedelta(hours=24), LIVE_STEP, rng)
+    due = wh.step(t0 + cycle, LIVE_STEP, rng)
     assert {m.kind for m in due.movements} == {"入荷"}
     assert sum(m.qty for m in due.movements) == room * 10
     assert [wh.free_cases(loc) for loc in masters.locations] == [0, 0]
-    again = wh.step(t0 + timedelta(hours=24, seconds=4), LIVE_STEP, rng)
+    again = wh.step(t0 + cycle + timedelta(seconds=4), LIVE_STEP, rng)
     assert all(m.kind != "入荷" for m in again.movements)
 
 
