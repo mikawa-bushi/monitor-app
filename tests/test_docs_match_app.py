@@ -102,7 +102,9 @@ def test_readme_names_every_setting(name):
 @pytest.mark.parametrize("name", READMES)
 def test_readme_names_only_real_settings(name):
     named = {
-        env for env in ENV_NAME.findall(_readme(name)) if not env.startswith(TEST_PREFIX)
+        env
+        for env in ENV_NAME.findall(_readme(name))
+        if not env.startswith(TEST_PREFIX)
     }
     assert sorted(named - known_env_keys() - HOOK_VARIABLES) == []
 
