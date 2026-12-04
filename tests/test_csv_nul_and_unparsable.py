@@ -51,14 +51,14 @@ def _ids(db) -> list[int]:
 def test_nul_padding_does_not_stop_the_tailer(env):
     importer, path, db = env
     path.write_bytes(b"id,v\n1,1.0\n")
-    state = importer.init_tail("m", path)
+    state = importer.tail.init("m", path)
     with path.open("ab") as fh:
         fh.write(b"\x00" * 512)  # 電源断で末尾が 0 埋め
         fh.write(b"3,3.0\n")  # 再起動後もロガーは続きに書く
-    assert importer.tail_append("m", path, state) == 1
+    assert importer.tail.append("m", path, state) == 1
     with path.open("ab") as fh:
         fh.write(b"4,4.0\n")
-    assert importer.tail_append("m", path, state) == 1
+    assert importer.tail.append("m", path, state) == 1
     assert _ids(db) == [3, 4]
 
 
@@ -73,7 +73,7 @@ def test_nul_padding_in_the_middle_is_ignored_by_the_full_import(env):
 def test_init_tail_survives_nul_inside_quotes(env):
     importer, path, _db = env
     path.write_bytes(b'id,v\n1,"1.0"\n' + b"\x00" * 64 + b'2,"2.0"\n')
-    state = importer.init_tail("m", path)
+    state = importer.tail.init("m", path)
     assert state.offset == path.stat().st_size and state.records == 2
 
 
@@ -89,7 +89,7 @@ def test_an_oversized_field_skips_only_that_row(env, caplog):
     db_rows = _ids(db)
     state = TailState()
     path.write_text(f'id,v\n4,4.0\n5,"{huge}"\n6,6.0\n')
-    importer.tail_append("m", path, state)
+    importer.tail.append("m", path, state)
     assert _ids(db) == sorted({*db_rows, 4, 6})
     assert any("m.csv 3行目: CSV として読めないため" in m for m in caplog.messages)
 

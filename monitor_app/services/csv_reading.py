@@ -12,6 +12,7 @@ import codecs
 import csv
 import difflib
 import logging
+import re
 from array import array
 from bisect import bisect_left
 from collections.abc import Callable, Iterable, Iterator, Sequence
@@ -25,7 +26,6 @@ from ..settings.declarative import MonitorConfig
 from ..settings.infer import numeric_kind
 from . import csv_encoding
 from .coercion import CoercionError
-from .csv_tail import _BadRow, _unparsable_message, _whole_lines
 from .rows import HeaderPlan, RowConverter, normalize_name
 from .value_limits import ValueLimits
 
@@ -33,6 +33,7 @@ logger = logging.getLogger("monitor_app.importer")
 
 #: 文字コードの判別に読むファイル先頭のバイト数。
 _SNIFF_BYTES = 64 * 1024
+_EOL = re.compile(rb"\r\n|\r|\n")
 #: 列名から str と推論した列が数値ばかりか(DX-08)を確かめる値の数(列ごと)。
 _TYPE_HINT_SAMPLE = 10_000
 #: 取り込み警告に並べる行番号の最大数。
@@ -44,6 +45,31 @@ _STRIP_NUL = methodcaller("replace", "\x00", "")
 #: 取り込み結果(TableImportResult・ImportReport)にも同じ内容が入るログの印。
 #: ``import-csv`` は結果の一覧に表示するため、このログを出さない(D5-06)。
 IN_RESULT = {"monitor_in_result": True}
+
+
+class _BadRow(list):
+    """読めなかった行の代わりに置く行(``message`` は警告に載せる理由)。
+
+    空行(取り込みは数えずに飛ばす)と区別するため、空のセルを 1 つ持つ。
+    """
+
+    def __init__(self, message: str) -> None:
+        super().__init__(("",))
+        self.message = message
+
+
+def _unparsable_message(exc: csv.Error) -> str:
+    return f"CSV として読めないため、この行は取り込みません({exc})"
+
+
+def _whole_lines(data: bytes, *, from_start: bool, to_end: bool) -> bytes:
+    """``data`` から、途中で切れた最初・最後の行を除いた部分(行の区切りはバイトで探す)。"""
+    if not from_start:
+        first = _EOL.search(data)
+        data = data[first.end() :] if first else b""
+    if not to_end:
+        data = data[: max(data.rfind(b"\n"), data.rfind(b"\r")) + 1]
+    return data
 
 
 class _PlanMismatch(Exception):

@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 
 from .connectors import SourceReadError
-from .csv_tail import TailState
+from .csv_tail import TailState, tail_key
 from .importer import CsvImporter
 from .periodic import PeriodicTask
 
@@ -168,7 +168,7 @@ class IngestWatcher(PeriodicTask):
             if not path.exists() or table_name in self._resumed:
                 continue
             try:
-                state, resumed = self._start_tail(table_name, path)
+                state, resumed = self.importer.tail.start(table_name, path)
             except Exception as exc:  # noqa: BLE001 - 起動を止めない
                 logger.warning("row-count 初期化失敗 %s: %s", table_name, exc)
                 continue
@@ -178,26 +178,14 @@ class IngestWatcher(PeriodicTask):
                 # 前回の続きから読む: 停止中に追記された行を起動時に取り込む(D3-03)
                 self._resumed.add(table_name)
 
-    def _start_tail(self, table_name: str, path: Path) -> tuple[TailState, bool]:
-        """保存した読み取り位置があればその続きから、無ければファイル末尾から読む。"""
-        start = getattr(self.importer, "start_tail", None)
-        if start is None:  # 互換: start_tail を持たない取り込み器
-            return self.importer.init_tail(table_name, path), False
-        return start(table_name, path)
-
-    def _new_tail(self, table_name: str) -> TailState:
-        """先頭から読む読み取り位置(保存先のキーつき)。"""
-        key = getattr(self.importer, "tail_key", None)
-        return TailState(key=key(table_name) if key is not None else None)
-
     def _import_changed(self, table_name: str) -> bool:
         """変更された 1 つの CSV を取り込む。keep に応じて追記/置換。行が変われば True。"""
         path = self.csv_dir / f"{table_name}.csv"
         if self.keep:
             state = self._tails.get(table_name)
             if state is None:
-                state = self._tails[table_name] = self._new_tail(table_name)
-            inserted = self.importer.tail_append(table_name, path, state)
+                state = self._tails[table_name] = TailState(key=tail_key(table_name))
+            inserted = self.importer.tail.append(table_name, path, state)
             self._row_counts[table_name] = state.records
             return inserted > 0
         result = self.importer.import_table(table_name, path, keep=False)
@@ -305,11 +293,11 @@ class IngestWatcher(PeriodicTask):
                 continue
             if self._has_rows(table_name):
                 # 保存した読み取り位置があればその続き(停止中の追記も取り込む — D3-03)
-                state, _resumed = self._start_tail(table_name, path)
+                state, _resumed = importer.tail.start(table_name, path)
                 counts[table_name] = None
             else:
-                state = self._new_tail(table_name)
-                counts[table_name] = importer.tail_append(table_name, path, state)
+                state = TailState(key=tail_key(table_name))
+                counts[table_name] = importer.tail.append(table_name, path, state)
             self._tails[table_name] = state
             self._row_counts[table_name] = state.records
             self._resumed.add(table_name)

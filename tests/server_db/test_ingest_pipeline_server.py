@@ -179,15 +179,15 @@ def test_tailer_appends_into_a_server_database(tmp_path, server_url):
     path.write_bytes(b"id,ts,v\n1,2026/10/21 8:00,1.5\n")
     importer = CsvImporter(config, registry, db, csv_dir)
     state = TailState()
-    assert importer.tail_append("m", path, state) == 1
+    assert importer.tail.append("m", path, state) == 1
     with path.open("ab") as fh:
         fh.write(b"2,2026/10/21 10:00,2.5\n3,2026/10/21 9:00,3")
-    assert importer.tail_append("m", path, state) == 1  # 3 行目は書きかけ
+    assert importer.tail.append("m", path, state) == 1  # 3 行目は書きかけ
     with path.open("ab") as fh:
         fh.write(b".5\n")
-    assert importer.tail_append("m", path, state) == 1
+    assert importer.tail.append("m", path, state) == 1
     path.write_bytes(b"id,ts,v\n1,2026/10/21 8:00,1.5\n4,2026-10-21T11:00:00,4\n")
-    assert importer.tail_append("m", path, state) == 1  # 縮小 → 先頭から(1 は既存)
+    assert importer.tail.append("m", path, state) == 1  # 縮小 → 先頭から(1 は既存)
     with db.connect() as conn:
         ids = conn.execute(text("SELECT id FROM m ORDER BY ts")).scalars().all()
         assert ids == [1, 3, 2, 4]

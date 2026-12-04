@@ -90,9 +90,9 @@ def test_the_tailer_skips_rejected_values_too(server_url, tmp_path):
         registry = TableRegistry(LIMITS)
         registry.create_all(db)
         importer = CsvImporter(LIMITS, registry, db, tmp_path)
-        state = importer.init_tail("lim", path)
+        state = importer.tail.init("lim", path)
         path.write_text(_limits_csv(), encoding="utf-8")
-        assert importer.tail_append("lim", path, state) == 3
+        assert importer.tail.append("lim", path, state) == 3
     finally:
         db.dispose()
     assert _rows(server_url, "SELECT id FROM lim ORDER BY id") == [(1,), (3,), (4,)]
