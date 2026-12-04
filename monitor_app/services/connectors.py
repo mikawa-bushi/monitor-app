@@ -4,7 +4,8 @@
 取り込み、結果(:class:`PollResult`)を返す。監視ループから繰り返し呼ばれることを前提に
 しており、ソースを読み取れなくても(DB ロック・壊れた JSON など)例外にはしない(ループを
 殺さない)。理由を warning ログに残して結果の ``error`` に入れる。ファイルがまだ無い
-ソースは失敗ではなく ``missing`` にする。
+ソースは失敗ではなく ``missing`` にする。ファイルの有無を確かめられない(フォルダに入る
+権限が無いなど)ときだけは例外を投げる。
 
 取り込んだ行と取り込みカーソル(どこまで読んだか)は同じトランザクションで確定する。
 途中で止まっても(電源断など)「行は入ったがカーソルは古いまま」にならず、次回に同じ
@@ -21,6 +22,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sqlite3
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterable
@@ -112,6 +114,18 @@ class SourceConnector(ABC):
         """ソースを読み取れなかった理由を warning に残し、失敗の結果を返す。"""
         logger.warning("source '%s': %s", self.name, reason)
         return PollResult(error=reason)
+
+    def _stat(self) -> os.stat_result | None:
+        """ソースのファイルの stat。ファイルがまだ無ければ None。
+
+        ほかの OSError(フォルダに入る権限が無いなど)はそのまま投げる。``Path.exists()``
+        は Python 3.14 でそのようなファイルにも False を返し、あるファイルを「まだ無い」と
+        扱ってしまう(3.13 までは PermissionError を投げていた)。
+        """
+        try:
+            return self.path.stat()
+        except (FileNotFoundError, NotADirectoryError):
+            return None
 
     # ------------------------------------------------------------------
     # 共通: raw レコード列挙 → 変換 → DB 挿入
@@ -271,7 +285,8 @@ class SqliteSourceConnector(SourceConnector):
     """sqlite ファイルからの増分/全件取り込みコネクタ。"""
 
     def poll_once(self) -> PollResult:
-        if not self.path.exists():
+        stat = self._stat()
+        if stat is None:
             return PollResult(missing=True)
 
         wc = self.sdef.watermark_column
@@ -279,7 +294,6 @@ class SqliteSourceConnector(SourceConnector):
 
         # watermark なし: mtime:size を cursor に使う
         if wc is None and self.sdef.query is None:
-            stat = self.path.stat()
             cursor_val = f"{stat.st_mtime_ns}:{stat.st_size}"
             if cursor_val == saved:
                 return PollResult()
@@ -386,13 +400,9 @@ class JsonlSourceConnector(SourceConnector):
     """JSONL ファイルの追記を増分取り込みするコネクタ。"""
 
     def poll_once(self) -> PollResult:
-        if not self.path.exists():
+        stat = self._stat()
+        if stat is None:
             return PollResult(missing=True)
-
-        try:
-            stat = self.path.stat()
-        except OSError as exc:
-            return self._failed(f"stat 失敗: {exc}")
 
         size = stat.st_size
         saved = self.state.get(self.name)
@@ -466,13 +476,9 @@ class JsonSourceConnector(SourceConnector):
     """JSON ファイルを全件取り込むコネクタ。変化なしはスキップ。"""
 
     def poll_once(self) -> PollResult:
-        if not self.path.exists():
+        stat = self._stat()
+        if stat is None:
             return PollResult(missing=True)
-
-        try:
-            stat = self.path.stat()
-        except OSError as exc:
-            return self._failed(f"stat 失敗: {exc}")
 
         cursor_val = f"{stat.st_mtime_ns}:{stat.st_size}"
         saved = self.state.get(self.name)
