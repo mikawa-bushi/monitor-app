@@ -56,8 +56,8 @@ from sqlalchemy import (
 from sqlalchemy.exc import DBAPIError
 
 from ..cancel import stop_scope
+from ..db import bulk
 from ..db import errors as db_errors
-from ..db.bulk import insert_rows
 from ..db.engine import Database
 from ..db.errors import CONFLICT, classify
 from ..db.registry import TableRegistry
@@ -72,20 +72,16 @@ from ..settings.declarative import MonitorConfig
 from ..settings.infer import numeric_kind
 from . import csv_encoding
 from .coercion import CoercionError
-from .csv_tail import (  # noqa: F401 - 従来の名前で import できるように
-    _EOL,
-    _SENTINEL,
+from .csv_tail import (
     _TAIL_BLOCK,
     _WINDOW,
     TailState,
     _BadRow,
     _complete_prefix,
-    _count_lines,
     _first_record_end,
     _parse_complete,
     _parse_complete_safe,
     _read_at,
-    _scan_complete,
     _unparsable_message,
     _whole_lines,
     parse_tail_cursor,
@@ -97,17 +93,11 @@ from .value_limits import ValueLimits, declared_limits, reflected_limits
 
 logger = logging.getLogger("monitor_app.importer")
 
-#: 一括 INSERT を分割する行数(#V5)。1 文へ全行を束ねるとパラメータ上限
-#: (SQLite は約 999/32766 など)に達したり、巨大な文でメモリを圧迫するため。
-INSERT_CHUNK = 1000
-
 #: 取り込みモード(:meth:`CsvImporter.import_all` の ``mode``)。
 IMPORT_MODES = ("replace", "append", "if-empty")
 
 #: 文字コードの判別に読むファイル先頭のバイト数。
 _SNIFF_BYTES = 64 * 1024
-#: 追記監視でバイト位置から読める文字コード(従来の名前。:mod:`.csv_encoding` を参照)。
-_TAILABLE_CODECS = csv_encoding.TAILABLE_CODECS
 #: 列名から str と推論した列が数値ばかりか(DX-08)を確かめる値の数(列ごと)。
 _TYPE_HINT_SAMPLE = 10_000
 #: 取り込み警告に並べる行番号の最大数。
@@ -123,21 +113,6 @@ _LEADING_ZERO = re.compile(r"[+-]?0[0-9]")
 #: 取り込み結果(TableImportResult・ImportReport)にも同じ内容が入るログの印。
 #: ``import-csv`` は結果の一覧に表示するため、このログを出さない(D5-06)。
 IN_RESULT = {"monitor_in_result": True}
-
-
-# 従来の名前(:mod:`.csv_encoding` に移した)。
-_split_encodings = csv_encoding.split_encodings
-_codec_name = csv_encoding.codec_name
-
-
-def insert_in_chunks(conn, table, rows, *, on_conflict: str = "error") -> int:
-    """``rows`` を ``INSERT_CHUNK`` 件ずつに分けて挿入し、新しく入った行数を返す(#V5)。
-
-    列の組が行ごとに違っても、列を落とさずに入れる(:func:`insert_rows`)。``rows`` は
-    反復子でもよい(``INSERT_CHUNK`` 行ずつしか保持しない)。``on_conflict="ignore"`` は
-    主キーが既にある行を読み飛ばす(追記)。
-    """
-    return insert_rows(conn, table, rows, on_conflict=on_conflict, chunk=INSERT_CHUNK)
 
 
 def duplicates_message(name: str, count: int) -> str:
@@ -503,7 +478,9 @@ class CsvImporter:
         self.db = db
         self.csv_dir = Path(csv_dir)
         self.encoding = encoding
-        self.encoding_fallback: list[str] = _split_encodings(encoding_fallback)
+        self.encoding_fallback: list[str] = csv_encoding.split_encodings(
+            encoding_fallback
+        )
         self.on_change = on_change
         self._converters: dict[str, RowConverter] = {}
         #: 一度だけ出す警告の記録(文字コードの判別、DX-08 の型の推奨)。
@@ -615,32 +592,6 @@ class CsvImporter:
             self._notify_change()
         return results
 
-    def dependency_order(self) -> list[str]:
-        """外部キーの参照先(親)が先に来るテーブル名の並び(設定の順を保つ)。
-
-        外部キーを強制する DB では、この順に挿入し、逆順に削除する。自己参照は依存に
-        数えず、循環参照は設定の順で 1 つずつほどく。
-        """
-        deps = {
-            name: {
-                fk.column.table.name
-                for fk in self.registry.get(name).foreign_keys
-                if fk.column.table.name != name
-                and fk.column.table.name in self.config.tables
-            }
-            for name in self.config.tables
-        }
-        ordered: list[str] = []
-        remaining = list(self.config.tables)
-        while remaining:
-            ready = [n for n in remaining if deps[n] <= set(ordered)]
-            if not ready:  # 循環参照: 残りは設定の順のまま
-                ready = remaining[:1]
-            for name in ready:
-                ordered.append(name)
-                remaining.remove(name)
-        return ordered
-
     def unmatched_files(self) -> list[UnmatchedFile]:
         """``csv_dir`` の CSV のうち、どのテーブルにも対応しないもの(CRIT-03)。"""
         try:
@@ -720,7 +671,7 @@ class CsvImporter:
         inserted = 0
         if new_rows:
             with self.db.connect() as conn:
-                inserted = insert_in_chunks(
+                inserted = bulk.insert_in_chunks(
                     conn, self.registry.get(table_name), new_rows, on_conflict="ignore"
                 )
             logger.info(
@@ -931,14 +882,14 @@ class CsvImporter:
         if sample.isascii():
             return
         current = state.encoding or csv_encoding.UTF8_FIRST
-        chain = {_codec_name(current): current}
+        chain = {csv_encoding.codec_name(current): current}
         if self._auto:
             for encoding in self.encoding_candidates():
-                chain.setdefault(_codec_name(encoding), encoding)
+                chain.setdefault(csv_encoding.codec_name(encoding), encoding)
         for encoding in chain.values():
             evidence = csv_encoding.line_evidence(sample, encoding)
             if evidence > 0:
-                name = _codec_name(encoding)
+                name = csv_encoding.codec_name(encoding)
                 state.encoding = "utf-8" if name == "utf-8-sig" else encoding
                 state.evidence = evidence
                 return
@@ -1124,7 +1075,7 @@ class CsvImporter:
                                 plan = _CheckedPlan(plan, work.encoding or "utf-8")
                             records = self._convert_rows(rows, plan, path.name, stats)
                             inserted += (
-                                insert_in_chunks(
+                                bulk.insert_in_chunks(
                                     conn, table, records, on_conflict="ignore"
                                 )
                                 or 0
@@ -1166,7 +1117,7 @@ class CsvImporter:
         """ヘッダを確かめてから 1 トランザクションで書き込む。データが変わったら True。"""
         for src in sources:
             self._inspect(src, mode, force)
-        order = {name: i for i, name in enumerate(self.dependency_order())}
+        order = {name: i for i, name in enumerate(self.registry.dependency_order())}
         ordered = sorted(sources, key=lambda s: order[s.table])
         while True:
             try:
@@ -1422,16 +1373,20 @@ class CsvImporter:
         refs = _self_references(table) if mode != "append" else []
         if not refs or conn.dialect.name == "sqlite":
             if mode == "append":
-                inserted = insert_in_chunks(conn, table, rows, on_conflict="ignore")
+                inserted = bulk.insert_in_chunks(
+                    conn, table, rows, on_conflict="ignore"
+                )
             else:
-                inserted = insert_in_chunks(conn, table, rows)
+                inserted = bulk.insert_in_chunks(conn, table, rows)
             stats.written = True
             return inserted
         # 自分自身を参照する列(親子のツリー)は、親の行より前に子の行があっても入るよう、
         # 空にして入れてから後で埋める(外部キーを強制する DB — D3-07)。
         pk = self.registry.primary_key(table.name)
         pending: list[tuple[Any, dict[str, Any]]] = []
-        inserted = insert_in_chunks(conn, table, _defer_refs(rows, pk, refs, pending))
+        inserted = bulk.insert_in_chunks(
+            conn, table, _defer_refs(rows, pk, refs, pending)
+        )
         stats.written = True
         if pending:
             names = {c: f"_ref_{i}" for i, c in enumerate(refs)}
@@ -1441,7 +1396,7 @@ class CsvImporter:
                 .values({c: bindparam(name) for c, name in names.items()})
             )
             it = iter(pending)
-            while chunk := list(islice(it, INSERT_CHUNK)):
+            while chunk := list(islice(it, bulk.INSERT_CHUNK)):
                 conn.execute(
                     stmt,
                     [
@@ -1632,7 +1587,7 @@ class CsvImporter:
         self, src: _Source, encoding: str, lossy: bool, produced: int
     ) -> tuple[int, int] | None:
         """エラーになった書き込み(``INSERT_CHUNK`` 行ずつ)の最初と最後の行番号。"""
-        start = (produced - 1) // INSERT_CHUNK * INSERT_CHUNK + 1
+        start = (produced - 1) // bulk.INSERT_CHUNK * bulk.INSERT_CHUNK + 1
         lines: list[int] = []
         for index, (line, _record) in enumerate(
             self._numbered_records(src, encoding, lossy), start=1
@@ -1881,7 +1836,7 @@ class CsvImporter:
         at_start = state.offset == 0
         if self._auto:
             chain = ["utf-8-sig" if at_start else "utf-8", *self.encoding_fallback]
-        elif not at_start and _codec_name(self.encoding) == "utf-8-sig":
+        elif not at_start and csv_encoding.codec_name(self.encoding) == "utf-8-sig":
             chain = ["utf-8"]  # BOM はファイルの先頭にしかない
         else:
             chain = [self.encoding]
@@ -1889,7 +1844,7 @@ class CsvImporter:
             chain = [state.encoding] + [e for e in chain if e != state.encoding]
         unique: dict[str, str] = {}
         for encoding in chain:
-            unique.setdefault(_codec_name(encoding), encoding)
+            unique.setdefault(csv_encoding.codec_name(encoding), encoding)
         return list(unique.values())
 
     def _decode_block(
@@ -1954,7 +1909,7 @@ class CsvImporter:
                 for row in rows
             ]
         if consumed:
-            name = _codec_name(encoding)
+            name = csv_encoding.codec_name(encoding)
             state.encoding = "utf-8" if name == "utf-8-sig" else encoding
             state.evidence = evidence
             if self._is_fallback(encoding):

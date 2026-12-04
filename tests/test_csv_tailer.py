@@ -16,11 +16,13 @@ import os
 import pytest
 from sqlalchemy import text
 
+import monitor_app.db.bulk as bulk_mod
 import monitor_app.services.importer as importer_mod
 from monitor_app import MonitorConfig, TableDef
 from monitor_app.db.engine import Database
 from monitor_app.db.registry import TableRegistry
-from monitor_app.services.importer import CsvImporter, TailState
+from monitor_app.services.csv_tail import TailState
+from monitor_app.services.importer import CsvImporter
 from monitor_app.services.ingest_watcher import IngestWatcher
 
 COLUMNS = {"id": "int", "line": "str", "note": "str", "temp": "float"}
@@ -256,7 +258,7 @@ def test_state_is_not_advanced_when_the_insert_fails(env, monkeypatch):
     path = env[3] / "r.csv"
     path.write_bytes(b"id,line,note,temp\n1,a,b,1\n")
     state = TailState()
-    real = importer_mod.insert_in_chunks
+    real = bulk_mod.insert_in_chunks
     calls = []
 
     def flaky(conn, table, rows, **kw):
@@ -265,7 +267,7 @@ def test_state_is_not_advanced_when_the_insert_fails(env, monkeypatch):
             raise RuntimeError("DB が一時的に使えない")
         return real(conn, table, rows, **kw)
 
-    monkeypatch.setattr(importer_mod, "insert_in_chunks", flaky)
+    monkeypatch.setattr(bulk_mod, "insert_in_chunks", flaky)
     with pytest.raises(RuntimeError):
         importer.tail_append("r", path, state)
     assert (state.offset, state.header) == (0, None)

@@ -32,11 +32,11 @@ from typing import Any
 
 from sqlalchemy import delete
 
+from ..db import bulk
 from ..db.engine import Database
 from ..db.ingest_state import IngestStateStore, decode_cursor
 from ..db.registry import TableRegistry
 from ..settings.declarative import MonitorConfig, SourceDef
-from .importer import insert_in_chunks
 from .rows import ColumnError, RowConverter
 from .rows import dot_get as _dot_get
 from .value_limits import ValueLimits, reflected_limits
@@ -264,11 +264,11 @@ class SourceConnector(ABC):
                     changed = True
                 if rows:
                     if self._skip_existing(rows):
-                        inserted = insert_in_chunks(
+                        inserted = bulk.insert_in_chunks(
                             conn, table, rows, on_conflict="ignore"
                         )
                     else:
-                        inserted = insert_in_chunks(conn, table, rows)
+                        inserted = bulk.insert_in_chunks(conn, table, rows)
                     changed = changed or inserted > 0
             if typed_cursor is not None:
                 self.state.set_value(self.name, typed_cursor, conn=conn)

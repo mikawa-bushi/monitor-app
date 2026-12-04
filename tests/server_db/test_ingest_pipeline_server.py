@@ -17,7 +17,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.exc import DBAPIError
 from typer.testing import CliRunner
 
-import monitor_app.services.importer as importer_mod
+import monitor_app.db.bulk as bulk_mod
 from monitor_app import MonitorConfig, TableDef
 from monitor_app.cli import app as cli_app
 from monitor_app.db import errors as db_errors
@@ -26,7 +26,8 @@ from monitor_app.db.ingest_state import IngestStateStore
 from monitor_app.db.registry import TableRegistry
 from monitor_app.exceptions import ConflictError
 from monitor_app.services.connectors import SqliteSourceConnector
-from monitor_app.services.importer import CsvImporter, TailState
+from monitor_app.services.csv_tail import TailState
+from monitor_app.services.importer import CsvImporter
 from monitor_app.settings.declarative import SourceDef
 
 pytestmark = pytest.mark.server_db
@@ -141,7 +142,7 @@ def test_a_failure_after_savepoints_rolls_back_everything(env):
 
 def test_late_decode_errors_reread_with_the_fallback(env, monkeypatch):
     config, registry, db, csv_dir = env
-    monkeypatch.setattr(importer_mod, "INSERT_CHUNK", 200)
+    monkeypatch.setattr(bulk_mod, "INSERT_CHUNK", 200)
     importer = CsvImporter(config, registry, db, csv_dir)
     importer.import_all()
     body = "id,name,email\n1,ﾃｽ,x\n2,b,b@x\n" + "".join(

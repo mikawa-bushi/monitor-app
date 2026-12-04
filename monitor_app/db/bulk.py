@@ -34,6 +34,9 @@ ON_CONFLICT_MODES = ("error", "ignore", "update")
 #: 既存の主キーを調べる IN 句 1 回あたりのキー数。古い SQLite のパラメータ上限
 #: (999)を超えないようにする。
 _LOOKUP_CHUNK = 500
+#: 一括 INSERT を分割する行数(#V5)。1 文へ全行を束ねるとパラメータ上限
+#: (SQLite は約 999/32766 など)に達したり、巨大な文でメモリを圧迫するため。
+INSERT_CHUNK = 1000
 
 Row = dict[str, Any]
 
@@ -407,3 +410,13 @@ def insert_rows(
             total += writer.insert_update(part)
     writer.finish()
     return total
+
+
+def insert_in_chunks(conn, table, rows, *, on_conflict: str = "error") -> int:
+    """``rows`` を ``INSERT_CHUNK`` 件ずつに分けて挿入し、新しく入った行数を返す(#V5)。
+
+    列の組が行ごとに違っても、列を落とさずに入れる(:func:`insert_rows`)。``rows`` は
+    反復子でもよい(``INSERT_CHUNK`` 行ずつしか保持しない)。``on_conflict="ignore"`` は
+    主キーが既にある行を読み飛ばす(追記)。
+    """
+    return insert_rows(conn, table, rows, on_conflict=on_conflict, chunk=INSERT_CHUNK)

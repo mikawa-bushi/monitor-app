@@ -11,7 +11,6 @@ from sqlalchemy import BigInteger, Integer, SmallInteger, String, Text
 from sqlalchemy.exc import DataError
 
 import monitor_app.db.bulk as bulk_mod
-import monitor_app.services.importer as importer_mod
 from monitor_app import MonitorConfig, TableDef
 from monitor_app.db.engine import Database
 from monitor_app.db.registry import TableRegistry
@@ -147,7 +146,7 @@ def test_a_value_the_database_rejects_names_the_file_and_the_rows(
     (tmp_path / "t.csv").write_text(
         "id,v\n" + "".join(f"{i},x\n" for i in range(1, 8)) + "\n8,x\n"
     )
-    monkeypatch.setattr(importer_mod, "INSERT_CHUNK", 3)
+    monkeypatch.setattr(bulk_mod, "INSERT_CHUNK", 3)
     real = bulk_mod._Writer.insert_plain
     calls = []
 

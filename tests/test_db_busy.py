@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 
+import monitor_app.db.bulk as bulk_mod
 import monitor_app.services.importer as importer_mod
 from monitor_app import MonitorConfig, TableDef
 from monitor_app.api.errors import register_exception_handlers
@@ -97,7 +98,7 @@ def _count(db) -> int:
 
 def test_other_writers_can_commit_while_the_csv_is_being_read(env, monkeypatch):
     importer, db, db_file = env
-    real = importer_mod.insert_in_chunks
+    real = bulk_mod.insert_in_chunks
     seen = []
 
     def write_meanwhile(conn, table, rows, **kw):
@@ -113,7 +114,7 @@ def test_other_writers_can_commit_while_the_csv_is_being_read(env, monkeypatch):
             other.close()
         return real(conn, table, rows, **kw)
 
-    monkeypatch.setattr(importer_mod, "insert_in_chunks", write_meanwhile)
+    monkeypatch.setattr(bulk_mod, "insert_in_chunks", write_meanwhile)
     result = importer.import_table("events", importer.csv_dir / "events.csv")
     assert result.inserted == 3000 and _count(db) == 3000
     assert seen == ["committed"]
