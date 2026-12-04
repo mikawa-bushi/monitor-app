@@ -427,11 +427,17 @@ def test_uri_style_sqlite_url_is_inspected_read_only(project, runner, monkeypatc
     assert db.read_bytes() == before
 
 
-def test_missing_driver_module_is_a_warning(project, runner, monkeypatch):
+def test_missing_driver_module_is_an_error_as_in_the_other_commands(
+    project, runner, monkeypatch
+):
+    monkeypatch.setitem(sys.modules, "MySQLdb", None)  # 入っている PC でも同じにする
     monkeypatch.setenv("MONITOR_DATABASE_URL", f"mysql+mysqldb://u:{SECRET}@h/db")
     result = runner.invoke(app, ["check"])
-    assert result.exit_code == 0, result.output
-    assert "ドライバ MySQLdb がインストールされていません" in result.stdout
+    assert result.exit_code == 1
+    assert (
+        "データベースのドライバ MySQLdb がインストールされていません" in result.stdout
+    )
+    assert "mysql+pymysql://" in result.stdout  # 同梱のドライバの案内
     assert SECRET not in result.output
 
 
@@ -441,7 +447,7 @@ def test_unparsable_url_is_reported_once_by_the_settings_check(
     monkeypatch.setenv("MONITOR_DATABASE_URL", f"not a url {SECRET}")
     result = runner.invoke(app, ["check"])
     assert result.exit_code == 1
-    assert "MONITOR_DATABASE_URL を接続先として解釈できません" in result.stdout
+    assert "MONITOR_DATABASE_URL の形式が正しくありません" in result.stdout
     assert "表定義を読めない" not in result.stdout
     assert SECRET not in result.output
 

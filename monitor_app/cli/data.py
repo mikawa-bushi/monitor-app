@@ -142,7 +142,10 @@ def check(
         fail(str(exc))
     warn_relative_paths(path, settings, cfg)
 
-    report, unavailable = inspect_configured_schema(settings, cfg)
+    if any(issue.code == "database-url" for issue in issues):
+        report, unavailable = None, None  # 接続 URL の誤りは報告済み(表定義も読めない)
+    else:
+        report, unavailable = inspect_configured_schema(settings, cfg)
     if fix_schema and report is not None and report.missing_columns():
         if has_errors(issues):
             # 誤りのある設定に合わせて DB を変えない

@@ -119,7 +119,7 @@ def test_columns_of_alerts_charts_styles_and_labels_are_checked():
 def test_non_sqlite_databases_downgrade_sql_errors_to_warnings():
     config = _base(views={"v": ViewDef(query="SELECT NOW() AS t FROM sensors")})
     issues = run_checks(
-        config, _settings(database_url="postgresql+psycopg://u:p@db.invalid/x")
+        config, _settings(database_url="postgresql+pg8000://u:p@db.invalid/x")
     )
     assert _codes(issues) == [("warning", "sql-error")]
     assert "postgresql では問題ない可能性" in issues[0].message
@@ -580,7 +580,7 @@ def test_column_problems_are_warnings_on_other_databases():
         },
         alerts=[AlertRule(view="v", column="avgtemp", op=">", value=30)],
     )
-    pg = _settings(database_url="postgresql+psycopg://u:p@db.invalid/x")
+    pg = _settings(database_url="postgresql+pg8000://u:p@db.invalid/x")
     issues = run_checks(config, pg)
     assert _codes(issues) == [("warning", "chart-column"), ("warning", "alert-column")]
     assert all("postgresql では問題ない可能性" in i.message for i in issues)
