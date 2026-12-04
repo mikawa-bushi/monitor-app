@@ -470,7 +470,7 @@ class TestFindingsSync:
         settings = AppSettings(database_url=f"sqlite:///{tmp_path / 'app.db'}")
         app = create_app(cfg, settings)
 
-        assert app.state.connectors["procdiag_findings"].poll_once() == 4
+        assert app.state.connectors["procdiag_findings"].poll_once().inserted == 4
 
         data = TestClient(app).get("/api/views/procdiag_findings").json()["data"]
         assert [(row["rule_id"], row["start_ts"], row["end_ts"]) for row in data] == [
