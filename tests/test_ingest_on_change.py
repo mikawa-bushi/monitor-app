@@ -59,12 +59,12 @@ def test_importer_notifies_after_committed_changes_only(env, monkeypatch):
     importer.import_all()  # 列 v が無い → 置換を拒否
     assert calls == [1]
     path.write_text("id,v\n1,a\n2,b\n", encoding="utf-8")
-    import monitor_app.services.importer as importer_mod
+    import monitor_app.db.bulk as bulk_mod
 
     def boom(*a, **k):
         raise RuntimeError("失敗")
 
-    monkeypatch.setattr(importer_mod, "insert_in_chunks", boom)
+    monkeypatch.setattr(bulk_mod, "insert_in_chunks", boom)
     with pytest.raises(RuntimeError):
         importer.import_all()  # 取り消された書き込みでは呼ばない
     assert calls == [1]

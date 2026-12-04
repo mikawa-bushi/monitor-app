@@ -14,7 +14,7 @@ import pytest
 from sqlalchemy import text
 from typer.testing import CliRunner
 
-import monitor_app.services.importer as importer_mod
+import monitor_app.db.bulk as bulk_mod
 from monitor_app import MonitorConfig, TableDef
 from monitor_app.cli import app as cli_app
 from monitor_app.cli._common import explain_error
@@ -88,7 +88,7 @@ def test_a_late_decode_error_rolls_back_only_that_table_and_rereads(env, monkeyp
     たまたま UTF-8 の「ý」)。途中の漢字で読めなくなったら、入れた分を取り消して
     cp932 で最初から読み直す(追記でも、取り消さないと「ý」の行が残る)。"""
     config, registry, db, csv_dir = env
-    monkeypatch.setattr(importer_mod, "INSERT_CHUNK", 100)
+    monkeypatch.setattr(bulk_mod, "INSERT_CHUNK", 100)
     with db.connect() as conn:
         conn.execute(text("INSERT INTO t (id, name) VALUES (2, 'existing')"))
     body = "id,name\n1,ﾃｽ\n" + "".join(f"{i},ascii-{i:06d}\n" for i in range(2, 4000))

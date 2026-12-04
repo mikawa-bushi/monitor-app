@@ -17,7 +17,7 @@ import pytest
 from sqlalchemy import event, text
 from sqlalchemy.exc import IntegrityError
 
-import monitor_app.services.importer as importer_mod
+import monitor_app.db.bulk as bulk_mod
 from monitor_app import MonitorConfig, TableDef
 from monitor_app.db.engine import Database
 from monitor_app.db.registry import TableRegistry
@@ -97,14 +97,14 @@ def test_import_is_all_or_nothing(env, monkeypatch):
     (csv_dir / "orders.csv").write_text(
         "id,user_id,product_id,amount\n1,1,1,9\n", encoding="utf-8"
     )
-    real = importer_mod.insert_in_chunks
+    real = bulk_mod.insert_in_chunks
 
     def fail_on_orders(conn, table, rows):
         if table.name == "orders":
             raise RuntimeError("途中で失敗")
         return real(conn, table, rows)
 
-    monkeypatch.setattr(importer_mod, "insert_in_chunks", fail_on_orders)
+    monkeypatch.setattr(bulk_mod, "insert_in_chunks", fail_on_orders)
     with pytest.raises(RuntimeError):
         importer.import_all()
     # users も置き換わっていない(全テーブルが 1 トランザクション)

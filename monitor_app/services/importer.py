@@ -56,8 +56,8 @@ from sqlalchemy import (
 from sqlalchemy.exc import DBAPIError
 
 from ..cancel import stop_scope
+from ..db import bulk
 from ..db import errors as db_errors
-from ..db.bulk import insert_rows
 from ..db.engine import Database
 from ..db.errors import CONFLICT, classify
 from ..db.registry import TableRegistry
@@ -97,10 +97,6 @@ from .value_limits import ValueLimits, declared_limits, reflected_limits
 
 logger = logging.getLogger("monitor_app.importer")
 
-#: 一括 INSERT を分割する行数(#V5)。1 文へ全行を束ねるとパラメータ上限
-#: (SQLite は約 999/32766 など)に達したり、巨大な文でメモリを圧迫するため。
-INSERT_CHUNK = 1000
-
 #: 取り込みモード(:meth:`CsvImporter.import_all` の ``mode``)。
 IMPORT_MODES = ("replace", "append", "if-empty")
 
@@ -128,16 +124,6 @@ IN_RESULT = {"monitor_in_result": True}
 # 従来の名前(:mod:`.csv_encoding` に移した)。
 _split_encodings = csv_encoding.split_encodings
 _codec_name = csv_encoding.codec_name
-
-
-def insert_in_chunks(conn, table, rows, *, on_conflict: str = "error") -> int:
-    """``rows`` を ``INSERT_CHUNK`` 件ずつに分けて挿入し、新しく入った行数を返す(#V5)。
-
-    列の組が行ごとに違っても、列を落とさずに入れる(:func:`insert_rows`)。``rows`` は
-    反復子でもよい(``INSERT_CHUNK`` 行ずつしか保持しない)。``on_conflict="ignore"`` は
-    主キーが既にある行を読み飛ばす(追記)。
-    """
-    return insert_rows(conn, table, rows, on_conflict=on_conflict, chunk=INSERT_CHUNK)
 
 
 def duplicates_message(name: str, count: int) -> str:
@@ -720,7 +706,7 @@ class CsvImporter:
         inserted = 0
         if new_rows:
             with self.db.connect() as conn:
-                inserted = insert_in_chunks(
+                inserted = bulk.insert_in_chunks(
                     conn, self.registry.get(table_name), new_rows, on_conflict="ignore"
                 )
             logger.info(
@@ -1124,7 +1110,7 @@ class CsvImporter:
                                 plan = _CheckedPlan(plan, work.encoding or "utf-8")
                             records = self._convert_rows(rows, plan, path.name, stats)
                             inserted += (
-                                insert_in_chunks(
+                                bulk.insert_in_chunks(
                                     conn, table, records, on_conflict="ignore"
                                 )
                                 or 0
@@ -1422,16 +1408,20 @@ class CsvImporter:
         refs = _self_references(table) if mode != "append" else []
         if not refs or conn.dialect.name == "sqlite":
             if mode == "append":
-                inserted = insert_in_chunks(conn, table, rows, on_conflict="ignore")
+                inserted = bulk.insert_in_chunks(
+                    conn, table, rows, on_conflict="ignore"
+                )
             else:
-                inserted = insert_in_chunks(conn, table, rows)
+                inserted = bulk.insert_in_chunks(conn, table, rows)
             stats.written = True
             return inserted
         # 自分自身を参照する列(親子のツリー)は、親の行より前に子の行があっても入るよう、
         # 空にして入れてから後で埋める(外部キーを強制する DB — D3-07)。
         pk = self.registry.primary_key(table.name)
         pending: list[tuple[Any, dict[str, Any]]] = []
-        inserted = insert_in_chunks(conn, table, _defer_refs(rows, pk, refs, pending))
+        inserted = bulk.insert_in_chunks(
+            conn, table, _defer_refs(rows, pk, refs, pending)
+        )
         stats.written = True
         if pending:
             names = {c: f"_ref_{i}" for i, c in enumerate(refs)}
@@ -1441,7 +1431,7 @@ class CsvImporter:
                 .values({c: bindparam(name) for c, name in names.items()})
             )
             it = iter(pending)
-            while chunk := list(islice(it, INSERT_CHUNK)):
+            while chunk := list(islice(it, bulk.INSERT_CHUNK)):
                 conn.execute(
                     stmt,
                     [
@@ -1632,7 +1622,7 @@ class CsvImporter:
         self, src: _Source, encoding: str, lossy: bool, produced: int
     ) -> tuple[int, int] | None:
         """エラーになった書き込み(``INSERT_CHUNK`` 行ずつ)の最初と最後の行番号。"""
-        start = (produced - 1) // INSERT_CHUNK * INSERT_CHUNK + 1
+        start = (produced - 1) // bulk.INSERT_CHUNK * bulk.INSERT_CHUNK + 1
         lines: list[int] = []
         for index, (line, _record) in enumerate(
             self._numbered_records(src, encoding, lossy), start=1

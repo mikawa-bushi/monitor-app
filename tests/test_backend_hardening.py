@@ -7,13 +7,12 @@ from pydantic import ValidationError
 from sqlalchemy import text
 
 from monitor_app import KpiCard, MonitorConfig, TableDef
+from monitor_app.db import bulk as bulk_mod
 from monitor_app.db.engine import Database
 from monitor_app.db.registry import TableRegistry
 from monitor_app.db.repository import TableRepository
 from monitor_app.exceptions import RecordNotFoundError
-from monitor_app.services import importer as importer_mod
 from monitor_app.services.crud_service import CrudService
-from monitor_app.services.importer import insert_in_chunks
 from monitor_app.services.kpi_service import KpiService
 
 
@@ -73,7 +72,7 @@ def test_kpi_evaluate_all_isolates_failing_query():
 # V5: チャンク挿入
 # ---------------------------------------------------------------------------
 def test_insert_in_chunks_inserts_all_rows(monkeypatch):
-    monkeypatch.setattr(importer_mod, "INSERT_CHUNK", 2)  # 小さくして分割を強制
+    monkeypatch.setattr(bulk_mod, "INSERT_CHUNK", 2)  # 小さくして分割を強制
     cfg = MonitorConfig(
         tables={"t": TableDef(columns={"id": "int", "v": "str"}, primary_key="id")}
     )
@@ -84,7 +83,7 @@ def test_insert_in_chunks_inserts_all_rows(monkeypatch):
     rows = [{"id": i, "v": f"r{i}"} for i in range(5)]
 
     with db.connect() as conn:
-        insert_in_chunks(conn, table, rows)
+        bulk_mod.insert_in_chunks(conn, table, rows)
     with db.connect() as conn:
         n = conn.execute(text("SELECT COUNT(*) FROM t")).scalar()
     assert n == 5

@@ -15,7 +15,7 @@ import types
 import pytest
 from sqlalchemy import text
 
-import monitor_app.services.importer as importer_mod
+import monitor_app.db.bulk as bulk_mod
 from monitor_app import MonitorConfig, TableDef
 from monitor_app.db.engine import Database
 from monitor_app.db.registry import TableRegistry
@@ -197,15 +197,15 @@ def test_rows_are_streamed_in_insert_chunks(tmp_path, monkeypatch):
         + "".join(f"{i},n{i},{i}.5,true,2024-01-01,\n" for i in range(1, 12)),
         encoding="utf-8",
     )
-    monkeypatch.setattr(importer_mod, "INSERT_CHUNK", 4)
+    monkeypatch.setattr(bulk_mod, "INSERT_CHUNK", 4)
     seen = []
-    real = importer_mod.insert_rows
+    real = bulk_mod.insert_rows
 
     def spy(conn, table, rows, **kwargs):
         seen.append((type(rows), kwargs["chunk"]))
         return real(conn, table, rows, **kwargs)
 
-    monkeypatch.setattr(importer_mod, "insert_rows", spy)
+    monkeypatch.setattr(bulk_mod, "insert_rows", spy)
     report = CsvImporter(config, registry, db, csv_dir).import_all()
     assert report.total_inserted == 11
     assert seen == [(types.GeneratorType, 4)]
@@ -214,18 +214,18 @@ def test_rows_are_streamed_in_insert_chunks(tmp_path, monkeypatch):
 
 def test_insert_chunk_still_controls_insert_in_chunks(tmp_path, monkeypatch):
     _config, registry, db, _csv_dir = _env(tmp_path, COLUMNS)
-    monkeypatch.setattr(importer_mod, "INSERT_CHUNK", 2)
+    monkeypatch.setattr(bulk_mod, "INSERT_CHUNK", 2)
     calls = []
-    real = importer_mod.insert_rows
+    real = bulk_mod.insert_rows
     monkeypatch.setattr(
-        importer_mod,
+        bulk_mod,
         "insert_rows",
         lambda conn, table, rows, **kw: calls.append(kw)
         or real(conn, table, rows, **kw),
     )
     rows = [{"id": i, "name": f"r{i}"} for i in range(5)]
     with db.connect() as conn:
-        assert importer_mod.insert_in_chunks(conn, registry.get("t"), rows) == 5
+        assert bulk_mod.insert_in_chunks(conn, registry.get("t"), rows) == 5
     assert calls == [{"on_conflict": "error", "chunk": 2}]
     db.dispose()
 
