@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 
 from ...services.audit_service import AuditService
 from ..deps import get_audit_service, require_read_auth
+from ..schemas import MAX_ROWS
 
 router = APIRouter(prefix="/api/audit", tags=["Audit"])
 
@@ -13,7 +14,7 @@ router = APIRouter(prefix="/api/audit", tags=["Audit"])
 @router.get("")
 def list_audit(
     table: str | None = None,
-    limit: int = 100,
+    limit: int = Query(100, ge=1, le=MAX_ROWS, description="返す最大件数"),
     service: AuditService = Depends(get_audit_service),
     _: None = Depends(require_read_auth),
 ):

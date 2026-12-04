@@ -13,7 +13,7 @@ from ..deps import (
     require_read_auth,
     require_write_auth,
 )
-from ..schemas import MessageResponse, RecordResponse, TableDataResponse
+from ..schemas import MAX_ROWS, MessageResponse, RecordResponse, TableDataResponse
 
 router = APIRouter(prefix="/api/tables", tags=["CRUD"])
 
@@ -21,8 +21,10 @@ router = APIRouter(prefix="/api/tables", tags=["CRUD"])
 @router.get("/{table_name}", response_model=TableDataResponse)
 def list_records(
     table_name: str,
-    limit: int | None = Query(None, ge=1, description="返す最大行数"),
-    offset: int = Query(0, ge=0, description="先頭から飛ばす行数(limit 指定時のみ)"),
+    limit: int | None = Query(None, ge=1, le=MAX_ROWS, description="返す最大行数"),
+    offset: int = Query(
+        0, ge=0, le=MAX_ROWS, description="先頭から飛ばす行数(limit 指定時のみ)"
+    ),
     service: CrudService = Depends(get_crud_service),
     _: None = Depends(require_read_auth),
 ):
