@@ -257,7 +257,7 @@ def _print_result(result: TableImportResult, cfg: MonitorConfig) -> None:
         typer.echo(f"    表記ゆれを対応付けた列: {_columns(pairs)}")
     if result.missing:
         tdef = cfg.tables[result.table]
-        auto = "・自動採番" if tdef.column_type(tdef.primary_key) == "int" else ""
+        auto = "・自動採番" if tdef.numbers_own_keys else ""
         missing = [
             f"{c}(主キー{auto})" if c == tdef.primary_key else c for c in result.missing
         ]

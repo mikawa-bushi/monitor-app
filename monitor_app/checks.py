@@ -973,7 +973,7 @@ class _DataChecker:
                 f"{path.name}: 見出しが空の列({empty} 列)は取り込みません",
             )
         for col in plan.missing:
-            if col == tdef.primary_key and tdef.column_type(col) == "int":
+            if col == tdef.primary_key and tdef.numbers_own_keys:
                 self.add(
                     "info",
                     "csv-header-missing",
@@ -984,7 +984,7 @@ class _DataChecker:
                 self.add(
                     "warning",
                     "csv-header-missing",
-                    f"{path.name} に主キーの列 '{col}' がありません(整数ではない主キーは"
+                    f"{path.name} に主キーの列 '{col}' がありません(この主キーは"
                     "自動採番されないため、取り込みに失敗するか主キーが空になります)",
                 )
             else:
