@@ -496,6 +496,7 @@ def test_jsonl_file_that_cannot_be_read_is_a_failure(tmp_path):
     [
         ('{"id": 2, "name": "あ"}'.encode("cp932"), "UTF-8 として読めない"),
         (b"not json", "JSON パース失敗"),
+        (b'{"id": 2, "value": 1' + b"0" * 5000 + b"}", "JSON パース失敗"),
     ],
 )
 def test_jsonl_line_that_cannot_be_read_is_skipped_with_its_line_number(
@@ -529,13 +530,15 @@ def test_jsonl_line_that_cannot_be_read_is_skipped_with_its_line_number(
     ("content", "cause"),
     [
         ("{not json", "JSON 読み込み失敗"),
+        ('{"results": [{"id": 1, "value": 1' + "0" * 5000 + "}]}", "JSON 読み込み失敗"),
+        ('{"results": ["\udc82"]}', "JSON 読み込み失敗"),
         ('{"other": []}', "record_path 'results' が見つかりません"),
         ('{"results": 5}', "record_path 'results' の値が list/dict でありません"),
     ],
 )
 def test_json_that_cannot_be_read_as_records_is_a_failure(tmp_path, content, cause):
     path = tmp_path / "data.json"
-    path.write_text(content, encoding="utf-8")
+    path.write_bytes(content.encode("utf-8", "surrogateescape"))
     sdef = SourceDef(
         kind="json",
         path=str(path),

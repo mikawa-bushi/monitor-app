@@ -458,7 +458,7 @@ class JsonlSourceConnector(SourceConnector):
                 obj = json.loads(line_stripped)
             except UnicodeDecodeError as exc:
                 reason = f"UTF-8 として読めない: {exc}"
-            except json.JSONDecodeError as exc:
+            except ValueError as exc:  # JSON の誤り・桁数の上限を超える整数
                 reason = f"JSON パース失敗: {exc}"
             else:
                 if isinstance(obj, dict):
@@ -509,7 +509,8 @@ class JsonSourceConnector(SourceConnector):
         try:
             with self.path.open(encoding="utf-8") as fh:
                 data = json.load(fh)
-        except (OSError, json.JSONDecodeError) as exc:
+        # ValueError は JSON の誤り・UTF-8 でないバイト・桁数の上限を超える整数
+        except (OSError, ValueError) as exc:
             return self._failed(f"JSON 読み込み失敗: {exc}")
 
         # record_path を辿って list を取得
