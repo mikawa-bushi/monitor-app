@@ -120,13 +120,15 @@ def test_twenty_cold_callers_compute_once(big_db, service_factory):
     config, db = big_db
     service, computes = service_factory(config, db)
     started = time.perf_counter()
-    service.get_view_hashed("big")
+    service.get_snapshot("big")
     single = time.perf_counter() - started
     service.cache.clear()
     computes.clear()
 
     digests: list[str] = []
-    wall = _timed_round(20, lambda i: digests.append(service.get_view_hashed("big")[1]))
+    wall = _timed_round(
+        20, lambda i: digests.append(service.get_snapshot("big").digest)
+    )
 
     assert len(computes) == 1
     assert len(set(digests)) == 1 and len(digests) == 20

@@ -136,10 +136,6 @@ class AlertEngine:
     # ------------------------------------------------------------------
     # 通知(非ブロッキング)
     # ------------------------------------------------------------------
-    def _ensure_worker(self) -> None:
-        with self._worker_lock:
-            self._ensure_worker_locked()
-
     def _ensure_worker_locked(self) -> None:
         worker = self._worker
         if worker is not None and worker.is_alive():

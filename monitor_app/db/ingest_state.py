@@ -158,13 +158,6 @@ class IngestStateStore:
         else:
             self._write(conn, source, cursor)
 
-    def get_value(self, source: str, *, conn: Connection | None = None) -> Any:
-        """型付きで保存したカーソル(:meth:`set_value`)を元の型で返す。
-
-        v2.3.1 までの文字列のカーソルは文字列のまま返す(従来どおり使える)。
-        """
-        return decode_cursor(self.get(source, conn=conn))
-
     def delete(self, source: str, *, conn: Connection | None = None) -> None:
         """カーソルを消す(無ければ何もしない)。"""
         stmt = delete(self._table).where(self._table.c.source == source)

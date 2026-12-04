@@ -13,7 +13,6 @@ import functools
 import gzip
 import hashlib
 import itertools
-import json
 import logging
 import re
 import threading
@@ -295,17 +294,3 @@ class ViewService:
         """ビューの payload を返す。呼び出し側が ``alerts`` を足せるよう浅いコピー
         を返す(キャッシュ済みオブジェクトを破壊しない)。"""
         return dict(self.get_snapshot(view_name, limit, offset).payload)
-
-    def get_view_hashed(
-        self, view_name: str, limit: int | None = None, offset: int = 0
-    ) -> tuple[dict[str, Any], str]:
-        """(payload のコピー, 内容のハッシュ) を返す。差分検出用。
-        ハッシュはスナップショットの作成時に 1 度だけ計算される(#18)。"""
-        snap = self.get_snapshot(view_name, limit, offset)
-        return dict(snap.payload), snap.digest
-
-    @staticmethod
-    def data_hash(payload: dict[str, Any]) -> str:
-        """ビューデータの行内容からハッシュを作る(後方互換用)。"""
-        blob = json.dumps(payload["data"], sort_keys=True, default=str)
-        return hashlib.sha256(blob.encode("utf-8")).hexdigest()

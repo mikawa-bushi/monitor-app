@@ -169,16 +169,6 @@ def _relative_entries(
     return list(unique.items())
 
 
-def relative_paths(
-    settings: AppSettings, cfg: MonitorConfig | None = None
-) -> list[str]:
-    """作業フォルダを基準に解釈される、設定の中の相対パス(表示用の書き方のまま)。
-
-    SQLite の DB ファイル・CSV のフォルダ・バックアップの保存先・sources のファイル。
-    """
-    return [name for name, _kind in _relative_entries(settings, cfg)]
-
-
 def relative_path_mismatches(
     config_path: Path, settings: AppSettings, cfg: MonitorConfig | None = None
 ) -> list[tuple[str, str]]:

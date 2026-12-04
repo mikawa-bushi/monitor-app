@@ -158,11 +158,6 @@ class ViewCache:
     # ------------------------------------------------------------------
     # 判定
     # ------------------------------------------------------------------
-    @property
-    def generation(self) -> int:
-        """:meth:`clear` のたびに増える世代番号。"""
-        return self._gen
-
     def _data_version(self) -> Hashable | None:
         if self._change_token is None:
             return None

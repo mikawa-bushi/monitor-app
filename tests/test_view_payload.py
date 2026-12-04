@@ -510,10 +510,8 @@ def test_failing_view_query_is_a_json_500_and_not_cached():
     assert app.state.view_cache.size == 0
 
 
-def test_legacy_helpers_still_work(client):
+def test_editing_the_returned_payload_leaves_the_cache_alone(client):
     svc = client.app.state.view_service
-    payload, digest = svc.get_view_hashed("users_view")
-    assert digest == svc.get_snapshot("users_view").digest
-    assert svc.data_hash(payload) == svc.data_hash(svc.get_view("users_view"))
-    payload["data"] = []  # 返り値の書き換えはキャッシュに影響しない
+    payload = svc.get_view("users_view")
+    payload["data"] = []
     assert svc.get_view("users_view")["data"]
