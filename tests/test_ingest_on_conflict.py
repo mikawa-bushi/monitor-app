@@ -125,6 +125,21 @@ def test_invalid_values_still_reject_the_whole_batch(client, mode):
     assert _ids(client) == []
 
 
+@pytest.mark.parametrize("mode", ["error", "ignore", "update"])
+def test_an_integer_beyond_64_bits_rejects_the_whole_batch(client, mode):
+    """SQLite の整数に入らない値も、型変換できない値と同じ 422 でバッチ全体を断る。"""
+    res = client.post(
+        "/api/ingest/samples",
+        params={"on_conflict": mode},
+        json=[{"id": 1, "temp": 1}, {"id": 2**70, "temp": 2}],
+    )
+    assert res.status_code == 422, res.text
+    detail = res.json()["detail"]
+    assert detail["code"] == "INVALID_PAYLOAD"
+    assert f"列 id の値 {2**70}" in detail["message"]
+    assert _ids(client) == []
+
+
 def test_unknown_mode_is_a_validation_error(client):
     res = client.post(
         "/api/ingest/samples", params={"on_conflict": "replace"}, json=_batch([1])
