@@ -216,7 +216,7 @@ def test_page_links_encode_view_names_with_special_characters(tmp_path):
 
 
 def test_health_check_works_with_and_without_the_sub_path(tmp_path):
-    """MONITOR_ROOT_PATH を設定しても、コンテナのヘルスチェック(直接 /api/health)と
+    """MONITOR_ROOT_PATH を設定しても、監視ツールのヘルスチェック(直接 /api/health)と
     プロキシ経由(/monitor/api/health)の両方が 200 を返す。"""
     config = MonitorConfig(tables={"t": TableDef(columns={"id": "int"})})
     url = f"sqlite:///{(tmp_path / 'health.db').as_posix()}"

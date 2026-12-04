@@ -364,7 +364,7 @@ def test_describe_database_url_keeps_harmless_query_values():
 
 
 # ---------------------------------------------------------------------------
-# 起動の準備中の SIGTERM(docker stop で PID 1 のまま待たされない)
+# 起動の準備中の SIGTERM(systemctl stop などで、強制終了まで待たされない)
 # ---------------------------------------------------------------------------
 def _send_sigterm() -> None:
     """プロセスへ SIGTERM が届いたときと同じく、今のハンドラを呼ぶ。"""
@@ -383,7 +383,7 @@ def test_sigterm_during_the_startup_import_stops_without_serving(
 
     def slow_import(settings, cfg, **kwargs):
         imported.append("start")
-        _send_sigterm()  # 取り込みの途中で docker stop された
+        _send_sigterm()  # 取り込みの途中で systemctl stop された
         imported.append("not reached")
 
     monkeypatch.setattr(server_mod, "run_csv_import", slow_import)

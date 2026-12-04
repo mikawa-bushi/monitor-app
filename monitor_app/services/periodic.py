@@ -14,8 +14,8 @@
   (:mod:`monitor_app.cancel`)。SQL を使わない長いループは
   :func:`~monitor_app.cancel.stop_requested` で指示を確かめられる。
 - setup / tick はタスクごとのデーモンスレッドで動かす(asyncio の既定のスレッドプール
-  は使わない)。待ちきれなかった処理があっても、プロセスの終了(コンテナで PID 1 の
-  ときの ``docker stop`` など)を引き延ばさない。
+  は使わない)。待ちきれなかった処理があっても、プロセスの終了(``systemctl stop``
+  など)を引き延ばさない。
 - ``last_tick`` / ``last_error`` … 直近の実行結果(``/api/health`` が表示する)。
   1 ファイル・1 ビューなどの失敗を tick の中で個別に処理するタスクは
   :meth:`PeriodicTask.note_error` で記録する(tick は続け、失敗として表示する)。
@@ -35,7 +35,8 @@ from ..cancel import TaskStopped, stop_requested, stop_scope
 __all__ = ["STOP_TIMEOUT", "PeriodicTask", "TaskStopped", "stop_requested"]
 
 #: 停止のとき、実行中の setup / tick の終了を待つ既定の最大秒数。uvicorn の停止の猶予
-#: (5 秒)と合わせても、``docker stop`` の既定の猶予(10 秒)に収まるようにする。
+#: (5 秒)と合わせても 10 秒以内に止まるようにする(``monitor-app deploy`` の systemd
+#: のユニットは 15 秒(``TimeoutStopSec``)で強制終了する)。
 STOP_TIMEOUT = 3.0
 #: 実行中の処理の終了を確かめる間隔(秒)。
 _JOIN_POLL = 0.02

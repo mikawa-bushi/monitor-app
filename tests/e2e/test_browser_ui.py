@@ -2,7 +2,8 @@
 
 既定ではスキップする。``MONITOR_TEST_CHROME`` に Chrome / Chromium /
 chrome-headless-shell の実行ファイルを指定すると走る。追加の起動引数は
-``MONITOR_TEST_CHROME_ARGS``(例: コンテナや Ubuntu 24.04 以降では ``--no-sandbox``)::
+``MONITOR_TEST_CHROME_ARGS``(例: ユーザー名前空間を作れない Ubuntu 24.04 以降では
+``--no-sandbox``)::
 
     MONITOR_TEST_CHROME=/path/to/chrome uv run python -m pytest tests/e2e/test_browser_ui.py
 

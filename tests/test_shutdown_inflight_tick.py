@@ -2,8 +2,8 @@
 
 - 停止の指示は実行中の tick へ届き、次の SQL で打ち切られる(トランザクションは取り消し)。
 - SQL を使わない処理で止まらなくても、``stop_timeout`` 秒で待つのをやめる。
-- tick はデーモンスレッドで動くため、待ちきれなかった処理がプロセスの終了(コンテナで
-  PID 1 のときの ``docker stop``)を引き延ばさない。
+- tick はデーモンスレッドで動くため、待ちきれなかった処理がプロセスの終了
+  (``systemctl stop`` など)を引き延ばさない。
 """
 
 from __future__ import annotations
@@ -283,8 +283,8 @@ def test_services_stop_waits_for_all_tasks_together_within_the_budget():
 
 def test_an_unfinished_tick_does_not_delay_the_process_exit(tmp_path):
     # asyncio の既定のスレッドプールで tick を動かすと、asyncio.run の終了処理と
-    # インタープリタの終了がそのスレッドを待つ(コンテナで PID 1 のとき docker stop が
-    # 猶予時間いっぱい待たされて強制終了になる)。
+    # インタープリタの終了がそのスレッドを待つ(systemctl stop が猶予時間いっぱい
+    # 待たされて強制終了になる)。
     script = tmp_path / "exit_check.py"
     script.write_text(
         textwrap.dedent("""

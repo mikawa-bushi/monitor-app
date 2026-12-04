@@ -291,10 +291,11 @@ class MonitorGroup(TyperGroup):
     """monitor-app のコマンド群。出力の文字コード対策と既知エラーの短い表示を加える。
 
     1 回で終わるコマンド(import-csv・check・migrate・sync-sources など)の実行中は
-    SIGTERM を :class:`StopRequested` にする(:func:`stop_signals`)。コンテナでは
-    monitor-app が PID 1 になり、ハンドラの無い SIGTERM はカーネルに無視されるため、
-    ``docker stop`` が猶予時間いっぱい待って強制終了(SIGKILL)することになる。中断した
-    ら短く知らせて終了コード 143 で終える(取り込み中のトランザクションは取り消し)。
+    SIGTERM を :class:`StopRequested` にする(:func:`stop_signals`)。ハンドラが無いと、
+    SIGTERM はその場でプロセスを終わらせて後片付けを飛ばすか、PID 1 で動いているとき
+    はカーネルに無視され、``systemctl stop`` などが猶予時間いっぱい待って強制終了
+    (SIGKILL)することになる。中断したら短く知らせて終了コード 143 で終える(取り込み
+    中のトランザクションは取り消し)。
     """
 
     def main(self, *args: Any, **kwargs: Any) -> Any:

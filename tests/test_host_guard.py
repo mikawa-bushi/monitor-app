@@ -2,7 +2,7 @@
 
 127.0.0.1 などこの PC だけで待ち受けるサーバーには、悪意のある Web ページが自分の
 ドメイン名を 127.0.0.1 に向け直して、同じオリジンとして書き込み・削除を送れてしまう。
-その要求は Host ヘッダが攻撃者のドメイン名になるため断る。LAN・Docker(0.0.0.0)、
+その要求は Host ヘッダが攻撃者のドメイン名になるため断る。LAN(0.0.0.0)、
 リバースプロキシ(MONITOR_ROOT_PATH / MONITOR_FORWARDED_ALLOW_IPS)の既定の動作は変えない。
 
 TestClient は ``base_url`` のホストを接続先のアドレス(ASGI の ``scope["server"]``)にも
@@ -118,13 +118,13 @@ def test_allowed_hosts_star_turns_the_check_off():
 @pytest.mark.parametrize(
     "settings",
     [
-        {"host": "0.0.0.0"},  # LAN・Docker
+        {"host": "0.0.0.0"},  # LAN
         {"host": "::"},
         {"root_path": "/monitor"},  # リバースプロキシのサブパス(README の nginx の例)
         {"forwarded_allow_ips": "10.0.0.5"},  # プロキシの設定がある
     ],
 )
-def test_lan_docker_and_proxy_setups_are_unchanged_by_default(settings):
+def test_lan_and_proxy_setups_are_unchanged_by_default(settings):
     base = LOOPBACK + settings.get("root_path", "")
     with _client(base_url=base, **settings) as client:
         res = client.get("/api/health", headers={"Host": "monitor.example.com"})

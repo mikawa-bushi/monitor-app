@@ -11,7 +11,7 @@
   127.0.0.1 に向け直すと、ブラウザはそのページと同じオリジンとして API を呼べて
   しまう。そうした要求は Host ヘッダが攻撃者のドメイン名になるため、localhost・
   IP アドレス・待ち受けのホスト名・``MONITOR_ALLOWED_HOSTS`` 以外の名前を断る。
-  LAN・Docker(0.0.0.0)やリバースプロキシ配下(``MONITOR_ROOT_PATH`` /
+  LAN(0.0.0.0)やリバースプロキシ配下(``MONITOR_ROOT_PATH`` /
   ``MONITOR_FORWARDED_ALLOW_IPS`` を設定)では、既定では確かめない。
 
 FastAPI・Starlette には依存しない(CLI の起動を重くしない)。
@@ -294,7 +294,7 @@ def host_policy(
       受け付ける(``*.example.com`` でサブドメインも)。
     - 未設定(既定)… ループバック(127.0.0.1 など)で待ち受けていて、リバースプロキシの
       設定(``root_path`` / ``forwarded_allow_ips``)も無いときだけ、ループバックに届いた
-      接続の Host を既定の名前に限る。LAN・Docker(0.0.0.0)では確かめない。
+      接続の Host を既定の名前に限る。LAN(0.0.0.0)では確かめない。
     """
     entries = parse_allowed_hosts(allowed_hosts)
     if ALLOW_ANY_HOST in entries:

@@ -355,7 +355,7 @@ def backup(
     generations = settings.backup_keep if keep is None else keep
     db = Database.from_settings(settings)
     try:
-        # docker stop・systemctl stop でも書きかけの一時ファイルを消して終える
+        # SIGTERM(systemctl stop など)でも書きかけの一時ファイルを消して終える
         with stop_signals():
             target = backup_database(db, folder, keep=generations)
     except StopRequested:

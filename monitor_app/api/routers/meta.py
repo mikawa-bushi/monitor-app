@@ -29,8 +29,9 @@ router = APIRouter(prefix="/api", tags=["Meta"])
 logger = logging.getLogger("monitor_app.api")
 
 #: ヘルスチェック専用のスレッドの最大数。ほかの API や SSE が AnyIO の既定の
-#: スレッドを使い切っていても(遅いビューの計算待ちなど)、死活監視
-#: (Docker の HEALTHCHECK など)が時間切れにならないよう、別の枠で DB を確かめる。
+#: スレッドを使い切っていても(遅いビューの計算待ちなど)、死活監視(監視ツールが
+#: ``/api/health`` を定期的に呼ぶものなど)が時間切れにならないよう、別の枠で DB を
+#: 確かめる。
 HEALTH_THREADS = 4
 _health_limiter: RunVar[anyio.CapacityLimiter] = RunVar("monitor_app_health_limiter")
 

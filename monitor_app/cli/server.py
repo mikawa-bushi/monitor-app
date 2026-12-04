@@ -307,7 +307,7 @@ def runserver(
 ) -> None:
     """Web サーバー(uvicorn)を起動する。"""
     try:
-        # 準備(設定の確認・CSV の取り込み)の間の docker stop・systemctl stop・端末を
+        # 準備(設定の確認・CSV の取り込み)の間の SIGTERM(systemctl stop など)・端末を
         # 閉じる操作で、準備を打ち切って終われるようにする。uvicorn にはここのハンドラを
         # 残さない(uvicorn は停止の処理のあと、受けたシグナルを元のハンドラへ送り直す)。
         with stop_signals():
@@ -343,8 +343,9 @@ def runserver(
             _warn_if_multiple_workers()
     except StopRequested:
         logger.info("停止の指示(SIGTERM)を受けたため、起動を中止しました")
-        # 元のハンドラ(既定なら終了)で受け直す。PID 1(コンテナ)では無視されるため、
-        # そのまま終了コード 0 で終わる(uvicorn の停止と同じ)。
+        # 元のハンドラ(既定なら終了)で受け直す。PID 1 で動いているときや SIGTERM を
+        # 無視する設定で起動されたときは無視されるため、そのまま終了コード 0 で終わる
+        # (uvicorn の停止と同じ)。
         signal.raise_signal(signal.SIGTERM)
         raise typer.Exit(0) from None
 

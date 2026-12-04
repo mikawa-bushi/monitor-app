@@ -48,8 +48,9 @@ from .settings.runtime import AppSettings
 logger = logging.getLogger("monitor_app.db")
 
 #: lifespan の終了処理(バックグラウンドタスクの停止とアラート通知の送り切り)に使う
-#: 最大秒数。uvicorn の停止の猶予(5 秒)と合わせても ``docker stop`` の既定の猶予
-#: (10 秒)に収まるようにする。
+#: 最大秒数。uvicorn の停止の猶予(5 秒)と合わせても 10 秒以内に止まるようにする
+#: (``monitor-app deploy`` の systemd のユニットは 15 秒(``TimeoutStopSec``)で
+#: 強制終了する)。
 SHUTDOWN_TIMEOUT = 4.5
 #: 送り切れなくても、アラート通知の送信に最低限あてる秒数。
 _MIN_NOTIFY_DRAIN = 1.0
