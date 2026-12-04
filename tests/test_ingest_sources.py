@@ -256,6 +256,8 @@ def test_watcher_keeps_polling_past_a_source_that_cannot_be_read(
     )
 
     assert watcher.poll_once() == ["healthy"]
+    watcher.record_result()
+    assert watcher.last_error == "SourceReadError"  # /api/health に出る
     assert watcher.poll_once() == []
     assert "source 'broken': クエリ失敗: no such table: nothere" in caplog.messages
 

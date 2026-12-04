@@ -71,6 +71,10 @@ def _sqlite_order(value: Any) -> tuple[int, Any]:
     return (2, bytes(value))
 
 
+class SourceReadError(RuntimeError):
+    """ソースを読み取れなかったこと。フォルダ監視が ``/api/health`` の ``last_error`` に出す名前。"""
+
+
 @dataclass(frozen=True)
 class PollResult:
     """1 回の取り込み(``poll_once``)の結果。

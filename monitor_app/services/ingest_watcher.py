@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import select
 
+from .connectors import SourceReadError
 from .importer import CsvImporter, TailState
 from .periodic import PeriodicTask
 
@@ -258,7 +259,10 @@ class IngestWatcher(PeriodicTask):
         if self.connectors:
             for name, connector in self.connectors.items():
                 try:
-                    n = connector.poll_once().inserted
+                    result = connector.poll_once()
+                    if result.error is not None:
+                        self.note_error(SourceReadError(result.error))
+                    n = result.inserted
                     if n > 0:
                         changed.append(name)
                         rows_changed = True
