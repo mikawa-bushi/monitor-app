@@ -601,32 +601,6 @@ class CsvImporter:
             self._notify_change()
         return results
 
-    def dependency_order(self) -> list[str]:
-        """外部キーの参照先(親)が先に来るテーブル名の並び(設定の順を保つ)。
-
-        外部キーを強制する DB では、この順に挿入し、逆順に削除する。自己参照は依存に
-        数えず、循環参照は設定の順で 1 つずつほどく。
-        """
-        deps = {
-            name: {
-                fk.column.table.name
-                for fk in self.registry.get(name).foreign_keys
-                if fk.column.table.name != name
-                and fk.column.table.name in self.config.tables
-            }
-            for name in self.config.tables
-        }
-        ordered: list[str] = []
-        remaining = list(self.config.tables)
-        while remaining:
-            ready = [n for n in remaining if deps[n] <= set(ordered)]
-            if not ready:  # 循環参照: 残りは設定の順のまま
-                ready = remaining[:1]
-            for name in ready:
-                ordered.append(name)
-                remaining.remove(name)
-        return ordered
-
     def unmatched_files(self) -> list[UnmatchedFile]:
         """``csv_dir`` の CSV のうち、どのテーブルにも対応しないもの(CRIT-03)。"""
         try:
@@ -1152,7 +1126,7 @@ class CsvImporter:
         """ヘッダを確かめてから 1 トランザクションで書き込む。データが変わったら True。"""
         for src in sources:
             self._inspect(src, mode, force)
-        order = {name: i for i, name in enumerate(self.dependency_order())}
+        order = {name: i for i, name in enumerate(self.registry.dependency_order())}
         ordered = sorted(sources, key=lambda s: order[s.table])
         while True:
             try:

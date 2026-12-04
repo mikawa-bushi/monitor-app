@@ -298,7 +298,7 @@ class IngestWatcher(PeriodicTask):
         importer = self.importer
         importer.registry.create_all(importer.db)
         counts: dict[str, int | None] = {}
-        for table_name in importer.dependency_order():  # 親のテーブルから
+        for table_name in importer.registry.dependency_order():  # 親のテーブルから
             path = self.csv_dir / f"{table_name}.csv"
             if not path.exists():
                 continue
@@ -329,7 +329,7 @@ class IngestWatcher(PeriodicTask):
         """
         resumed, self._resumed = self._resumed, set()
         rows_changed = False
-        for table_name in self.importer.dependency_order():
+        for table_name in self.importer.registry.dependency_order():
             if table_name not in resumed:
                 continue
             try:

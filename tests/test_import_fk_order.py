@@ -189,7 +189,7 @@ def test_empty_csv_keeps_existing_rows_and_warns(env):
     assert _counts(db) == {"users": 2, "products": 2, "orders": 3}
 
 
-def test_dependency_order_handles_self_references_and_cycles(tmp_path):
+def test_dependency_order_handles_self_references_and_cycles():
     config = MonitorConfig(
         tables={
             "a": TableDef(columns=["id", "b_id"], foreign_keys={"b_id": "b.id"}),
@@ -200,11 +200,8 @@ def test_dependency_order_handles_self_references_and_cycles(tmp_path):
             "root": TableDef(columns=["id"]),
         }
     )
-    importer = CsvImporter(
-        config, TableRegistry(config), Database("sqlite://"), tmp_path
-    )
     # 自己参照は依存に数えず、循環(a ↔ b)は宣言順で 1 つずつほどく(止まらない)
-    assert importer.dependency_order() == ["emp", "root", "a", "b"]
+    assert TableRegistry(config).dependency_order() == ["emp", "root", "a", "b"]
 
 
 def test_repository_list_rows_match_the_mapping_based_rows():

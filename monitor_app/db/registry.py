@@ -131,6 +131,31 @@ class TableRegistry:
     def primary_key(self, table_name: str) -> str:
         return self.primary_keys[table_name]
 
+    def dependency_order(self) -> list[str]:
+        """外部キーの参照先(親)が先に来るテーブル名の並び(設定の順を保つ)。
+
+        外部キーを強制する DB では、この順に挿入し、逆順に削除する。自己参照は依存に
+        数えず、循環参照は設定の順で 1 つずつほどく。
+        """
+        deps = {
+            name: {
+                fk.column.table.name
+                for fk in table.foreign_keys
+                if fk.column.table.name != name and fk.column.table.name in self.tables
+            }
+            for name, table in self.tables.items()
+        }
+        ordered: list[str] = []
+        remaining = list(self.tables)
+        while remaining:
+            ready = [n for n in remaining if deps[n] <= set(ordered)]
+            if not ready:  # 循環参照: 残りは設定の順のまま
+                ready = remaining[:1]
+            for name in ready:
+                ordered.append(name)
+                remaining.remove(name)
+        return ordered
+
     def create_all(self, db: Database) -> None:
         """未作成のテーブルを物理 DB に作成する。
 
