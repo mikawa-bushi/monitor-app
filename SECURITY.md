@@ -6,8 +6,8 @@ Security fixes are made for the latest release line only.
 
 | Version | Supported |
 |---------|-----------|
-| 2.6.x   | ✅        |
-| < 2.6   | ❌        |
+| 2.7.x   | ✅        |
+| < 2.7   | ❌        |
 
 ## Reporting a vulnerability
 
