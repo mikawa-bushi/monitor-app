@@ -118,10 +118,10 @@ def test_demo_serves_a_warehouse_screen_with_both_alerts(
     kpis = {k["key"]: k for k in fake.results["kpis"]}
     assert all(k["value"] is not None for k in kpis.values())
     assert (
-        kpis["below_safety"]["value"] >= 1 and kpis["below_safety"]["status"] == "bad"
+        kpis["below_safety"]["value"] == 1 and kpis["below_safety"]["status"] == "bad"
     )
-    levels = {a["level"] for a in fake.results["alerts"]}
-    assert levels == {"warning", "critical"}
+    levels = {a["level"]: a["count"] for a in fake.results["alerts"]}
+    assert levels.keys() == {"warning", "critical"} and levels["warning"] == 1
     pages = fake.results["pages"]
     assert {page.status_code for page in pages.values()} == {200}
     assert "<h1>入出庫の入力</h1>" in pages["/form/movements"].text
@@ -299,12 +299,18 @@ def test_startproject_warehouse_passes_check_and_serves(tmp_path, runner, monkey
         with TestClient(app_factory()) as client:
             served["rows"] = _view_rows(client, "stock_list")
             served["kpis"] = client.get("/api/kpis").status_code
+            served["short"] = [
+                row["sku"]
+                for row in client.get("/api/views/item_stock").json()["data"]
+                if row["cover_pct"] < 100
+            ]
 
     monkeypatch.setenv("MONITOR_CONFIG_PATH", "")
     monkeypatch.setattr("uvicorn.run", fake_run)
     result = runner.invoke(cli_app, ["runserver", "--import-csv-if-empty"])
     assert result.exit_code == 0, result.output
-    assert served == {"rows": served["rows"], "kpis": 200} and served["rows"] > 0
+    assert served["rows"] > 0 and served["kpis"] == 200
+    assert len(served["short"]) == 1, served["short"]
 
 
 def test_startproject_warehouse_rejects_from_csv_before_creating_anything(

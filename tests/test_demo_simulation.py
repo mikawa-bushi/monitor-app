@@ -2,14 +2,17 @@
 
 過去分(:func:`history`)の台帳を 1 行ずつ在庫に積み直して不変条件を確かめ、
 :class:`Warehouse` の 1 歩の規則(FEFO・期限切れの廃棄・入荷の周期)と、起動直後の
-画面に出す状態(安全在庫割れ → 約 1〜2 分で補充・期限の近いロット)を固定する。
+画面に出す状態(安全在庫を割った品目は 1 つだけで、約 1〜2 分後の補充で無くなる・
+期限の近いロット)を固定する。
 """
 
 from __future__ import annotations
 
 import random
 from collections import defaultdict
+from collections.abc import Mapping
 from datetime import date, datetime, timedelta
+from itertools import groupby
 
 import pytest
 
@@ -18,6 +21,7 @@ from monitor_app.demo.simulation import (
     HISTORY_STEP,
     KEEP_DAYS,
     LIVE_STEP,
+    PLANT_MARGIN,
     REPLENISH_CYCLE,
     Item,
     Location,
@@ -30,11 +34,17 @@ from monitor_app.demo.simulation import (
 )
 
 MASTERS = Masters.from_csv(SOURCE / "csv")
+#: 起動の時刻。台帳は時・分・秒で決まり、日付を変えても行の日付と賞味期限がずれるだけ
+#: なので、日付の境目(年末・うるう日)のほかに 1 日の中の時刻を散らす。15:07:13・
+#: 20:07:13 は、2.6.0(入荷は 1 日 1 便)で 2 つ目の品目も安全在庫を割っていた時刻。
 NOWS = [
     datetime(2026, 11, 5, 14, 0),
     datetime(2027, 1, 1, 0, 30),
     datetime(2026, 12, 31, 23, 59),
     datetime(2028, 2, 29, 23, 59),
+    datetime(2026, 11, 20, 15, 7, 13),
+    datetime(2026, 11, 20, 20, 7, 13),
+    *(datetime(2026, 11, 20, hour, 41, 17) for hour in range(1, 24, 4)),
 ]
 
 
@@ -54,6 +64,15 @@ def _stock_at_launch(lots, movements) -> tuple[dict, dict]:
         positions[(m.lot_no, m.location)] += m.qty
         by_sku[sku_of[m.lot_no]] += m.qty
     return positions, by_sku
+
+
+def _short(on_hand: Mapping[str, int]) -> list[str]:
+    """安全在庫を下回っている品目。"""
+    return [
+        sku
+        for sku, item in MASTERS.items.items()
+        if on_hand.get(sku, 0) < item.safety_stock
+    ]
 
 
 def _rebuilt(lots, movements) -> Warehouse:
@@ -139,13 +158,11 @@ def test_same_now_and_seed_give_the_same_ledger():
     assert history(MASTERS, now, seed=1) != history(MASTERS, now)
 
 
-def test_launch_shows_a_shortage_and_a_lot_expiring_within_two_days(generated):
+def test_launch_shows_one_shortage_and_a_lot_expiring_within_two_days(generated):
     now, lots, movements = generated
     positions, by_sku = _stock_at_launch(lots, movements)
-    below = [
-        sku for sku, item in MASTERS.items.items() if by_sku[sku] < item.safety_stock
-    ]
-    assert below, "安全在庫を割った品目が無い(警告のバナーが出ない)"
+    short = _short(by_sku)
+    assert len(short) == 1, f"安全在庫を割った品目が 1 つでない: {short}"
     expiry = {lot.lot_no: lot.expiry_date for lot in lots}
     days_left = [
         (expiry[lot_no] - now.date()).days
@@ -155,24 +172,30 @@ def test_launch_shows_a_shortage_and_a_lot_expiring_within_two_days(generated):
     assert any(0 <= d <= 2 for d in days_left), "期限まで 2 日以内のロットが無い"
 
 
-def test_first_replenishment_of_the_shortage_arrives_one_to_two_minutes_after_launch(
-    generated,
-):
+def test_the_shortage_clears_one_to_two_minutes_after_launch(generated):
     now, lots, movements = generated
-    _, by_sku = _stock_at_launch(lots, movements)
-    short = {
-        sku for sku, item in MASTERS.items.items() if by_sku[sku] < item.safety_stock
-    }
     wh = _rebuilt(lots, movements)
     rng = random.Random(7)
-    arrivals: dict[str, datetime] = {}
-    for k in range(1, 46):
-        ts = now + timedelta(seconds=LIVE_STEP * k)
-        for m in wh.step(ts, LIVE_STEP, rng).movements:
-            if m.kind == "入荷":
-                arrivals.setdefault(wh.lots[m.lot_no].sku, ts)
-    first = min(arrivals.get(sku, datetime.max) for sku in short)
-    assert now + timedelta(seconds=30) <= first <= now + timedelta(seconds=120)
+    ticks = [now + timedelta(seconds=LIVE_STEP * k) for k in range(1, 46)]
+    short_at: dict[datetime, list[str]] = {}
+    for ts in ticks:
+        wh.step(ts, LIVE_STEP, rng)
+        short_at[ts] = _short({sku: wh.on_hand(sku) for sku in MASTERS.items})
+    clear = [ts for ts in ticks if not short_at[ts]]
+    assert clear, f"3 分たっても安全在庫を割った品目が残る: {short_at[ticks[-1]]}"
+    assert now + timedelta(seconds=30) <= clear[0] <= now + timedelta(seconds=120)
+    assert clear == ticks[ticks.index(clear[0]) :], "補充の後に、また安全在庫を割った"
+
+
+def test_no_item_falls_below_safety_stock_before_the_planted_shortage(generated):
+    now, lots, movements = generated
+    sku_of = {lot.lot_no: lot.sku for lot in lots}
+    on_hand: dict = defaultdict(int)
+    for ts, rows in groupby(movements, key=lambda m: m.ts):
+        for m in rows:
+            on_hand[sku_of[m.lot_no]] += m.qty
+        if ts < now - timedelta(seconds=PLANT_MARGIN):
+            assert _short(on_hand) == [], ts
 
 
 def _tiny(shelf_life: int | None = 10, safety: int = 100) -> Masters:

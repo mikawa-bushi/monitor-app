@@ -91,11 +91,15 @@ def test_demo_starts_moves_on_its_own_and_stops_cleanly(tmp_path):
                 time.sleep(0.1)
 
             deadline = time.monotonic() + CHANGE_TIMEOUT
-            levels: set[str] = set()
-            while levels != {"warning", "critical"} and time.monotonic() < deadline:
+            levels: dict[str, int] = {}
+            while (
+                levels.keys() != {"warning", "critical"} and time.monotonic() < deadline
+            ):
                 time.sleep(0.2)
-                levels = {a["level"] for a in _json(port, "/api/alerts")["alerts"]}
-            assert levels == {"warning", "critical"}, _log(log_path)
+                alerts = _json(port, "/api/alerts")["alerts"]
+                levels = {a["level"]: a["count"] for a in alerts}
+            assert levels.keys() == {"warning", "critical"}, _log(log_path)
+            assert levels["warning"] == 1, levels
             assert _get(port, "/")[0] == 200
 
             first = _json(port, "/api/views/recent_moves")["data"]
