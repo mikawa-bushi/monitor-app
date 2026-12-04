@@ -13,6 +13,7 @@ The documents below are in Japanese.
 
 ## For contributors / 開発者向け
 
+- [architecture.drawio](architecture.drawio) — プログラムの構成図(draw.io)。1 ページ目はモジュールの層とつながり、2 ページ目はデータの流れ(取り込み → DB → 画面・通知)。図は `scripts/draw_architecture.py` で作り直す(手で直さない)
 - [design/refactor_2_4_ids.md](design/refactor_2_4_ids.md) — コードとテストのコメントに出てくる 2.4 の内部 ID(`PERF-06`・`DX-08`・`D3-01` など)の一覧と意味
 
 ## Design notes / 設計ドキュメント(当時の記録)
