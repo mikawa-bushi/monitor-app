@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 from sqlalchemy import Table, inspect
@@ -19,6 +20,7 @@ from sqlalchemy import types as sqltypes
 from sqlalchemy.engine import Connection
 
 from .coercion import CoercionError
+from .rows import Converter, HeaderPlan, converter_for
 
 logger = logging.getLogger("monitor_app.importer")
 
@@ -38,6 +40,9 @@ _DB_LABELS = {
 }
 #: メッセージに載せる値の最大の長さ。
 _SHOWN = 40
+#: 整数・文字列の列の変換関数(制限を確かめる変換に替える対象)。
+_TO_INT = converter_for("int")
+_TO_STR = converter_for("str")
 
 
 def _shown(value: str) -> str:
@@ -48,7 +53,7 @@ class ValueLimits:
     """1 テーブル分の列の制限(文字列の最大長・整数の範囲)。
 
     呼び出すと、変換済みの行(``{列名: 値}``)が制限に収まればそのまま返し、収まらなければ
-    :class:`CoercionError` を送出する。
+    :class:`CoercionError` を送出する。CSV の取り込みは :meth:`guard` で変換と同時に確かめる。
     """
 
     def __init__(
@@ -95,6 +100,58 @@ class ValueLimits:
             if type(value) is int and not lo <= value <= hi:
                 raise CoercionError(self.violation(col, value) or "")
         return record
+
+    def guard(self, plan: HeaderPlan) -> HeaderPlan:
+        """``plan`` と同じ変換で、制限を超える値を :class:`CoercionError` にする。
+
+        制限のある列の変換関数を、変換と同時に制限を確かめる関数に替える。変換した行を
+        列ごとに引き直して調べるより速く、大きな CSV の取り込みがほとんど遅くならない。
+        """
+        cells = [(idx, col, self._checked(col, conv)) for idx, col, conv in plan.cells]
+        return replace(plan, cells=cells)
+
+    def _checked(self, column: str, convert: Converter) -> Converter:
+        bounds = self.ranges.get(column)
+        if bounds is not None and convert is _TO_INT:
+            return self._int_within(column, *bounds)
+        limit = self.lengths.get(column)
+        if limit is not None and convert is _TO_STR:
+            return self._str_within(column, limit)
+        return convert
+
+    def _int_within(self, column: str, lo: int, hi: int) -> Converter:
+        violation = self.violation
+
+        def convert(value: Any) -> Any:
+            if type(value) is str and value:
+                try:
+                    result = int(value)
+                except ValueError:
+                    pass
+                else:
+                    if lo <= result <= hi:
+                        return result
+                    raise CoercionError(violation(column, result) or "")
+            result = _TO_INT(value)
+            if result is None or lo <= result <= hi:
+                return result
+            raise CoercionError(violation(column, result) or "")
+
+        return convert
+
+    def _str_within(self, column: str, limit: int) -> Converter:
+        violation = self.violation
+
+        def convert(value: Any) -> Any:
+            if type(value) is not str:
+                value = _TO_STR(value)
+                if value is None:
+                    return None
+            if len(value) > limit:
+                raise CoercionError(violation(column, value) or "")
+            return value
+
+        return convert
 
 
 def value_limits(

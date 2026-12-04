@@ -18,6 +18,7 @@ from monitor_app.db.registry import TableRegistry
 from monitor_app.exceptions import InvalidPayloadError
 from monitor_app.services.coercion import CoercionError
 from monitor_app.services.importer import CsvImporter, _KeyTracker
+from monitor_app.services.rows import RowConverter
 from monitor_app.services.value_limits import declared_limits, value_limits
 
 
@@ -72,6 +73,31 @@ def test_rows_over_the_limits_raise_a_coercion_error():
         limits({"note": None, "n": 2**31})
     assert limits({"n": True}) == {"n": True}  # bool は整数の範囲を調べない
     assert limits.violation("note", "x" * 100).count("x") == 40  # 長い値は省く
+
+
+def test_csv_rows_are_checked_against_the_same_limits():
+    """CSV の取り込みは変換と同時に確かめる(行の確認と同じ値・同じメッセージ)。"""
+    limits = value_limits({"note": String(5), "n": Integer()}, "mysql")
+    tdef = TableDef(columns={"id": "int", "note": "str", "n": "int"})
+    plan = limits.guard(RowConverter(tdef).header_plan(["id", "note", "n"]))
+    assert plan.convert(["1", "abc", " 7 "]) == {"id": 1, "note": "abc", "n": 7}
+    assert plan.convert(["2", "", ""]) == {"id": 2, "note": "", "n": None}
+    with pytest.raises(CoercionError, match="6 文字。MySQL のこの列は 5 文字まで"):
+        plan.convert(["3", "abcdef", "1"])
+    with pytest.raises(CoercionError, match="値 2147483648 は MySQL"):
+        plan.convert(["4", "abc", str(2**31)])
+    with pytest.raises(CoercionError, match="'x' を int に変換できません"):
+        plan.convert(["5", "abc", "x"])
+    lite = value_limits({"n": Integer()}, "sqlite").guard(
+        RowConverter(TableDef(columns={"id": "int", "n": "int"})).header_plan(
+            ["id", "n"]
+        )
+    )
+    for edge in (2**63 - 1, -(2**63), 10**18 - 1, -(10**18) + 1):
+        assert lite.convert(["1", str(edge)]) == {"id": 1, "n": edge}
+    for outside in (2**63, -(2**63) - 1):
+        with pytest.raises(CoercionError, match=f"値 {outside} は SQLite"):
+            lite.convert(["1", str(outside)])
 
 
 def test_declared_limits_need_no_connection():

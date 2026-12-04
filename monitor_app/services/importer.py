@@ -311,17 +311,6 @@ class _CheckedPlan:
         return self._convert(raw)
 
 
-class _GuardedPlan:
-    """変換した行が DB の列の制限に収まるかを確かめる変換(D3-06)。"""
-
-    def __init__(self, plan: Any, limits: ValueLimits) -> None:
-        self._convert = plan.convert
-        self._limits = limits
-
-    def convert(self, raw: Sequence[str]) -> dict[str, Any]:
-        return self._limits(self._convert(raw))
-
-
 @dataclass
 class _Stats:
     """1 回の読み取りの集計(スキップ数・警告・行番号)。"""
@@ -1130,7 +1119,7 @@ class CsvImporter:
                         if work.plan is not None and rows:
                             plan: Any = work.plan
                             if limits is not None:
-                                plan = _GuardedPlan(plan, limits)
+                                plan = limits.guard(plan)
                             if checked:
                                 plan = _CheckedPlan(plan, work.encoding or "utf-8")
                             records = self._convert_rows(rows, plan, path.name, stats)
@@ -1615,7 +1604,7 @@ class CsvImporter:
                 return
             plan: Any = self._converter(src.table).header_plan(header)
             if limits is not None:
-                plan = _GuardedPlan(plan, limits)
+                plan = limits.guard(plan)
             convert = _CheckedPlan(plan, encoding, _Stats() if lossy else None).convert
             for line, raw in _numbered_rows(reader):
                 try:
@@ -1720,7 +1709,7 @@ class CsvImporter:
                 raise _PlanMismatch()
             converter: Any = plan
             if limits is not None:
-                converter = _GuardedPlan(converter, limits)
+                converter = limits.guard(plan)
             if lossy:
                 converter = _CheckedPlan(converter, encoding, stats)
             yield from self._convert_rows(reader, converter, path.name, stats)
