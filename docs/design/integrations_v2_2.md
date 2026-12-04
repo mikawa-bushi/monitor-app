@@ -8,9 +8,9 @@
 > - 取り込んだ行と読み取り位置(カーソル)を同じトランザクションで保存するため、取り込みの途中で停電・強制終了しても、主キーの重複エラーが繰り返されなくなりました。
 > - ウォーターマーク列のカーソルは型を保った JSON(例: `{"v":11}`)で保存します。2.3 以前に保存した文字列のカーソルもそのまま読めます。2.3.x はこの形を比べられないため、**2.3.x に戻す前に**、2.4 が入っているうちにカーソルを戻してください: `python -c "from monitor_app.db.ingest_state import unwrap_typed_cursors as u; print(u('sqlite:///instances/database.db'))"`(PostgreSQL / MySQL は `MONITOR_DATABASE_URL` の値を渡す。SQL で行う方法は [CHANGELOG](../../CHANGELOG.md) の「Upgrade notes」)。**`_ingest_state` の行は削除しないでください**: 2.3.x が最初から取り込み直し、ポーリングのたびに主キーの重複で失敗するか、行が二重に入ります。
 > - 取り込みの途中で DB が拒否する値(PostgreSQL / MySQL で長すぎる文字列・範囲外の整数)を含むレコードは、そのレコードだけを警告して読み飛ばします。
-> - `kind="json"` のソース(と、`query` があり `watermark_column` の無い sqlite のソース)は既定の追記モードで、主キーが既にあるレコードを読み飛ばして新しいものだけを足します。レコードに主キーが無ければ変わるたびに全件を足し直すため、`monitor-app check` が `mode="replace"` を勧めます。
+> - `kind="json"` のソース(と、`query` があり `watermark_column` の無い sqlite のソース)は既定の追記モードで、主キーが既にあるレコードを読み飛ばして新しいものだけを足します。レコードに主キーが無ければ変わるたびに全件を足し直します。`mapping` があって主キーの列を含まないときは `monitor-app check` が、`mapping` の無い json のソースではファイルを読む `monitor-app check --data` が `mode="replace"` を勧めます。`mapping` の無い `query` のソースには警告が出ません。
 > - カーソルは書き込みのトランザクションの中で読み直すため、cron の `sync-sources` とフォルダの監視が同じソースを同時に読んでも行が二重になりません。
-> - ウォーターマーク列が NULL の行は、警告を出して取り込みません。
+> - ウォーターマーク列が NULL の行は取り込みません。`query` のソースでは警告を出しますが、`source_table` のソース(プリセットもこの形)では警告を出さずに読み飛ばします。
 > - JSON ソースでオブジェクトでないレコードは、警告を出して読み飛ばします。
 
 ## 目的
@@ -72,7 +72,8 @@ v2.2 の integrations 機能は、これらツールが書き出すファイル(
 | コネクタ | cursor の内容 |
 |---|---|
 | sqlite (watermark あり) | watermark 列の最大値(2.4 以降は型を保った JSON。例: `{"v":11}`) |
-| sqlite (watermark なし) | `{mtime_ns}:{size}` (ファイル変化検出) |
+| sqlite (watermark なし、`source_table`) | `{mtime_ns}:{size}` (ファイル変化検出) |
+| sqlite (watermark なし、`query`) | 保存しない(ポーリングのたびに読み直す) |
 | jsonl | バイトオフセット(末尾追記を差分読み) |
 | json | `{mtime_ns}:{size}` (変化なしはスキップ) |
 
@@ -97,12 +98,33 @@ v2.2 の integrations 機能は、これらツールが書き出すファイル(
 | フィールド | sqlite | jsonl | json |
 |---|---|---|---|
 | `source_table` | `query` 省略時は必須 | 不可(無視) | 不可(無視) |
-| `query` | `source_table` 省略時は必須 | 不可 | 不可 |
+| `query` | `source_table` 省略時は必須 | 不可(無視) | 不可(無視) |
 | `watermark_column` | 任意 | **禁止** | **禁止** |
-| `record_path` | 不可 | 不可 | 任意 |
+| `record_path` | 不可(無視) | 不可(無視) | 任意 |
 | `mode` | `"append"` / `"replace"` | `"append"` 固定 | `"append"` / `"replace"` |
 
 > **注意**: `watermark_column` を指定する場合は `mode="append"` が必須です。
+>
+> `source_table` があり `watermark_column` の無い sqlite のソースは、`mode` に関係なく、ファイルが変わるたびに取り込み先のテーブルを置き換えます。
+>
+> `mode="replace"` の取り込みで有効なレコードが 1 件も無い(空のファイル、すべて変換に失敗した)ときは、置き換えを中止して既存の行を残します。
+
+`query` と `watermark_column` を両方書くと、前回取り込んだウォーターマーク列の最大値が名前付きパラメータ `:wm` で `query` に渡ります(初回は NULL)。`query` の中で `:wm` を使って新しい行に絞ってください。`:wm` を使わないと毎回すべての行を読み直し、2 回目からは主キーの重複で取り込みに失敗します(主キーを取り込まない場合は行が二重に入ります)。
+
+```python
+sources={
+    "plc01_ping": SourceDef(
+        kind="sqlite",
+        path="/opt/network_check_tool.db",
+        table="plc01_ping",
+        query=(
+            "SELECT id, target_host, response_time FROM ping_results"
+            " WHERE target_host = 'plc-01' AND (:wm IS NULL OR id > :wm)"
+        ),
+        watermark_column="id",
+    ),
+},
+```
 
 ---
 
@@ -119,7 +141,7 @@ v2.2 の integrations 機能は、これらツールが書き出すファイル(
 | ソース値の型 | 変換後 |
 |---|---|
 | `list` | 空白区切り文字列 (`" ".join(str(v) for v in value)`) |
-| `dict` | JSON 文字列 (`json.dumps(value)`) |
+| `dict` | JSON 文字列 (`json.dumps(value, ensure_ascii=False)`。日本語はそのまま) |
 | その他 | そのまま |
 
 ### 型変換とスキップ
@@ -201,6 +223,8 @@ def attach(
 | 条件 | レベル | 備考 |
 |---|---|---|
 | `{prefix}_findings.sev_rank >= 2` | critical | `with_alerts=True` かつ `findings_json` 指定時 |
+
+> **注意**: findings JSON が `{"findings": []}` のように所見 0 件になっても、有効なレコードの無い置き換えは中止されるため、前回の所見が `{prefix}_findings` に残ります。`{prefix}_critical_count` の値と critical のアラートもそのまま残り、所見が 1 件以上ある内容に変わったときに置き換わります。
 
 #### 使用例
 
@@ -356,6 +380,8 @@ monitor-app sync-sources
 
 サーバーを起動せず一回だけ取り込んで終了するため、cron や CI パイプラインに
 組み込むのに適しています。
+読めなかったソースが 1 つでもあると、ほかのソースを取り込んだうえで終了コード 1 を返します。
+ファイルがまだ無いソースは失敗に数えず、その旨を表示して終了コード 0 のままです。
 
 ### ツール側は無改造
 
