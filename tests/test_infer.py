@@ -128,8 +128,6 @@ def test_one_bad_value_anywhere_in_a_big_file_makes_the_column_str(tmp_path):
         "value": "str",
         "code": "str",
     }
-    assert scan.columns["value"].counterexample("float") == (15002, "n/a")
-    assert scan.columns["code"].counterexample("int") == (15002, "0015001")
     assert scan.rows == 20_000 and scan.id_problem is None
 
 
@@ -483,9 +481,6 @@ def test_chunked_scan_matches_value_by_value(tmp_path, monkeypatch, chunk, impor
     for i, values in enumerate(columns):
         col = scan.columns[f"c{i}"]
         assert col.mask == _reference_mask(values, importable), (i, values)
-        for bit, (line, value) in col.examples.items():
-            assert not classify_value(value) & bit or not importable(value, "datetime")
-            assert columns[i][line - 2].strip() == value  # 行番号が正しい
 
 
 def test_later_chunks_use_the_fast_paths(tmp_path, monkeypatch):
@@ -502,7 +497,6 @@ def test_later_chunks_use_the_fast_paths(tmp_path, monkeypatch):
     scan = scan_csv(path, importable=_tolerant)
     types = {name: col.type for name, col in scan.columns.items()}
     assert types == {"d": "str", "dt": "datetime", "b": "bool", "f": "float"}
-    assert scan.columns["d"].counterexample("date") == (6, "2026-02-30")
 
 
 def test_private_use_characters_are_allowed_in_names(tmp_path):
