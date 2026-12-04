@@ -139,16 +139,15 @@ def _encoding_issues(settings: AppSettings) -> list[Issue]:
 def _database_url_issues(settings: AppSettings) -> list[Issue]:
     """ほかのコマンドがエンジンを作るときに止まる接続 URL を、同じ説明のエラーにする。
 
-    エンジンを作るときと同じく URL を解釈し、方言とドライバを読み込む(接続はしない)。
+    ほかのコマンドと同じ :func:`~monitor_app.db.engine.check_url` で確かめる(接続はしない)。
     説明できない失敗はそのまま送出する(点検の失敗として警告になる)。
     """
-    from sqlalchemy import create_engine
     from sqlalchemy.exc import ArgumentError
 
-    from .db.engine import parse_url
+    from .db.engine import check_url
 
     try:
-        create_engine(parse_url(settings.database_url)).dispose()
+        check_url(settings.database_url)
     except (ArgumentError, ModuleNotFoundError) as exc:
         explained = database_url_error(exc)
         if explained is None:

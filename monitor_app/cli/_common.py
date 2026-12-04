@@ -238,12 +238,18 @@ def check_relative_paths(
     *,
     csv: bool = False,
 ) -> None:
-    """config.py のフォルダにしか無い DB(``csv=True`` なら CSV のフォルダも)を使う
-    設定なら、案内して終了する。それ以外のパス(バックアップの保存先・sources)は警告。
+    """DB を使うコマンドの、DB を開く前の確認。接続 URL の誤りと、config.py のフォルダ
+    にしか無い DB(``csv=True`` なら CSV のフォルダも)を使う設定なら、案内して終了する。
+    それ以外のパス(バックアップの保存先・sources)は警告。
 
-    そのまま続けると、作業フォルダに空の DB を作って使ってしまう(プロジェクトの
-    データが無いかのように表示・取り込みされる)。
+    接続 URL は、DB のファイルの有無や種類で処理を分ける前に確かめる。どのコマンドも
+    同じ例外で止まり、CLI のエラー層(:func:`~._errors.explain_error`)が同じ説明を
+    表示する。相対パスのずれをそのまま続けると、作業フォルダに空の DB を作って使って
+    しまう(プロジェクトのデータが無いかのように表示・取り込みされる)。
     """
+    from ..db.engine import check_url
+
+    check_url(settings.database_url)
     mismatches = relative_path_mismatches(config_path, settings, cfg)
     if not mismatches:
         return

@@ -94,3 +94,27 @@ def test_check_refuses_what_the_other_commands_refuse_with_the_same_hint(
     assert f"    {hint}" in lines
     assert "表定義を読めない" not in checked.output  # 同じ誤りは 1 回だけ知らせる
     assert SECRET not in refused.output + checked.output
+
+
+#: DB を使うコマンド(import-csv と同じエラーと終了コードで止まること)。
+DB_COMMANDS = {
+    "migrate": ["migrate"],
+    "migrate-dry-run": ["migrate", "--dry-run"],
+    "import-csv-if-empty": ["import-csv", "--if-empty"],
+    "sync-sources": ["sync-sources"],
+    "backup": ["backup"],
+    "restore": ["restore", "backup.db", "--yes"],
+}
+
+
+@pytest.mark.parametrize("command", DB_COMMANDS.values(), ids=DB_COMMANDS.keys())
+@pytest.mark.parametrize("url", REFUSED_URLS.values(), ids=REFUSED_URLS.keys())
+def test_every_database_command_refuses_the_url_like_import_csv(
+    project, monkeypatch, url, command
+):
+    monkeypatch.setenv("MONITOR_DATABASE_URL", url)
+    runner = CliRunner()
+    expected = runner.invoke(app, ["import-csv"])
+    result = runner.invoke(app, command)
+    assert (result.exit_code, result.stderr) == (1, expected.stderr)
+    assert SECRET not in result.output
