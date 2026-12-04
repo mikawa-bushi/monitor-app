@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -260,6 +261,37 @@ def test_sync_sources_notes_a_source_file_that_does_not_exist_yet(
     note = f"later: 0 行(ファイルがまだありません: {Path.cwd() / 'later.jsonl'})"
     assert note in result.stdout
     assert "✅ 同期完了: 合計 0 行" in result.stdout
+
+
+@pytest.mark.skipif(
+    os.name == "nt" or os.geteuid() == 0,
+    reason="POSIX の権限(root は権限に関係なくフォルダに入れる)",
+)
+@pytest.mark.parametrize(
+    ("kind", "extra"), [("jsonl", ""), ("json", ""), ("sqlite", ", source_table='t'")]
+)
+def test_sync_sources_exits_1_when_a_source_folder_cannot_be_entered(
+    tmp_path, monkeypatch, runner, kind, extra
+):
+    """ファイルはあるのにフォルダに入れないソースを「まだありません」と言わない。"""
+    proj = _source_project(
+        tmp_path,
+        monkeypatch,
+        f"'locked': SourceDef(kind='{kind}', path='locked/src.{kind}', table='a'"
+        f"{extra})",
+    )
+    locked = proj / "locked"
+    locked.mkdir()
+    (locked / f"src.{kind}").write_text("{}", encoding="utf-8")
+    locked.chmod(0)
+    try:
+        result = runner.invoke(app, ["sync-sources"])
+    finally:
+        locked.chmod(0o755)
+    assert result.exit_code == 1, result.output
+    assert "locked: エラー" in result.stdout
+    assert "まだありません" not in result.output
+    assert "locked" in _last_error_line(result)
 
 
 # ---------------------------------------------------------------------------
