@@ -57,11 +57,11 @@ def test_json_source_in_append_mode_picks_up_new_records(tmp_path):
     )
     try:
         conn = build_connectors(_cfg, registry, db, state)["st"]
-        assert conn.poll_once() == 2
+        assert conn.poll_once().inserted == 2
         _rewrite(src, [{"id": 1, "v": 1}, {"id": 2, "v": 2}, {"id": 3, "v": 3}])
-        assert conn.poll_once() == 1  # 新しいレコードだけ(数えるのも新しい分)
+        assert conn.poll_once().inserted == 1  # 新しいレコードだけ(数えるのも新しい分)
         _rewrite(src, [{"id": 3, "v": 3}, {"id": 4, "v": 4}])
-        assert conn.poll_once() == 1
+        assert conn.poll_once().inserted == 1
         assert _rows(db) == [(1, 1), (2, 2), (3, 3), (4, 4)]
     finally:
         db.dispose()
@@ -85,10 +85,10 @@ def test_sqlite_query_without_watermark_in_append_mode(tmp_path):
     )
     try:
         conn = build_connectors(_cfg, registry, db, state)["q"]
-        assert conn.poll_once() == 2
+        assert conn.poll_once().inserted == 2
         with closing(sqlite3.connect(source_db)) as c, c:
             c.execute("INSERT INTO t VALUES (3, 30)")
-        assert conn.poll_once() == 1
+        assert conn.poll_once().inserted == 1
         assert _rows(db) == [(1, 10), (2, 20), (3, 30)]
     finally:
         db.dispose()
@@ -114,11 +114,11 @@ def test_a_cursor_moved_by_another_process_skips_the_batch(tmp_path):
             value = real_get(source, **kwargs)
             if not kwargs and not calls:
                 calls.append(1)
-                assert cron_side.poll_once() == 1
+                assert cron_side.poll_once().inserted == 1
             return value
 
         state.get = racing_get
-        assert watcher_side.poll_once() == 0
+        assert watcher_side.poll_once().inserted == 0
         with db.connect() as conn:
             assert conn.execute(text("SELECT COUNT(*) FROM s")).scalar() == 1
     finally:
@@ -168,9 +168,9 @@ def test_sync_counts_are_the_rows_actually_written(tmp_path, mode):
     )
     try:
         conn = build_connectors(_cfg, registry, db, state)["st"]
-        assert conn.poll_once() == 1
+        assert conn.poll_once().inserted == 1
         _rewrite(src, [{"id": 1, "v": 5}, {"id": 2, "v": 2}])
-        assert conn.poll_once() == (1 if mode == "append" else 2)
+        assert conn.poll_once().inserted == (1 if mode == "append" else 2)
         expected = [(1, 1), (2, 2)] if mode == "append" else [(1, 5), (2, 2)]
         assert _rows(db) == expected
     finally:

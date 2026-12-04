@@ -7,7 +7,9 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -169,8 +171,148 @@ def test_sync_sources_imports_jsonl(tmp_path, monkeypatch, runner):
 
     result = runner.invoke(app, ["sync-sources"])
     assert result.exit_code == 0, result.output
-    assert "同期完了" in result.output
+    assert result.stdout == "  src: 2 行\n✅ 同期完了: 合計 2 行\n"
     assert _count_rows(proj, "events") == 2
+
+
+def _source_project(tmp_path, monkeypatch, sources: str) -> Path:
+    """テーブル a・b と ``sources``(SourceDef の並び)を持つプロジェクトを cwd にして返す。"""
+    proj = tmp_path / "proj"
+    (proj / "instances").mkdir(parents=True)
+    (proj / "config.py").write_text(
+        "from monitor_app import MonitorConfig, SourceDef, TableDef\n"
+        "columns = {'id': 'int', 'name': 'str'}\n"
+        "config = MonitorConfig(\n"
+        "    tables={'a': TableDef(columns=columns, primary_key='id'),\n"
+        "            'b': TableDef(columns=columns, primary_key='id')},\n"
+        f"    sources={{{sources}}},\n"
+        ")\n",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(proj)
+    return proj
+
+
+def _last_error_line(result) -> str:
+    return result.stderr.strip().splitlines()[-1]
+
+
+def test_sync_sources_exits_1_when_a_source_table_is_missing(
+    tmp_path, monkeypatch, runner
+):
+    proj = _source_project(
+        tmp_path,
+        monkeypatch,
+        "'broken': SourceDef(kind='sqlite', path='ext.db', table='a',"
+        " source_table='nothere')",
+    )
+    with closing(sqlite3.connect(proj / "ext.db")) as con:
+        con.execute("CREATE TABLE other (id INTEGER)")
+
+    result = runner.invoke(app, ["sync-sources"])
+    assert result.exit_code == 1, result.output
+    assert "broken: エラー" in result.stdout
+    assert "no such table: nothere" in result.stdout
+    assert "同期完了" not in result.output
+    assert "1 件" in _last_error_line(result)
+    assert "broken" in _last_error_line(result)
+
+
+def test_sync_sources_exits_1_when_a_source_raises_and_imports_the_rest(
+    tmp_path, monkeypatch, runner
+):
+    proj = _source_project(
+        tmp_path,
+        monkeypatch,
+        "'broken': SourceDef(kind='jsonl', path='broken.jsonl', table='a'),"
+        " 'healthy': SourceDef(kind='jsonl', path='healthy.jsonl', table='b')",
+    )
+    # 同じ主キーの 2 行は、挿入が主キーの重複の例外になる
+    (proj / "broken.jsonl").write_text(
+        '{"id": 1, "name": "x"}\n{"id": 1, "name": "y"}\n', encoding="utf-8"
+    )
+    (proj / "healthy.jsonl").write_text(
+        '{"id": 1, "name": "x"}\n{"id": 2, "name": "y"}\n', encoding="utf-8"
+    )
+
+    result = runner.invoke(app, ["sync-sources"])
+    assert result.exit_code == 1, result.output
+    assert "broken: エラー" in result.stdout
+    assert "healthy: 2 行" in result.stdout
+    assert _count_rows(proj, "a") == 0
+    assert _count_rows(proj, "b") == 2
+    assert "同期完了" not in result.output
+    assert "1 件" in _last_error_line(result)
+    assert "broken" in _last_error_line(result)
+    assert "healthy" not in _last_error_line(result)
+
+
+def test_sync_sources_notes_a_source_file_that_does_not_exist_yet(
+    tmp_path, monkeypatch, runner
+):
+    _source_project(
+        tmp_path,
+        monkeypatch,
+        "'later': SourceDef(kind='jsonl', path='later.jsonl', table='a')",
+    )
+
+    result = runner.invoke(app, ["sync-sources"])
+    assert result.exit_code == 0, result.output
+    note = f"later: 0 行(ファイルがまだありません: {Path.cwd() / 'later.jsonl'})"
+    assert note in result.stdout
+    assert "✅ 同期完了: 合計 0 行" in result.stdout
+
+
+def test_sync_sources_skips_a_line_that_is_not_utf8_and_succeeds(
+    tmp_path, monkeypatch, runner
+):
+    """読み飛ばした行はソースの失敗ではない(続きの行を取り込み、終了コード 0)。"""
+    proj = _source_project(
+        tmp_path,
+        monkeypatch,
+        "'log': SourceDef(kind='jsonl', path='log.jsonl', table='a')",
+    )
+    (proj / "log.jsonl").write_bytes(
+        b'{"id": 1, "name": "x"}\n'
+        + '{"id": 2, "name": "あ"}\n'.encode("cp932")
+        + b'{"id": 3, "name": "z"}\n'
+    )
+
+    result = runner.invoke(app, ["sync-sources"])
+    assert result.exit_code == 0, result.output
+    assert "✅ 同期完了: 合計 2 行" in result.stdout
+    assert _count_rows(proj, "a") == 2
+
+
+@pytest.mark.skipif(
+    os.name == "nt" or os.geteuid() == 0,
+    reason="POSIX の権限(root は権限に関係なくフォルダに入れる)",
+)
+@pytest.mark.parametrize(
+    ("kind", "extra"), [("jsonl", ""), ("json", ""), ("sqlite", ", source_table='t'")]
+)
+def test_sync_sources_exits_1_when_a_source_folder_cannot_be_entered(
+    tmp_path, monkeypatch, runner, kind, extra
+):
+    """ファイルはあるのにフォルダに入れないソースを「まだありません」と言わない。"""
+    proj = _source_project(
+        tmp_path,
+        monkeypatch,
+        f"'locked': SourceDef(kind='{kind}', path='locked/src.{kind}', table='a'"
+        f"{extra})",
+    )
+    locked = proj / "locked"
+    locked.mkdir()
+    (locked / f"src.{kind}").write_text("{}", encoding="utf-8")
+    locked.chmod(0)
+    try:
+        result = runner.invoke(app, ["sync-sources"])
+    finally:
+        locked.chmod(0o755)
+    assert result.exit_code == 1, result.output
+    assert "locked: エラー" in result.stdout
+    assert "まだありません" not in result.output
+    assert "locked" in _last_error_line(result)
 
 
 # ---------------------------------------------------------------------------

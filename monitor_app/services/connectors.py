@@ -1,8 +1,11 @@
 """外部データソースコネクタ (sqlite / jsonl / json)。
 
 各コネクタは ``poll_once()`` を呼ばれるたびに増分または全件を monitor-app 側 DB に
-取り込み、取り込んだ行数を返す。監視ループから繰り返し呼ばれることを前提にしており、
-ファイル未存在・DB ロックなどのエラーは warning ログに留めて 0 を返す(ループを殺さない)。
+取り込み、結果(:class:`PollResult`)を返す。監視ループから繰り返し呼ばれることを前提に
+しており、ソースを読み取れなくても(DB ロック・壊れた JSON など)例外にはしない(ループを
+殺さない)。理由を warning ログに残して結果の ``error`` に入れる。ファイルがまだ無い
+ソースは失敗ではなく ``missing`` にする。ファイルの有無を確かめられない(フォルダに入る
+権限が無いなど)ときだけは例外を投げる。
 
 取り込んだ行と取り込みカーソル(どこまで読んだか)は同じトランザクションで確定する。
 途中で止まっても(電源断など)「行は入ったがカーソルは古いまま」にならず、次回に同じ
@@ -19,9 +22,11 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sqlite3
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +46,20 @@ logger = logging.getLogger("monitor_app.connectors")
 
 #: カーソルをまだ読んでいないことを表す値(保存したカーソルが無い None と区別する)。
 _UNREAD = object()
+#: 行番号を数えるとき、1 度に読むバイト数。
+_LINE_COUNT_BLOCK = 1 << 20
+
+
+def _line_number(path: Path, offset: int) -> int:
+    """ファイルのバイト位置 ``offset``(行の先頭)から始まる行の行番号(1 から)。"""
+    newlines = 0
+    with path.open("rb") as fh:
+        while fh.tell() < offset:
+            block = fh.read(min(offset - fh.tell(), _LINE_COUNT_BLOCK))
+            if not block:
+                break
+            newlines += block.count(b"\n")
+    return newlines + 1
 
 
 def _sqlite_order(value: Any) -> tuple[int, Any]:
@@ -50,6 +69,26 @@ def _sqlite_order(value: Any) -> tuple[int, Any]:
     if isinstance(value, str):
         return (1, value)
     return (2, bytes(value))
+
+
+class SourceReadError(RuntimeError):
+    """ソースを読み取れなかったこと。フォルダ監視が ``/api/health`` の ``last_error`` に出す名前。"""
+
+
+@dataclass(frozen=True)
+class PollResult:
+    """1 回の取り込み(``poll_once``)の結果。
+
+    読み取れなかったソースとファイルがまだ無いソースは、どちらも 0 行だが別のことなので、
+    呼び出し側(``sync-sources`` の終了コードなど)が見分けられるように分けて返す。
+    """
+
+    #: 挿入した行数。
+    inserted: int = 0
+    #: ソースのファイルがまだ無い(書き出すツールがまだ動いていないだけで、失敗ではない)。
+    missing: bool = False
+    #: ソースを読み取れなかった理由(warning ログと同じ文)。読み取れたら None。
+    error: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -86,8 +125,25 @@ class SourceConnector(ABC):
         self._limits_ready = False
 
     @abstractmethod
-    def poll_once(self) -> int:
-        """データを取り込み、挿入した行数を返す。"""
+    def poll_once(self) -> PollResult:
+        """データを取り込み、結果(挿入した行数など)を返す。"""
+
+    def _failed(self, reason: str) -> PollResult:
+        """ソースを読み取れなかった理由を warning に残し、失敗の結果を返す。"""
+        logger.warning("source '%s': %s", self.name, reason)
+        return PollResult(error=reason)
+
+    def _stat(self) -> os.stat_result | None:
+        """ソースのファイルの stat。ファイルがまだ無ければ None。
+
+        ほかの OSError(フォルダに入る権限が無いなど)はそのまま投げる。``Path.exists()``
+        は Python 3.14 でそのようなファイルにも False を返し、あるファイルを「まだ無い」と
+        扱ってしまう(3.13 までは PermissionError を投げていた)。
+        """
+        try:
+            return self.path.stat()
+        except (FileNotFoundError, NotADirectoryError):
+            return None
 
     # ------------------------------------------------------------------
     # 共通: raw レコード列挙 → 変換 → DB 挿入
@@ -174,14 +230,14 @@ class SourceConnector(ABC):
         typed_cursor: Any = None,
         expected: Any = None,
         check_cursor: bool = False,
-    ) -> int:
-        """行と取り込みカーソルを 1 トランザクションで書き込み、挿入した行数を返す。
+    ) -> PollResult:
+        """行と取り込みカーソルを 1 トランザクションで書き込み、挿入した行数の結果を返す。
 
         replace=True なら挿入前に既存行を全削除する(有効行 0 件なら削除しない — #16)。
         ``cursor`` は文字列のまま、``typed_cursor`` は型付きで保存する(None なら保存
         しない)。``check_cursor=True`` なら、書き込む前に保存済みのカーソルが
         ``expected``(読み始めたときの値)のままかを同じトランザクションの中で確かめ、
-        ほかのプロセスが先に進めていれば何も書かずに 0 を返す(D4-12)。
+        ほかのプロセスが先に進めていれば何も書かずに 0 行の結果を返す(D4-12)。
         """
         table = self.registry.get(self.sdef.table)
         changed = False
@@ -195,7 +251,7 @@ class SourceConnector(ABC):
                         "取り込みません",
                         self.name,
                     )
-                    return 0
+                    return PollResult()
             rows = self._within_limits(conn, rows)
             if replace and not rows:
                 # 有効行 0 件での置換は既存データの全消去になるため中止する(#16)。
@@ -235,7 +291,7 @@ class SourceConnector(ABC):
                     self.name,
                     exc_info=True,
                 )
-        return inserted
+        return PollResult(inserted=inserted)
 
 
 # ---------------------------------------------------------------------------
@@ -246,34 +302,35 @@ class SourceConnector(ABC):
 class SqliteSourceConnector(SourceConnector):
     """sqlite ファイルからの増分/全件取り込みコネクタ。"""
 
-    def poll_once(self) -> int:
-        if not self.path.exists():
-            return 0
+    def poll_once(self) -> PollResult:
+        stat = self._stat()
+        if stat is None:
+            return PollResult(missing=True)
 
         wc = self.sdef.watermark_column
         saved = self.state.get(self.name)
 
         # watermark なし: mtime:size を cursor に使う
         if wc is None and self.sdef.query is None:
-            stat = self.path.stat()
             cursor_val = f"{stat.st_mtime_ns}:{stat.st_size}"
             if cursor_val == saved:
-                return 0
+                return PollResult()
 
         try:
             uri = f"file:{self.path}?mode=ro"
             conn_src = sqlite3.connect(uri, uri=True)
             conn_src.row_factory = sqlite3.Row
         except sqlite3.Error as exc:
-            logger.warning("source '%s': sqlite 接続失敗: %s", self.name, exc)
-            return 0
+            return self._failed(f"sqlite 接続失敗: {exc}")
 
         try:
             return self._poll_sqlite(conn_src, saved)
         finally:
             conn_src.close()
 
-    def _poll_sqlite(self, conn_src: sqlite3.Connection, saved: Any = _UNREAD) -> int:
+    def _poll_sqlite(
+        self, conn_src: sqlite3.Connection, saved: Any = _UNREAD
+    ) -> PollResult:
         wc = self.sdef.watermark_column
         st = self.sdef.source_table
         if saved is _UNREAD:
@@ -301,15 +358,14 @@ class SqliteSourceConnector(SourceConnector):
             cur = conn_src.execute(sql, params)
             rows_raw = cur.fetchall()
         except sqlite3.Error as exc:
-            logger.warning("source '%s': クエリ失敗: %s", self.name, exc)
-            return 0
+            return self._failed(f"クエリ失敗: {exc}")
 
         if not rows_raw:
             # watermark なし: cursor を更新して 0 件
             if wc is None and not self.sdef.query:
                 stat = self.path.stat()
                 self.state.set(self.name, f"{stat.st_mtime_ns}:{stat.st_size}")
-            return 0
+            return PollResult()
 
         replace = self.sdef.mode == "replace" or (wc is None and not self.sdef.query)
 
@@ -318,12 +374,7 @@ class SqliteSourceConnector(SourceConnector):
             try:
                 marked = [(r, r[wc]) for r in rows_raw]
             except (IndexError, KeyError):
-                logger.warning(
-                    "source '%s': query の結果に watermark 列 '%s' がありません",
-                    self.name,
-                    wc,
-                )
-                return 0
+                return self._failed(f"query の結果に watermark 列 '{wc}' がありません")
             usable = [r for r, value in marked if value is not None]
             if len(usable) < len(marked):
                 logger.warning(
@@ -333,7 +384,7 @@ class SqliteSourceConnector(SourceConnector):
                     len(marked) - len(usable),
                 )
             if not usable:
-                return 0
+                return PollResult()
             new_wm = max((r[wc] for r in usable), key=_sqlite_order)
             rows = self._convert(dict(r) for r in usable)
             return self._write(
@@ -366,15 +417,10 @@ class SqliteSourceConnector(SourceConnector):
 class JsonlSourceConnector(SourceConnector):
     """JSONL ファイルの追記を増分取り込みするコネクタ。"""
 
-    def poll_once(self) -> int:
-        if not self.path.exists():
-            return 0
-
-        try:
-            stat = self.path.stat()
-        except OSError as exc:
-            logger.warning("source '%s': stat 失敗: %s", self.name, exc)
-            return 0
+    def poll_once(self) -> PollResult:
+        stat = self._stat()
+        if stat is None:
+            return PollResult(missing=True)
 
         size = stat.st_size
         saved = self.state.get(self.name)
@@ -391,7 +437,7 @@ class JsonlSourceConnector(SourceConnector):
             offset = 0
 
         if size == offset:
-            return 0
+            return PollResult()
 
         raw_records: list[dict[str, Any]] = []
 
@@ -400,36 +446,42 @@ class JsonlSourceConnector(SourceConnector):
                 fh.seek(offset)
                 buf = fh.read()
         except OSError as exc:
-            logger.warning("source '%s': 読み取り失敗: %s", self.name, exc)
-            return 0
+            return self._failed(f"読み取り失敗: {exc}")
 
         # 改行で終わった行だけを消費する(末尾の書きかけの行は次回に持ち越す)。
         lines = buf.split(b"\n")[:-1]
+        # offset の行の行番号。ファイルの先頭から読んで数えるため、読み飛ばす行があるときだけ
+        first_line: int | None = None
         pos = offset
-        for line in lines:
+        for index, line in enumerate(lines):
             pos += len(line) + 1  # +1 for \n
             line_stripped = line.strip()
             if not line_stripped:
                 continue
             try:
                 obj = json.loads(line_stripped)
-            except json.JSONDecodeError as exc:
-                logger.warning(
-                    "source '%s': JSON パース失敗: %s — 行スキップ", self.name, exc
-                )
-                continue
-            if isinstance(obj, dict):
-                raw_records.append(obj)
+            except UnicodeDecodeError as exc:
+                reason = f"UTF-8 として読めない: {exc}"
+            except ValueError as exc:  # JSON の誤り・桁数の上限を超える整数
+                reason = f"JSON パース失敗: {exc}"
             else:
-                logger.warning(
-                    "source '%s': JSONL 行が object でない — スキップ",
-                    self.name,
-                )
+                if isinstance(obj, dict):
+                    raw_records.append(obj)
+                    continue
+                reason = "JSONL 行が object でない"
+            if first_line is None:
+                first_line = _line_number(self.path, offset)
+            logger.warning(
+                "source '%s': %d 行目: %s — 行スキップ",
+                self.name,
+                first_line + index,
+                reason,
+            )
 
         if not raw_records:
             if pos > offset:
                 self.state.set(self.name, str(pos))
-            return 0
+            return PollResult()
 
         return self._write(
             self._convert(raw_records),
@@ -448,27 +500,22 @@ class JsonlSourceConnector(SourceConnector):
 class JsonSourceConnector(SourceConnector):
     """JSON ファイルを全件取り込むコネクタ。変化なしはスキップ。"""
 
-    def poll_once(self) -> int:
-        if not self.path.exists():
-            return 0
-
-        try:
-            stat = self.path.stat()
-        except OSError as exc:
-            logger.warning("source '%s': stat 失敗: %s", self.name, exc)
-            return 0
+    def poll_once(self) -> PollResult:
+        stat = self._stat()
+        if stat is None:
+            return PollResult(missing=True)
 
         cursor_val = f"{stat.st_mtime_ns}:{stat.st_size}"
         saved = self.state.get(self.name)
         if cursor_val == saved:
-            return 0
+            return PollResult()
 
         try:
             with self.path.open(encoding="utf-8") as fh:
                 data = json.load(fh)
-        except (OSError, json.JSONDecodeError) as exc:
-            logger.warning("source '%s': JSON 読み込み失敗: %s", self.name, exc)
-            return 0
+        # ValueError は JSON の誤り・UTF-8 でないバイト・桁数の上限を超える整数
+        except (OSError, ValueError) as exc:
+            return self._failed(f"JSON 読み込み失敗: {exc}")
 
         # record_path を辿って list を取得
         record_path = self.sdef.record_path
@@ -476,23 +523,15 @@ class JsonSourceConnector(SourceConnector):
             try:
                 data = _dot_get(data, record_path)
             except KeyError:
-                logger.warning(
-                    "source '%s': record_path '%s' が見つかりません",
-                    self.name,
-                    record_path,
-                )
-                return 0
+                return self._failed(f"record_path '{record_path}' が見つかりません")
 
         if isinstance(data, dict):
             data = [data]
 
         if not isinstance(data, list):
-            logger.warning(
-                "source '%s': record_path '%s' の値が list/dict でありません",
-                self.name,
-                record_path,
+            return self._failed(
+                f"record_path '{record_path}' の値が list/dict でありません"
             )
-            return 0
 
         records = [r for r in data if isinstance(r, dict)]
         if len(records) < len(data):

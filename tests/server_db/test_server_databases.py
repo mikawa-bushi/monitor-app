@@ -446,8 +446,8 @@ def test_sources_config_with_sqlite_source(server_url, tmp_path):
     )
     services = create_app(config, _settings(server_url)).state.services
     try:
-        assert services.connectors["m"].poll_once() == 2
-        assert services.connectors["m"].poll_once() == 0
+        assert services.connectors["m"].poll_once().inserted == 2
+        assert services.connectors["m"].poll_once().inserted == 0
     finally:
         services.close()
     assert _count(server_url, "m") == 2

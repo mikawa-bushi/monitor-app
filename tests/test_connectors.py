@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import json
+import logging
+import os
 import sqlite3
 import time
+
+import pytest
 
 from monitor_app.db.engine import Database
 from monitor_app.db.ingest_state import IngestStateStore
@@ -12,6 +16,7 @@ from monitor_app.db.registry import TableRegistry
 from monitor_app.services.connectors import (
     JsonlSourceConnector,
     JsonSourceConnector,
+    PollResult,
     SqliteSourceConnector,
     build_connectors,
 )
@@ -89,11 +94,11 @@ def test_sqlite_watermark_incremental(tmp_path):
     connector = SqliteSourceConnector("src", sdef, config, registry, db, state)
 
     # 初回: 全件
-    n = connector.poll_once()
+    n = connector.poll_once().inserted
     assert n == 2
 
     # 変化なし: 0
-    n = connector.poll_once()
+    n = connector.poll_once().inserted
     assert n == 0
 
     # 行追加
@@ -103,11 +108,11 @@ def test_sqlite_watermark_incremental(tmp_path):
     conn.close()
 
     # 増分のみ
-    n = connector.poll_once()
+    n = connector.poll_once().inserted
     assert n == 1
 
     # 変化なし: 0
-    n = connector.poll_once()
+    n = connector.poll_once().inserted
     assert n == 0
 
     # DB 内の行数確認
@@ -132,11 +137,11 @@ def test_sqlite_no_watermark_replace(tmp_path):
     db, registry, state = make_env(tmp_path, config)
     connector = SqliteSourceConnector("src", sdef, config, registry, db, state)
 
-    n = connector.poll_once()
+    n = connector.poll_once().inserted
     assert n == 1
 
     # 変化なし → 0
-    n = connector.poll_once()
+    n = connector.poll_once().inserted
     assert n == 0
 
     # ファイル更新(mtime 変化を確実にするため少し待機)
@@ -153,7 +158,7 @@ def test_sqlite_no_watermark_replace(tmp_path):
 
     os.utime(str(src_path), None)
 
-    n = connector.poll_once()
+    n = connector.poll_once().inserted
     assert n == 2  # 洗い替えで 2 行
 
     with db.connect() as conn:
@@ -162,7 +167,7 @@ def test_sqlite_no_watermark_replace(tmp_path):
 
 
 def test_sqlite_path_not_exist(tmp_path):
-    """ファイル未存在 → 0(例外なし)。"""
+    """ファイル未存在 → 失敗ではなく「まだ無い」(例外なし)。"""
     sdef = SourceDef(
         kind="sqlite",
         path=str(tmp_path / "not_exist.db"),
@@ -173,7 +178,7 @@ def test_sqlite_path_not_exist(tmp_path):
     config = make_config(sources={"src": sdef})
     db, registry, state = make_env(tmp_path, config)
     connector = SqliteSourceConnector("src", sdef, config, registry, db, state)
-    assert connector.poll_once() == 0
+    assert connector.poll_once() == PollResult(missing=True)
 
 
 # ---------------------------------------------------------------------------
@@ -198,30 +203,29 @@ def test_jsonl_incremental(tmp_path):
     db, registry, state = make_env(tmp_path, config)
     connector = JsonlSourceConnector("src", sdef, config, registry, db, state)
 
-    n = connector.poll_once()
+    n = connector.poll_once().inserted
     assert n == 2
 
-    # 変化なし
-    n = connector.poll_once()
-    assert n == 0
+    # 変化なし(まだ無いでも失敗でもない)
+    assert connector.poll_once() == PollResult()
 
     # 1 行追記
     line3 = json.dumps({"id": 3, "name": "c", "value": 3.0, "ts": "t3"}) + "\n"
     with jsonl_path.open("a") as fh:
         fh.write(line3)
 
-    n = connector.poll_once()
+    n = connector.poll_once().inserted
     assert n == 1
 
     # 変化なし
-    n = connector.poll_once()
+    n = connector.poll_once().inserted
     assert n == 0
 
     # truncate 後に新行
     line4 = json.dumps({"id": 4, "name": "d", "value": 4.0, "ts": "t4"}) + "\n"
     jsonl_path.write_text(line4)
 
-    n = connector.poll_once()
+    n = connector.poll_once().inserted
     assert n == 1
 
 
@@ -246,7 +250,7 @@ def test_jsonl_incomplete_line(tmp_path):
     connector = JsonlSourceConnector("src", sdef, config, registry, db, state)
 
     # 完了行のみ取り込まれる
-    n = connector.poll_once()
+    n = connector.poll_once().inserted
     assert n == 1
 
     # 改行を追記して完了させる
@@ -254,12 +258,12 @@ def test_jsonl_incomplete_line(tmp_path):
         fh.write("\n")
 
     # 未完了だった行が取り込まれる
-    n = connector.poll_once()
+    n = connector.poll_once().inserted
     assert n == 1
 
 
 def test_jsonl_path_not_exist(tmp_path):
-    """ファイル未存在 → 0(例外なし)。"""
+    """ファイル未存在 → 失敗ではなく「まだ無い」(例外なし)。"""
     sdef = SourceDef(
         kind="jsonl",
         path=str(tmp_path / "not_exist.jsonl"),
@@ -269,7 +273,7 @@ def test_jsonl_path_not_exist(tmp_path):
     config = make_config(sources={"src": sdef})
     db, registry, state = make_env(tmp_path, config)
     connector = JsonlSourceConnector("src", sdef, config, registry, db, state)
-    assert connector.poll_once() == 0
+    assert connector.poll_once() == PollResult(missing=True)
 
 
 # ---------------------------------------------------------------------------
@@ -300,11 +304,11 @@ def test_json_record_path_replace(tmp_path):
     db, registry, state = make_env(tmp_path, config)
     connector = JsonSourceConnector("src", sdef, config, registry, db, state)
 
-    n = connector.poll_once()
+    n = connector.poll_once().inserted
     assert n == 2
 
     # 変化なし → 0
-    n = connector.poll_once()
+    n = connector.poll_once().inserted
     assert n == 0
 
     # ファイル再生成
@@ -317,7 +321,7 @@ def test_json_record_path_replace(tmp_path):
     }
     json_path.write_text(json.dumps(data_v2))
 
-    n = connector.poll_once()
+    n = connector.poll_once().inserted
     assert n == 1  # 洗い替えで 1 行
 
     with db.connect() as conn:
@@ -326,7 +330,7 @@ def test_json_record_path_replace(tmp_path):
 
 
 def test_json_path_not_exist(tmp_path):
-    """ファイル未存在 → 0(例外なし)。"""
+    """ファイル未存在 → 失敗ではなく「まだ無い」(例外なし)。"""
     sdef = SourceDef(
         kind="json",
         path=str(tmp_path / "not_exist.json"),
@@ -336,7 +340,7 @@ def test_json_path_not_exist(tmp_path):
     config = make_config(sources={"src": sdef})
     db, registry, state = make_env(tmp_path, config)
     connector = JsonSourceConnector("src", sdef, config, registry, db, state)
-    assert connector.poll_once() == 0
+    assert connector.poll_once() == PollResult(missing=True)
 
 
 # ---------------------------------------------------------------------------
@@ -372,7 +376,7 @@ def test_jsonl_mapping_dot_notation(tmp_path):
     db, registry, state = make_env(tmp_path, config)
     connector = JsonlSourceConnector("src", sdef, config, registry, db, state)
 
-    n = connector.poll_once()
+    n = connector.poll_once().inserted
     assert n == 1
 
     with db.connect() as conn:
@@ -399,7 +403,7 @@ def test_jsonl_list_value_flatten(tmp_path):
     db, registry, state = make_env(tmp_path, config)
     connector = JsonlSourceConnector("src", sdef, config, registry, db, state)
 
-    n = connector.poll_once()
+    n = connector.poll_once().inserted
     assert n == 1
 
     with db.connect() as conn:
@@ -434,9 +438,8 @@ def test_coercion_failure_skips_row(tmp_path):
     db, registry, state = make_env(tmp_path, config)
     connector = JsonlSourceConnector("src", sdef, config, registry, db, state)
 
-    # id 列は int 型。"not_an_int" は変換失敗 → 2 行入り 1 行スキップ
-    n = connector.poll_once()
-    assert n == 2
+    # id 列は int 型。"not_an_int" は変換失敗 → 2 行入り 1 行スキップ(失敗にはしない)
+    assert connector.poll_once() == PollResult(inserted=2)
 
     with db.connect() as conn:
         rows = conn.execute(registry.get("events").select()).fetchall()
@@ -444,6 +447,106 @@ def test_coercion_failure_skips_row(tmp_path):
     ids = {r[0] for r in rows}
     assert 1 in ids
     assert 3 in ids
+
+
+# ---------------------------------------------------------------------------
+# 読み取れないソース: 0 行と見分けられる失敗(error)を返す
+# ---------------------------------------------------------------------------
+
+posix_non_root = pytest.mark.skipif(
+    os.name == "nt" or os.geteuid() == 0,
+    reason="POSIX の権限(root は権限に関係なく読める)",
+)
+
+
+def _poll(tmp_path, sdef: SourceDef) -> PollResult:
+    """``sdef`` のソースを 1 回取り込んだ結果。"""
+    config = make_config(sources={"src": sdef})
+    db, registry, state = make_env(tmp_path, config)
+    return build_connectors(config, registry, db, state)["src"].poll_once()
+
+
+def _assert_failed(result: PollResult, cause: str) -> None:
+    assert result.error is not None and cause in result.error
+    assert (result.inserted, result.missing) == (0, False)
+
+
+def test_sqlite_missing_source_table_is_a_failure(tmp_path):
+    src_path = _make_src_db(tmp_path, [(1, "a", 1.0, "t1")])
+    sdef = SourceDef(
+        kind="sqlite", path=str(src_path), table="events", source_table="nothere"
+    )
+    _assert_failed(_poll(tmp_path, sdef), "no such table: nothere")
+
+
+@posix_non_root
+def test_jsonl_file_that_cannot_be_read_is_a_failure(tmp_path):
+    path = tmp_path / "events.jsonl"
+    path.write_text('{"id": 1}\n', encoding="utf-8")
+    path.chmod(0)
+    sdef = SourceDef(kind="jsonl", path=str(path), table="events")
+    try:
+        _assert_failed(_poll(tmp_path, sdef), "読み取り失敗")
+    finally:
+        path.chmod(0o600)
+
+
+@pytest.mark.parametrize(
+    ("bad_line", "reason"),
+    [
+        ('{"id": 2, "name": "あ"}'.encode("cp932"), "UTF-8 として読めない"),
+        (b"not json", "JSON パース失敗"),
+        (b'{"id": 2, "value": 1' + b"0" * 5000 + b"}", "JSON パース失敗"),
+    ],
+)
+def test_jsonl_line_that_cannot_be_read_is_skipped_with_its_line_number(
+    tmp_path, caplog, monkeypatch, bad_line, reason
+):
+    """読めない行は失敗にせず、ファイルの何行目かを警告に出して続きの行を取り込む。"""
+    monkeypatch.setattr(logging.getLogger("monitor_app"), "propagate", True)
+    path = tmp_path / "events.jsonl"
+    good = [
+        json.dumps({"id": i, "name": "a", "value": 1.0, "ts": "t"}).encode()
+        for i in (1, 3, 4)
+    ]
+    path.write_bytes(good[0] + b"\n")
+    sdef = SourceDef(kind="jsonl", path=str(path), table="events")
+    config = make_config(sources={"src": sdef})
+    db, registry, state = make_env(tmp_path, config)
+    connector = build_connectors(config, registry, db, state)["src"]
+    assert connector.poll_once() == PollResult(inserted=1)
+
+    with path.open("ab") as fh:
+        fh.write(bad_line + b"\n" + good[1] + b"\n" + good[2] + b"\n")
+    assert connector.poll_once() == PollResult(inserted=2)
+    assert state.get("src") == str(path.stat().st_size)
+    assert connector.poll_once() == PollResult()
+    skipped = [m for m in caplog.messages if "行スキップ" in m]
+    assert len(skipped) == 1
+    assert skipped[0].startswith(f"source 'src': 2 行目: {reason}")
+
+
+@pytest.mark.parametrize(
+    ("content", "cause"),
+    [
+        ("{not json", "JSON 読み込み失敗"),
+        ('{"results": [{"id": 1, "value": 1' + "0" * 5000 + "}]}", "JSON 読み込み失敗"),
+        ('{"results": ["\udc82"]}', "JSON 読み込み失敗"),
+        ('{"other": []}', "record_path 'results' が見つかりません"),
+        ('{"results": 5}', "record_path 'results' の値が list/dict でありません"),
+    ],
+)
+def test_json_that_cannot_be_read_as_records_is_a_failure(tmp_path, content, cause):
+    path = tmp_path / "data.json"
+    path.write_bytes(content.encode("utf-8", "surrogateescape"))
+    sdef = SourceDef(
+        kind="json",
+        path=str(path),
+        table="events",
+        record_path="results",
+        mode="replace",
+    )
+    _assert_failed(_poll(tmp_path, sdef), cause)
 
 
 # ---------------------------------------------------------------------------

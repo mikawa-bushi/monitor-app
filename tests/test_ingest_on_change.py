@@ -164,5 +164,5 @@ def test_new_rows_are_visible_immediately_despite_a_long_cache_ttl(tmp_path):
 
     jsonl = tmp_path / "events.jsonl"
     jsonl.write_text(json.dumps({"id": 1, "v": "x"}) + "\n", encoding="utf-8")
-    assert services.connectors["ev"].poll_once() == 1
+    assert services.connectors["ev"].poll_once().inserted == 1
     services.close()

@@ -24,6 +24,7 @@ from monitor_app.db.registry import TableRegistry
 from monitor_app.services.connectors import (
     JsonlSourceConnector,
     JsonSourceConnector,
+    PollResult,
     SqliteSourceConnector,
     build_connectors,
 )
@@ -108,7 +109,8 @@ def test_all_null_watermarks_do_not_loop_or_duplicate(tmp_path, caplog):
     config, registry, db, state = _env(tmp_path, sdef)
     conn = SqliteSourceConnector("src", sdef, config, registry, db, state)
     for _ in range(3):
-        assert conn.poll_once() == 0  # (A) 例外にも主キー重複にもならない
+        # (A) 例外にも主キー重複にもならない(行のスキップなので失敗でもない)
+        assert conn.poll_once() == PollResult()
     assert _ids(db) == [] and state.get("src") is None
 
 
@@ -122,9 +124,9 @@ def test_rows_without_a_watermark_are_skipped_and_the_rest_imported(tmp_path, ca
     sdef = _sqlite_source(src, mapping={"ts": "ts", "v": "v"})
     config, registry, db, state = _env(tmp_path, sdef)
     conn = SqliteSourceConnector("src", sdef, config, registry, db, state)
-    assert conn.poll_once() == 2
-    assert conn.poll_once() == 0
-    assert conn.poll_once() == 0
+    assert conn.poll_once().inserted == 2
+    assert conn.poll_once().inserted == 0
+    assert conn.poll_once().inserted == 0
     assert len(_ids(db)) == 2
     assert state.get_value("src") == 11
 
@@ -146,7 +148,7 @@ def test_custom_query_rows_with_null_watermarks_are_skipped_with_a_warning(
     )
     config, registry, db, state = _env(tmp_path, sdef)
     conn = SqliteSourceConnector("src", sdef, config, registry, db, state)
-    assert conn.poll_once() == 1
+    assert conn.poll_once().inserted == 1
     assert _ids(db) == [1]
     assert "source 'src': watermark 列 'ts' が NULL の 1 行は取り込みません" in (
         caplog.messages
@@ -166,10 +168,9 @@ def test_custom_query_without_the_watermark_column_is_reported(tmp_path, caplog)
     )
     config, registry, db, state = _env(tmp_path, sdef)
     conn = SqliteSourceConnector("src", sdef, config, registry, db, state)
-    assert conn.poll_once() == 0
-    assert "source 'src': query の結果に watermark 列 'ts' がありません" in (
-        caplog.messages
-    )
+    reason = "query の結果に watermark 列 'ts' がありません"
+    assert conn.poll_once() == PollResult(error=reason)
+    assert f"source 'src': {reason}" in caplog.messages
 
 
 def test_rows_and_cursor_are_committed_together(tmp_path, monkeypatch):
@@ -191,9 +192,9 @@ def test_rows_and_cursor_are_committed_together(tmp_path, monkeypatch):
         conn.poll_once()
     assert _ids(db) == [] and state.get("src") is None
     monkeypatch.undo()
-    assert conn.poll_once() == 2
+    assert conn.poll_once().inserted == 2
     _add_source_rows(src, [(3, 12, 3.0)])
-    assert conn.poll_once() == 1  # 新しく増えた行も取り込める
+    assert conn.poll_once().inserted == 1  # 新しく増えた行も取り込める
     assert _ids(db) == [1, 2, 3]
 
 
@@ -205,11 +206,11 @@ def test_untyped_source_columns_keep_working_after_the_first_poll(tmp_path):
     sdef = _sqlite_source(src)
     config, registry, db, state = _env(tmp_path, sdef)
     conn = SqliteSourceConnector("src", sdef, config, registry, db, state)
-    assert conn.poll_once() == 2
+    assert conn.poll_once().inserted == 2
     assert state.get("src") == '{"v":11}'  # 型付き(JSON)で保存する
     _add_source_rows(src, [(3, 12, 3.0)])
-    assert conn.poll_once() == 1
-    assert conn.poll_once() == 0
+    assert conn.poll_once().inserted == 1
+    assert conn.poll_once().inserted == 0
     assert _ids(db) == [1, 2, 3]
 
 
@@ -236,11 +237,11 @@ def test_cursor_keeps_the_native_type(tmp_path, ddl, rows, new_row, cursor):
     columns = {"id": "int", "ts": "str", "v": "float"}
     config, registry, db, state = _env(tmp_path, sdef, columns)
     conn = SqliteSourceConnector("src", sdef, config, registry, db, state)
-    assert conn.poll_once() == 2
+    assert conn.poll_once().inserted == 2
     assert state.get_value("src") == cursor
     assert type(state.get_value("src")) is type(cursor)
     _add_source_rows(src, [new_row])
-    assert conn.poll_once() == 1
+    assert conn.poll_once().inserted == 1
 
 
 def test_legacy_plain_string_cursors_are_still_honoured(tmp_path):
@@ -256,7 +257,7 @@ def test_legacy_plain_string_cursors_are_still_honoured(tmp_path):
     )
     state.set("src", "2024-01-02")  # v2.3.1 の str(max_wm)
     conn = SqliteSourceConnector("src", sdef, config, registry, db, state)
-    assert conn.poll_once() == 1
+    assert conn.poll_once().inserted == 1
     assert _ids(db) == [3]
     assert state.get("src") == '{"v":"2024-01-03"}'
 
@@ -276,9 +277,9 @@ def test_custom_queries_receive_the_typed_cursor(tmp_path):
     )
     config, registry, db, state = _env(tmp_path, sdef)
     conn = SqliteSourceConnector("src", sdef, config, registry, db, state)
-    assert conn.poll_once() == 2
+    assert conn.poll_once().inserted == 2
     _add_source_rows(src, [(3, 12, 3.0)])
-    assert conn.poll_once() == 1
+    assert conn.poll_once().inserted == 1
 
 
 def test_cursor_encoding_round_trip_and_legacy_values():
@@ -321,8 +322,8 @@ def test_jsonl_rows_and_offset_are_committed_together(tmp_path, monkeypatch):
         conn.poll_once()
     assert _ids(db) == []
     monkeypatch.setattr(IngestStateStore, "_write", real)
-    assert conn.poll_once() == 2
-    assert conn.poll_once() == 0
+    assert conn.poll_once().inserted == 2
+    assert conn.poll_once().inserted == 0
     assert state.get("src") == str(path.stat().st_size)  # 従来どおりバイト位置の文字列
 
 
@@ -334,7 +335,7 @@ def test_json_records_that_are_not_objects_are_skipped(tmp_path, caplog):
     sdef = SourceDef(kind="json", path=str(path), table="events", mode="replace")
     config, registry, db, state = _env(tmp_path, sdef)
     conn = JsonSourceConnector("src", sdef, config, registry, db, state)
-    assert conn.poll_once() == 1
+    assert conn.poll_once().inserted == 1
     assert "source 'src': object でないレコード 2 件をスキップ" in caplog.messages
 
 
@@ -347,6 +348,6 @@ def test_connectors_notify_after_writing_rows(tmp_path):
     connectors = build_connectors(
         config, registry, db, state, on_change=lambda: calls.append(1)
     )
-    assert connectors["src"].poll_once() == 1
-    assert connectors["src"].poll_once() == 0  # 変化なし → 呼ばない
+    assert connectors["src"].poll_once().inserted == 1
+    assert connectors["src"].poll_once().inserted == 0  # 変化なし → 呼ばない
     assert calls == [1]

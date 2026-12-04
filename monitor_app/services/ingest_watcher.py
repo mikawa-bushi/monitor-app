@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import select
 
+from .connectors import SourceReadError
 from .importer import CsvImporter, TailState
 from .periodic import PeriodicTask
 
@@ -253,11 +254,15 @@ class IngestWatcher(PeriodicTask):
         for failure in self._failed.values():
             self.note_error(failure.error)
 
-        # 各コネクタを呼び出し、取り込みがあったソース名を結果に加える
+        # 各コネクタを呼び出し、取り込みがあったソース名を結果に加える。読み取れなかった
+        # ソース(結果の error)は、コネクタが理由を warning に残している。次の回にまた読む
         if self.connectors:
             for name, connector in self.connectors.items():
                 try:
-                    n = connector.poll_once()
+                    result = connector.poll_once()
+                    if result.error is not None:
+                        self.note_error(SourceReadError(result.error))
+                    n = result.inserted
                     if n > 0:
                         changed.append(name)
                         rows_changed = True

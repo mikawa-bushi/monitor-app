@@ -337,7 +337,11 @@ def import_csv(
 def sync_sources(
     config: str = typer.Option("config.py", help=CONFIG_HELP),
 ) -> None:
-    """全ソースを 1 回同期する(sources が定義されていない場合は何もしない)。"""
+    """全ソースを 1 回同期する(sources が定義されていない場合は何もしない)。
+
+    取り込めないソースがあっても残りのソースは取り込み、終了コード 1 にする
+    (ファイルがまだ無いソースは失敗にしない)。
+    """
     # CSV のフォルダは使わない(config.py のフォルダとのずれは警告だけ)
     _path, settings, cfg = load_project(config, csv=False)
     if not cfg.sources:
@@ -345,17 +349,31 @@ def sync_sources(
         return
 
     from ..container import build_source_connectors
+    from ..services.connectors import PollResult
 
     total = 0
+    failed: list[str] = []
     with open_database(settings, cfg) as (db, registry):
         registry.create_all(db)
         connectors = build_source_connectors(cfg, registry, db) or {}
         for name, connector in connectors.items():
             try:
-                n = connector.poll_once()
-                typer.echo(f"  {name}: {n} 行")
-                total += n
+                result = connector.poll_once()
             except Exception as exc:  # noqa: BLE001 - 1 ソースの失敗で他を止めない
-                typer.secho(f"  {name}: エラー — {exc}", fg=typer.colors.RED)
+                result = PollResult(error=str(exc))
+            if result.error is not None:
+                typer.secho(f"  {name}: エラー — {result.error}", fg=typer.colors.RED)
+                failed.append(name)
+            elif result.missing:
+                path = os.path.abspath(connector.path)
+                typer.echo(f"  {name}: 0 行(ファイルがまだありません: {path})")
+            else:
+                typer.echo(f"  {name}: {result.inserted} 行")
+                total += result.inserted
 
+    if failed:
+        fail(
+            f"❌ 取り込めなかったソースが {len(failed)} 件あります: {', '.join(failed)}"
+            f"(ほかのソースは取り込み済み: 合計 {total} 行)"
+        )
     typer.secho(f"✅ 同期完了: 合計 {total} 行", fg=typer.colors.GREEN)

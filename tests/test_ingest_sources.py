@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import logging
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -15,7 +18,11 @@ from monitor_app.db.engine import Database
 from monitor_app.db.ingest_state import IngestStateStore
 from monitor_app.db.registry import TableRegistry
 from monitor_app.main import create_app
-from monitor_app.services.connectors import SourceConnector, build_connectors
+from monitor_app.services.connectors import (
+    PollResult,
+    SourceConnector,
+    build_connectors,
+)
 from monitor_app.services.importer import CsvImporter
 from monitor_app.services.ingest_watcher import IngestWatcher
 from monitor_app.settings.declarative import SourceDef
@@ -170,15 +177,15 @@ def test_watcher_poll_once_csv_and_source(tmp_path):
 class _FailConnector(SourceConnector):
     """常に例外を投げるダミーコネクタ。"""
 
-    def poll_once(self) -> int:
+    def poll_once(self) -> PollResult:
         raise RuntimeError("意図的な失敗")
 
 
 class _OkConnector(SourceConnector):
     """1 行を取り込むダミーコネクタ。"""
 
-    def poll_once(self) -> int:
-        return 1
+    def poll_once(self) -> PollResult:
+        return PollResult(inserted=1)
 
 
 def _dummy_connector(tmp_path, config, registry, db, state, cls):
@@ -216,6 +223,45 @@ def test_watcher_connector_exception_does_not_stop_others(tmp_path):
     assert "ok" in result
 
 
+def test_watcher_keeps_polling_past_a_source_that_cannot_be_read(
+    tmp_path, caplog, monkeypatch
+):
+    """読み取れないソース(例外ではなく結果が失敗)があっても、ほかのソースを取り込み、
+    理由を warning に残して次の回も動く。"""
+    monkeypatch.setattr(logging.getLogger("monitor_app"), "propagate", True)
+    source_db = tmp_path / "ext.db"
+    with closing(sqlite3.connect(source_db)) as con:
+        con.execute("CREATE TABLE other (id INTEGER)")
+    jsonl_path = tmp_path / "events.jsonl"
+    jsonl_path.write_text(json.dumps({"id": 1, "name": "ev", "value": 1.5}) + "\n")
+    config = _make_events_config(
+        sources={
+            "broken": SourceDef(
+                kind="sqlite",
+                path=str(source_db),
+                table="events",
+                source_table="nothere",
+            ),
+            "healthy": SourceDef(kind="jsonl", path=str(jsonl_path), table="events"),
+        }
+    )
+    db, registry, state = _make_env(tmp_path, config)
+    csv_dir = tmp_path / "csv"
+    csv_dir.mkdir()
+    watcher = IngestWatcher(
+        CsvImporter(config, registry, db, csv_dir),
+        interval=1.0,
+        keep=False,
+        connectors=build_connectors(config, registry, db, state),
+    )
+
+    assert watcher.poll_once() == ["healthy"]
+    watcher.record_result()
+    assert watcher.last_error == "SourceReadError"  # /api/health に出る
+    assert watcher.poll_once() == []
+    assert "source 'broken': クエリ失敗: no such table: nothere" in caplog.messages
+
+
 # ---------------------------------------------------------------------------
 # 4. API 経由確認: jsonl ソース → poll_once → テーブル API で行が見える
 # ---------------------------------------------------------------------------
@@ -242,7 +288,7 @@ def test_api_after_poll_once(tmp_path):
 
     # poll_once を直接呼ぶ(非同期ループは起動しない)
     connector = app.state.connectors["ev"]
-    n = connector.poll_once()
+    n = connector.poll_once().inserted
     assert n == 1
 
     with TestClient(app) as client:

@@ -159,7 +159,9 @@ def test_sources_skip_rejected_values(server_url, tmp_path):
         registry.create_all(db)
         state = IngestStateStore(db)
         state.create()
-        assert build_connectors(config, registry, db, state)["s"].poll_once() == 1
+        assert (
+            build_connectors(config, registry, db, state)["s"].poll_once().inserted == 1
+        )
     finally:
         db.dispose()
     assert _rows(server_url, "SELECT id FROM lim") == [(1,)]
