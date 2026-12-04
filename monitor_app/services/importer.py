@@ -675,8 +675,9 @@ class CsvImporter:
             message = self.rules.fallback_message(src.path, encoding)
             result.warnings.append(message)
             self.rules.warn_once(("encoding", str(src.path)), message)
-        # 型変換の失敗は従来どおり結果の警告に積む(ログには出さない)。
         result.warnings.extend(stats.warnings)
+        for message in stats.warnings:
+            logger.warning("%s", message, extra=IN_RESULT)
         blank = _blank_message(src.path, stats)
         if blank:
             result.warnings.append(blank)
