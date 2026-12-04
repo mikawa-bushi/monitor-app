@@ -460,7 +460,10 @@ def test_migrate_dry_run_against_an_unreachable_server_fails_briefly(
     )
     result = runner.invoke(app, ["migrate", "--dry-run"])
     assert result.exit_code == 1
-    assert "データベースの表定義を読めないため" in result.stderr
+    # migrate と同じエラーと案内(check の「照合を省きました」ではない)
+    assert "データベースエラー:" in result.stderr
+    assert "ヒント: MONITOR_DATABASE_URL の接続先" in result.stderr
+    assert "照合を省きました" not in result.output
     assert SECRET not in result.output
 
 
