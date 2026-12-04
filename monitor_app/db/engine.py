@@ -256,6 +256,15 @@ def parse_url(url: str | URL) -> URL:
     return parsed
 
 
+def check_url(url: str | URL) -> None:
+    """接続 URL を解釈し、エンジンを作るときと同じく方言とドライバを読み込む(接続はしない)。
+
+    知らない種類(``postgres://`` など)・入っていないドライバ・解釈できない URL は、
+    エンジンを作るときと同じ例外になる。DB のファイルがまだ無くても確かめられる。
+    """
+    create_engine(parse_url(url)).dispose()
+
+
 def _is_sqlite_uri(url: URL) -> bool:
     database = url.database or ""
     return database.startswith("file:") and str(url.query.get("uri", "")).lower() in (
