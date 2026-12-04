@@ -10,7 +10,7 @@
   SQL の方言の違いがあり得るため SQL の問題は警告にとどめる。
 - **データ**(``data=True``)… CSV の有無・見出しと列の対応・文字コード・列名から
   型を推論した列のデータが数値か(#DX-08)・宣言した型に変換できない値・主キーの
-  重複・PostgreSQL / MySQL の列に入らない値・読めない行。取り込み(CsvImporter)と
+  重複・DB の列に入らない値・読めない行。取り込み(CsvImporter)と
   同じ処理で調べる(点検が OK と言った CSV が取り込みで行を落とさない)。
 - **セキュリティ** … API キーなしで LAN に公開している・未知の ``MONITOR_*``
   (``.env`` の綴りの誤りで認証が無効のままになる — #CRIT-04)。
@@ -1047,7 +1047,6 @@ class _DataChecker:
                     "warning",
                     "csv-db-limit",
                     f"{name} {line} 行目: {reason}。この値の行は取り込まれません",
-                    "SQLite では入りますが PostgreSQL / MySQL の列には入りません。"
                     "値を短く・小さくするか、列の型を見直してください",
                 )
         if check.duplicate_key is not None:

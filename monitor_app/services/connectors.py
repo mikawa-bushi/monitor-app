@@ -120,7 +120,7 @@ class SourceConnector(ABC):
         #: 行が変わる書き込みを確定した後に呼ぶ(ビューのキャッシュを捨てる等)。
         self.on_change = on_change
         self._converter: RowConverter | None = None
-        #: DB の列の制限(サーバー DB だけ。最初に書き込むときに 1 度だけ作る — D3-06)。
+        #: DB の列の制限(最初に書き込むときに 1 度だけ作る — D3-06)。
         self._limits: ValueLimits | None = None
         self._limits_ready = False
 
