@@ -32,7 +32,7 @@ config = MonitorConfig(
     # columns は {"列名": "型"} で型を明示する。型は "int" / "float" / "str" /
     # "bool" / "date" / "datetime"(日時。時刻順の並べ替え・期間の絞り込みが正しく動く)。
     # ["id", "name"] のように列名だけでも書けるが、その場合は列名から型を推論する
-    # (id・*_id は int、price・amount を含む列は float、それ以外は str)ため、
+    # (主キーの列と *_id は int、price・amount を含む列は float、それ以外は str)ため、
     # 数値の列(温度・数量など)は必ず型を明示すること。
     tables={
         "users": TableDef(
