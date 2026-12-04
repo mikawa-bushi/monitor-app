@@ -218,6 +218,34 @@ def test_mapping_key_that_is_no_column_gets_a_warning_without_a_fix():
     assert "readings.0" not in issues[0].hint
 
 
+def test_reversed_procdiag_findings_mapping_gets_both_warnings():
+    """2.6.0 までのプリセットの逆向きの 2 行(置き換えの json ソース)が両方とも見つかる。"""
+    preset = procdiag.attach(
+        MonitorConfig(), db_path="procdiag.db", findings_json="findings.json"
+    )
+    findings = preset.sources["procdiag_findings"]
+    reversed_mapping = {
+        **{
+            k: v for k, v in findings.mapping.items() if k not in ("start_ts", "end_ts")
+        },
+        "detected_at.0": "start_ts",
+        "detected_at.1": "end_ts",
+    }
+    sources = {
+        **preset.sources,
+        "procdiag_findings": findings.model_copy(update={"mapping": reversed_mapping}),
+    }
+    config = preset.model_copy(update={"sources": sources})
+
+    issues = [
+        i for i in run_checks(config, _settings()) if i.code == "source-mapping-column"
+    ]
+
+    assert [i.level for i in issues] == ["warning", "warning"]
+    assert "'start_ts': 'detected_at.0'" in issues[0].hint
+    assert "'end_ts': 'detected_at.1'" in issues[1].hint
+
+
 def test_procdiag_preset_and_scaffold_config_have_no_mapping_warning():
     preset = procdiag.attach(
         MonitorConfig(), db_path="procdiag.db", findings_json="findings.json"
