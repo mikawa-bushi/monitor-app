@@ -271,6 +271,13 @@ def server(tmp_path_factory):
     # critical のアラートが出ているとキオスクはローテーションを止めるため warning にする
     text = text.replace('level="critical",', 'level="warning",')
     text = text.replace("KioskConfig(rotate_seconds=15", "KioskConfig(rotate_seconds=2")
+    # 主キーを自動で採番しない(文字列の主キーの)表とそのフォーム
+    text = text.replace(
+        "        # 時系列データ(センサ・PLC の計測値)の例。",
+        '        "locations": TableDef(columns={"code": "str", "zone": "str"},'
+        ' primary_key="code", form=FormDef(labels={"code": "棚番"})),\n'
+        "        # 時系列データ(センサ・PLC の計測値)の例。",
+    )
     config.write_text(text, encoding="utf-8")
     port = _free_port()
     log_path = tmp / "server.log"
@@ -569,6 +576,23 @@ def test_form_submit_inserts_a_row(server, tab):
     )
     _, body = _request(server, "GET", ROOT + "/api/tables/orders?limit=1000")
     assert len(json.loads(body)["data"]) == before + 1
+
+
+def test_form_for_a_text_key_table_adds_a_row_with_that_key(server, tab):
+    tab.goto(_url(server, "/form/locations"))
+    assert tab.eval('document.querySelector("label[for=f-code]").textContent') == (
+        "棚番"
+    )
+    assert tab.eval('document.getElementById("f-code").required') is True
+    tab.eval("""(() => { document.getElementById("f-code").value = "A-01-03";
+           document.getElementById("f-zone").value = "冷蔵";
+           document.querySelector(".btn-submit").click(); return 1; })()""")
+    tab.wait_for(
+        'document.getElementById("form-message").textContent === "登録しました"'
+    )
+    status, body = _request(server, "GET", ROOT + "/api/tables/locations/A-01-03")
+    assert status == 200
+    assert json.loads(body)["data"] == {"code": "A-01-03", "zone": "冷蔵"}
 
 
 @pytest.mark.parametrize("theme", ["light", "dark"])

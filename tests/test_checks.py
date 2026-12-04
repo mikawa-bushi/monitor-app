@@ -518,6 +518,31 @@ def test_missing_non_integer_primary_key_is_a_warning(tmp_path):
     assert "自動採番されない" in issues[0].message
 
 
+def test_missing_integer_primary_key_that_is_a_foreign_key_is_a_warning(tmp_path):
+    csv_dir = tmp_path / "csv"
+    csv_dir.mkdir()
+    (csv_dir / "notes.csv").write_text("note\nx\n", encoding="utf-8")
+    config = MonitorConfig(
+        tables={
+            "parts": TableDef(columns={"id": "int"}),
+            "notes": TableDef(
+                columns={"part_id": "int", "note": "str"},
+                primary_key="part_id",
+                foreign_keys={"part_id": "parts.id"},
+            ),
+        }
+    )
+    issues = run_checks(config, _settings(csv_dir=csv_dir), data=True)
+    missing = [i for i in issues if i.code == "csv-header-missing"]
+    assert [(i.level, i.message) for i in missing] == [
+        (
+            "warning",
+            "notes.csv に主キーの列 'part_id' がありません(この主キーは自動採番"
+            "されないため、取り込みに失敗するか主キーが空になります)",
+        )
+    ]
+
+
 # ---------------------------------------------------------------------------
 # レビューで見つかった問題の回帰テスト
 # ---------------------------------------------------------------------------

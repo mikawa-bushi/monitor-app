@@ -113,6 +113,23 @@ def test_auto_numbered_primary_key_is_marked(project, runner):
     assert "    CSV に無い列: id(主キー・自動採番)" in result.stdout
 
 
+def test_primary_key_that_is_a_foreign_key_is_not_marked_auto_numbered(project, runner):
+    config = project / "config.py"
+    config.write_text(
+        config.read_text(encoding="utf-8").replace(
+            "    tables={\n",
+            "    tables={\n"
+            '        "user_notes": TableDef(columns={"user_id": "int", "note": "str"},'
+            ' primary_key="user_id", foreign_keys={"user_id": "users.id"}),\n',
+            1,
+        ),
+        encoding="utf-8",
+    )
+    (project / "csv" / "user_notes.csv").write_text("note\nx\n", encoding="utf-8")
+    result = runner.invoke(app, ["import-csv"])
+    assert "    CSV に無い列: user_id(主キー)" in result.stdout, result.output
+
+
 def test_duplicates_skipped_by_keep_are_totalled(project, runner):
     assert runner.invoke(app, ["import-csv"]).exit_code == 0
     result = runner.invoke(app, ["import-csv", "--keep"])
