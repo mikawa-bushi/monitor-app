@@ -127,15 +127,15 @@ def test_the_error_stays_visible_until_the_retry_succeeds(env, monkeypatch):
     assert watcher.last_error is None and _count(db) == 3
 
 
-def test_retry_delay_is_capped(env):
+def test_retry_delay_is_capped(env, monkeypatch):
     config, registry, db, csv_dir, _db_file = env
     watcher = IngestWatcher(CsvImporter(config, registry, db, csv_dir), 2.0, keep=True)
+    # 時計を止める(Windows の時計は粗く、読むたびの差と小数の誤差で上限を超えて見える)
+    monkeypatch.setattr(watcher_mod.time, "monotonic", lambda: 1000.0)
     for _ in range(12):
         failure = watcher._mark_failed("items", RuntimeError("x"))
     assert failure.count == 12
-    assert (
-        failure.retry_at - watcher_mod.time.monotonic() <= watcher_mod.MAX_RETRY_DELAY
-    )
+    assert failure.retry_at == 1000.0 + watcher_mod.MAX_RETRY_DELAY
 
 
 def test_a_change_within_the_same_mtime_tick_is_noticed_by_its_size(env):
