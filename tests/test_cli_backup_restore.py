@@ -412,7 +412,7 @@ def _default_sigint() -> None:
     ids=["int", "term"],
 )
 def test_a_waiting_backup_stops_on_ctrl_c_and_sigterm(project, signum, code):
-    """ロック待ちの間も Ctrl+C・docker stop で止まり、書きかけのファイルを消す。"""
+    """ロック待ちの間も Ctrl+C・SIGTERM で止まり、書きかけのファイルを消す。"""
     import subprocess
     import sys
     import time

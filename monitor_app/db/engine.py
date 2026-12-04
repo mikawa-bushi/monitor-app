@@ -49,7 +49,7 @@ _READONLY_SQL: dict[str, tuple[str, str | None]] = {
 
 #: WAL が正しく動かないファイルシステム(Linux の /proc/self/mountinfo の型名)。
 #: WAL は共有メモリ(-shm)とロックが同じホスト上で働くことを前提にするため、
-#: NFS/SMB などのネットワーク共有や、Docker Desktop・WSL のホスト共有フォルダ
+#: NFS/SMB などのネットワーク共有や、WSL・仮想マシンのホスト共有フォルダ
 #: (9p / virtiofs など)では journal_mode=delete を使う(PERF-02)。
 _NETWORK_FS_TYPES = frozenset(
     {
@@ -620,11 +620,12 @@ class Database:
     ) -> None:
         """``SELECT 1`` が通るまで、間隔を伸ばしながら最大 ``timeout`` 秒待つ。
 
-        Docker Compose などで DB より先にアプリが起動した場合に備える(CRIT-01)。
+        OS の起動時に DB サーバーと同時に起動し、DB より先にアプリが接続しにいく場合に
+        備える(CRIT-01)。
         認証の失敗や DB 名の誤りのように待っても直らないものは待たずに、時間切れなら
         最後のエラーをそのまま送出する(CLI のエラー層が短く表示する)。
 
-        待っている間に停止のシグナル(``docker stop`` の SIGTERM・Ctrl+C)を受けたら、
+        待っている間に停止のシグナル(``systemctl stop`` などの SIGTERM・Ctrl+C)を受けたら、
         待ちを打ち切って :class:`DatabaseWaitAborted` を送出する(メインスレッドで
         呼んだとき。uvicorn の起動中でも猶予時間を待たずに終われる)。
         """

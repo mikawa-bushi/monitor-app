@@ -33,7 +33,6 @@ SHARED = (
 @pytest.fixture(autouse=True)
 def _isolated(monkeypatch, tmp_path):
     helpers.isolate_from_host(monkeypatch, tmp_path)
-    monkeypatch.setattr(server_mod, "_in_container", lambda: False)
     monkeypatch.setenv("MONITOR_CONFIG_PATH", "")  # runserver が書き換える値の後始末
 
 
@@ -131,15 +130,6 @@ def test_serve_on_loopback_shows_no_lan_hint(runner, calls, csv_folder):
     result = _serve(runner, csv_folder)
     assert "ほかの PC から" not in result.output
     assert "API キーが未設定" not in result.output
-
-
-def test_serve_in_a_container_shows_the_container_hint(
-    runner, calls, csv_folder, monkeypatch
-):
-    monkeypatch.setattr(server_mod, "_in_container", lambda: True)
-    monkeypatch.setenv("MONITOR_API_KEY", "k")
-    result = _serve(runner, csv_folder, "--host", "0.0.0.0")
-    assert "コンテナの外からは" in result.stdout
 
 
 @pytest.mark.parametrize(

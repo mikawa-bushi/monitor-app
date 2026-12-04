@@ -155,7 +155,7 @@ def find_chrome() -> tuple[str, dict[str, str], str]:
     env = chrome_env(cache)
     version = chrome_version(path, env)
     env["MONITOR_TEST_CHROME"] = path
-    # Ubuntu 23.10 以降の AppArmor やコンテナでは、Chrome のサンドボックスが要る名前空間を
+    # Ubuntu 23.10 以降の AppArmor などでは、Chrome のサンドボックスが要るユーザー名前空間を
     # 作れずに起動しない。開くのは手元のテスト用サーバーだけなので外す
     env.setdefault(
         "MONITOR_TEST_CHROME_ARGS", "--no-sandbox" if sys.platform == "linux" else ""

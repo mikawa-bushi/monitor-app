@@ -1,4 +1,4 @@
-"""サーバー DB の起動を待っている間の ``docker stop`` / ``systemctl stop``(SIGTERM)で、
+"""サーバー DB の起動を待っている間の ``systemctl stop`` などの SIGTERM で、
 猶予時間を待たずに停止する(実プロセスで確かめる)。
 
 - ``runserver``: 起動待ちは uvicorn がアプリを読み込む間(``build_services``)に動く。

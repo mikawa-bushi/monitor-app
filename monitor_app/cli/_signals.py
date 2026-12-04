@@ -1,4 +1,4 @@
-"""CLI の停止のシグナル(docker stop・systemctl stop・端末を閉じる)の扱い。
+"""CLI の停止のシグナル(systemctl stop などの SIGTERM・端末を閉じる)の扱い。
 
 :func:`stop_signals` のブロックの間、SIGTERM(と既定の動作のままの SIGHUP)を
 :class:`StopRequested` にする。
@@ -28,10 +28,11 @@ class StopRequested(BaseException):
 def stop_signals() -> Iterator[None]:
     """このブロックの間、SIGTERM を :class:`StopRequested` にして処理を打ち切れるようにする。
 
-    - コンテナでは monitor-app が PID 1 になり、ハンドラの無い SIGTERM はカーネルに
-      無視される。uvicorn がハンドラを登録する前(大きな CSV の取り込み中など)に
-      ``docker stop`` すると、猶予時間が切れて強制終了(SIGKILL)されるまで止まらない。
-      例外で打ち切れば、取り込み中のトランザクションは戻り、finally の後片付けも走る。
+    - uvicorn がハンドラを登録する前(大きな CSV の取り込み中など)に、ハンドラの無い
+      SIGTERM を受けると、プロセスはその場で終わり finally の後片付けが走らない。PID 1
+      で動いているときや SIGTERM を無視する設定で起動されたときは、逆に止まらず、
+      強制終了(SIGKILL)されるまで待たされる。例外で打ち切れば、取り込み中の
+      トランザクションは戻り、finally の後片付けも走る。
     - 端末を閉じたときの SIGHUP(POSIX)も、既定の動作(その場で終了し、後片付けが
       走らない)のままなら SIGTERM に置き換える。uvicorn の動作中は uvicorn の
       ハンドラが受けて正常に停止する(nohup などで SIGHUP を無視していれば変えない)。

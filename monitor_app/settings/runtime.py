@@ -80,7 +80,8 @@ class AppSettings(BaseSettings):
     #: ロック待ちの上限(ミリ秒)。
     sqlite_busy_timeout_ms: int = 5000
     #: サーバー DB(MySQL/PostgreSQL)に接続できるまで起動時に待つ最大秒数。
-    #: Docker Compose で DB より先にアプリが起動した場合に備える。0 で待たない。
+    #: OS の起動時など、DB サーバーと同時に起動してアプリが先に接続しにいく場合に
+    #: 備える。0 で待たない。
     db_wait_timeout: float = 15.0
 
     host: str = "127.0.0.1"
@@ -182,7 +183,7 @@ class AppSettings(BaseSettings):
     @field_validator("api_key", mode="before")
     @classmethod
     def _blank_api_key_is_unset(cls, value: object) -> object:
-        # 空の MONITOR_API_KEY(.env の「MONITOR_API_KEY=」や Compose の未設定の変数)は
+        # 空の MONITOR_API_KEY(.env の「MONITOR_API_KEY=」や空の値を入れた環境変数)は
         # 未設定と同じにする。空のキーは認証が有効に見えても、誰でも作れるセッション
         # Cookie が通ってしまうため(#D6-01)。
         if isinstance(value, str) and not value.strip():

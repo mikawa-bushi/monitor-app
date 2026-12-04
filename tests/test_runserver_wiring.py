@@ -37,7 +37,6 @@ def project(tmp_path, monkeypatch, runner) -> Path:
     proj = tmp_path / "proj"
     monkeypatch.chdir(proj)
     monkeypatch.setenv("MONITOR_CONFIG_PATH", "")  # runserver が書き換える値の後始末
-    monkeypatch.setattr(server_mod, "_in_container", lambda: False)
     return proj
 
 
@@ -135,13 +134,6 @@ def test_public_bind_with_api_key_only_shows_lan_urls(project, runner, calls):
     assert "【注意】" not in result.output
     assert "ほかの PC からは" in result.output
     assert SECRET not in result.output
-
-
-def test_container_hint_replaces_lan_urls(project, runner, calls, monkeypatch):
-    monkeypatch.setattr(server_mod, "_in_container", lambda: True)
-    result = _run(runner, "--host", "0.0.0.0", env={"MONITOR_API_KEY": "k"})
-    assert "コンテナの外からは" in result.output
-    assert "ほかの PC からは" not in result.output
 
 
 def test_root_path_is_mentioned(project, runner, calls):
@@ -372,7 +364,7 @@ def test_describe_database_url_keeps_harmless_query_values():
 
 
 # ---------------------------------------------------------------------------
-# 起動の準備中の SIGTERM(docker stop で PID 1 のまま待たされない)
+# 起動の準備中の SIGTERM(systemctl stop などで、強制終了まで待たされない)
 # ---------------------------------------------------------------------------
 def _send_sigterm() -> None:
     """プロセスへ SIGTERM が届いたときと同じく、今のハンドラを呼ぶ。"""
@@ -391,7 +383,7 @@ def test_sigterm_during_the_startup_import_stops_without_serving(
 
     def slow_import(settings, cfg, **kwargs):
         imported.append("start")
-        _send_sigterm()  # 取り込みの途中で docker stop された
+        _send_sigterm()  # 取り込みの途中で systemctl stop された
         imported.append("not reached")
 
     monkeypatch.setattr(server_mod, "run_csv_import", slow_import)

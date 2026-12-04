@@ -361,7 +361,7 @@ def app_factory() -> FastAPI:
     try:
         return create_app(config, settings)
     except DatabaseWaitAborted:
-        # データベースの起動待ちの間に停止の指示(docker stop など)を受けた。
+        # データベースの起動待ちの間に停止の指示(systemctl stop などの SIGTERM)を受けた。
         logger.info(
             "停止の指示を受けたため、データベースの起動待ちを中止して終了します"
         )

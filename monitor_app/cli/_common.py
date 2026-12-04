@@ -374,7 +374,7 @@ def open_database(
     """設定の DB とテーブル定義を渡す。抜けるときに DB のコネクションを閉じる。
 
     サーバー DB(MySQL/PostgreSQL)は ``db_wait_timeout`` 秒まで起動を待つ
-    (Docker Compose で DB と同時に起動したときなど)。
+    (OS の起動時に DB サーバーと同時に起動したときなど)。
     """
     from sqlalchemy.exc import DBAPIError
 

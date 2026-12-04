@@ -14,7 +14,6 @@ import pytest
 from typer.testing import CliRunner
 
 from monitor_app.cli import app
-from monitor_app.cli import server as server_mod
 from monitor_app.security import host_policy
 from monitor_app.settings.runtime import AppSettings
 
@@ -37,7 +36,6 @@ def project(tmp_path, monkeypatch):
     # runserver が書き換える値の後始末(monkeypatch が元に戻す)
     monkeypatch.setenv("MONITOR_CONFIG_PATH", "")
     monkeypatch.setenv("MONITOR_HOST", "127.0.0.1")
-    monkeypatch.setattr(server_mod, "_in_container", lambda: False)
     return tmp_path / "proj"
 
 
