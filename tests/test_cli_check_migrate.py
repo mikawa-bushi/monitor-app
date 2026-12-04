@@ -379,6 +379,17 @@ def test_check_and_migrate_accept_the_project_folder(project, runner):
     assert "phone" in _columns(_db(project), "users")
 
 
+def test_strict_check_passes_with_the_git_hook_variables_exported(
+    project, runner, monkeypatch
+):
+    """README の開発の手順どおりに、このリポジトリのフックの変数を export したシェル。"""
+    monkeypatch.setenv("MONITOR_ALLOWED_EMAILS", "a@example.com")
+    monkeypatch.setenv("MONITOR_AI_TRACE_EXTRA", "x")
+    result = runner.invoke(app, ["check", "--strict"])
+    assert result.exit_code == 0, result.output
+    assert "monitor-app の設定ではありません" not in result.output
+
+
 # ---------------------------------------------------------------------------
 # アラートの通知先
 # ---------------------------------------------------------------------------

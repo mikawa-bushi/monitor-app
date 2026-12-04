@@ -32,6 +32,12 @@ _LOG_LEVEL_ALIASES = ("warn", "fatal", "notset")
 EXTRA_ENV_KEYS = frozenset({"MONITOR_CONFIG_PATH", "MONITOR_DEBUG"})
 #: この接頭辞で始まる変数は未知として扱わない(テスト用の DB 接続先など)。
 EXTRA_ENV_PREFIXES = ("MONITOR_TEST_",)
+#: monitor-app は読まないが、このリポジトリの git フック(.pre-commit-config.yaml)が読む
+#: 変数。開発の手順(README)でシェルに export するため、未知として扱わない。ただし
+#: 設定の綴りの誤りに見える名前(正しい変数名の候補がある名前)は知らせる。
+#: - MONITOR_ALLOWED_EMAILS … scripts/check_commit_identity.py が許可するメールアドレス
+#: - MONITOR_AI_TRACE_EXTRA … scripts/check_ai_traces.py が追加で探すツールの名前
+GIT_HOOK_ENV_KEYS = frozenset({"MONITOR_ALLOWED_EMAILS", "MONITOR_AI_TRACE_EXTRA"})
 #: 認証に関わる設定(変数名 → AppSettings のフィールド名)。綴りを誤ると認証が無効の
 #: まま起動するため、check はエラーとして扱う。
 _AUTH_ENV_KEYS = {
@@ -353,6 +359,7 @@ def find_unknown_env_keys(
             upper.startswith(prefix)
             and upper not in known
             and not upper.startswith(EXTRA_ENV_PREFIXES)
+            and (upper not in GIT_HOOK_ENV_KEYS or suggest(key) is not None)
         )
 
     environ = os.environ if environ is None else environ

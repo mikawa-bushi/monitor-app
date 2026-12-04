@@ -231,6 +231,13 @@ def test_known_names_start_without_the_warning(project, runner, started):
     assert _unknown_env_lines(result.output) == []
 
 
+def test_the_git_hook_variables_of_this_repository_are_not_warned(
+    project, runner, started
+):
+    env = {"MONITOR_ALLOWED_EMAILS": "a@example.com", "MONITOR_AI_TRACE_EXTRA": "x"}
+    assert _unknown_env_lines(_run(runner, env=env).output) == []
+
+
 def test_uvicorn_started_directly_with_the_factory_warns_too(
     project, monkeypatch, capsys
 ):
