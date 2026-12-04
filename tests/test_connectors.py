@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import sqlite3
 import time
@@ -490,12 +491,38 @@ def test_jsonl_file_that_cannot_be_read_is_a_failure(tmp_path):
         path.chmod(0o600)
 
 
-def test_jsonl_line_that_is_not_json_is_skipped_without_a_failure(tmp_path):
+@pytest.mark.parametrize(
+    ("bad_line", "reason"),
+    [
+        ('{"id": 2, "name": "あ"}'.encode("cp932"), "UTF-8 として読めない"),
+        (b"not json", "JSON パース失敗"),
+    ],
+)
+def test_jsonl_line_that_cannot_be_read_is_skipped_with_its_line_number(
+    tmp_path, caplog, monkeypatch, bad_line, reason
+):
+    """読めない行は失敗にせず、ファイルの何行目かを警告に出して続きの行を取り込む。"""
+    monkeypatch.setattr(logging.getLogger("monitor_app"), "propagate", True)
     path = tmp_path / "events.jsonl"
-    good = json.dumps({"id": 1, "name": "a", "value": 1.0, "ts": "t1"})
-    path.write_text(good + "\nnot json\n", encoding="utf-8")
+    good = [
+        json.dumps({"id": i, "name": "a", "value": 1.0, "ts": "t"}).encode()
+        for i in (1, 3, 4)
+    ]
+    path.write_bytes(good[0] + b"\n")
     sdef = SourceDef(kind="jsonl", path=str(path), table="events")
-    assert _poll(tmp_path, sdef) == PollResult(inserted=1)
+    config = make_config(sources={"src": sdef})
+    db, registry, state = make_env(tmp_path, config)
+    connector = build_connectors(config, registry, db, state)["src"]
+    assert connector.poll_once() == PollResult(inserted=1)
+
+    with path.open("ab") as fh:
+        fh.write(bad_line + b"\n" + good[1] + b"\n" + good[2] + b"\n")
+    assert connector.poll_once() == PollResult(inserted=2)
+    assert state.get("src") == str(path.stat().st_size)
+    assert connector.poll_once() == PollResult()
+    skipped = [m for m in caplog.messages if "行スキップ" in m]
+    assert len(skipped) == 1
+    assert skipped[0].startswith(f"source 'src': 2 行目: {reason}")
 
 
 @pytest.mark.parametrize(

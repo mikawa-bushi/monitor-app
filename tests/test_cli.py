@@ -263,6 +263,27 @@ def test_sync_sources_notes_a_source_file_that_does_not_exist_yet(
     assert "✅ 同期完了: 合計 0 行" in result.stdout
 
 
+def test_sync_sources_skips_a_line_that_is_not_utf8_and_succeeds(
+    tmp_path, monkeypatch, runner
+):
+    """読み飛ばした行はソースの失敗ではない(続きの行を取り込み、終了コード 0)。"""
+    proj = _source_project(
+        tmp_path,
+        monkeypatch,
+        "'log': SourceDef(kind='jsonl', path='log.jsonl', table='a')",
+    )
+    (proj / "log.jsonl").write_bytes(
+        b'{"id": 1, "name": "x"}\n'
+        + '{"id": 2, "name": "あ"}\n'.encode("cp932")
+        + b'{"id": 3, "name": "z"}\n'
+    )
+
+    result = runner.invoke(app, ["sync-sources"])
+    assert result.exit_code == 0, result.output
+    assert "✅ 同期完了: 合計 2 行" in result.stdout
+    assert _count_rows(proj, "a") == 2
+
+
 @pytest.mark.skipif(
     os.name == "nt" or os.geteuid() == 0,
     reason="POSIX の権限(root は権限に関係なくフォルダに入れる)",

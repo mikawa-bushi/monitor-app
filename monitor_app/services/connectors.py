@@ -46,6 +46,20 @@ logger = logging.getLogger("monitor_app.connectors")
 
 #: カーソルをまだ読んでいないことを表す値(保存したカーソルが無い None と区別する)。
 _UNREAD = object()
+#: 行番号を数えるとき、1 度に読むバイト数。
+_LINE_COUNT_BLOCK = 1 << 20
+
+
+def _line_number(path: Path, offset: int) -> int:
+    """ファイルのバイト位置 ``offset``(行の先頭)から始まる行の行番号(1 から)。"""
+    newlines = 0
+    with path.open("rb") as fh:
+        while fh.tell() < offset:
+            block = fh.read(min(offset - fh.tell(), _LINE_COUNT_BLOCK))
+            if not block:
+                break
+            newlines += block.count(b"\n")
+    return newlines + 1
 
 
 def _sqlite_order(value: Any) -> tuple[int, Any]:
@@ -432,26 +446,33 @@ class JsonlSourceConnector(SourceConnector):
 
         # 改行で終わった行だけを消費する(末尾の書きかけの行は次回に持ち越す)。
         lines = buf.split(b"\n")[:-1]
+        # offset の行の行番号。ファイルの先頭から読んで数えるため、読み飛ばす行があるときだけ
+        first_line: int | None = None
         pos = offset
-        for line in lines:
+        for index, line in enumerate(lines):
             pos += len(line) + 1  # +1 for \n
             line_stripped = line.strip()
             if not line_stripped:
                 continue
             try:
                 obj = json.loads(line_stripped)
+            except UnicodeDecodeError as exc:
+                reason = f"UTF-8 として読めない: {exc}"
             except json.JSONDecodeError as exc:
-                logger.warning(
-                    "source '%s': JSON パース失敗: %s — 行スキップ", self.name, exc
-                )
-                continue
-            if isinstance(obj, dict):
-                raw_records.append(obj)
+                reason = f"JSON パース失敗: {exc}"
             else:
-                logger.warning(
-                    "source '%s': JSONL 行が object でない — スキップ",
-                    self.name,
-                )
+                if isinstance(obj, dict):
+                    raw_records.append(obj)
+                    continue
+                reason = "JSONL 行が object でない"
+            if first_line is None:
+                first_line = _line_number(self.path, offset)
+            logger.warning(
+                "source '%s': %d 行目: %s — 行スキップ",
+                self.name,
+                first_line + index,
+                reason,
+            )
 
         if not raw_records:
             if pos > offset:
