@@ -8,7 +8,9 @@
 #   1. check_commit_identity.py / check_ai_traces.py を <target>/scripts/ へ配置
 #   2. .pre-commit-config.yaml を配置（既存なら上書きせず .bundle として保存）
 #   3. .ai-trace-ignore が無ければ雛形を作成
-#   4. pre-commit を導入（poetry があれば dev 依存に追加）してフックを有効化
+#   4. pre-commit でフックを有効化（PATH の pre-commit を使う。無ければ、poetry と
+#      pyproject.toml があるときだけ dev 依存に追加する。どちらでもなければ止まる）。
+#      続けて gitleaks / pre-commit-hooks の rev を最新タグへ書き換える（失敗は無視）
 #   5. python3 scripts/check_ai_traces.py --all で現状を監査
 set -euo pipefail
 

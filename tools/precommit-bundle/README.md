@@ -33,8 +33,21 @@ monitor-app で使っている **push 前のローカルゲート**を、他の 
 1. `scripts/check_*.py` を対象の `scripts/` へコピー
 2. `.pre-commit-config.yaml` を配置（既存なら `*.bundle` として保存し手動マージを促す）
 3. `.ai-trace-ignore` 雛形を作成（無ければ）
-4. `pre-commit` を導入（poetry があれば dev 依存へ）し commit / pre-push フックを有効化
-5. `python3 scripts/check_ai_traces.py --all` で現状を監査
+4. 使う `pre-commit` を決める。`PATH` にあればそれを使い、プロジェクトには何も足さない。
+   無ければ、poetry と `pyproject.toml` があるときだけ `pre-commit` を poetry の dev 依存へ
+   追加して使う。どちらでもなければ止まる（`pre-commit` を自分では入れない。
+   `pipx install pre-commit` などで入れてから再実行する）
+5. `pre-commit install --install-hooks` でフックを有効化（フックの環境を入れるためネットワークが
+   要る）。入るのは対象の `.pre-commit-config.yaml` の `default_install_hook_types` が指定する
+   フックで、バンドルの設定なら commit と pre-push の両方
+6. `pre-commit autoupdate` で gitleaks と pre-commit-hooks の `rev:` を最新のタグに書き換える
+   （ネットワークが要る。既存の `.pre-commit-config.yaml` でも書き換わる。失敗は表示せず無視）
+7. `python3 scripts/check_ai_traces.py --all` で現状を監査
+
+既存の `.pre-commit-config.yaml` があった場合、手順 5 は既存の設定でフックを入れます。その設定に
+`default_install_hook_types: [pre-commit, pre-push]` が無ければ commit フックだけが入り、
+pre-push のフック（`check-commit-identity`・`check-ai-traces-commits`）は動きません。
+`.bundle` からフックをマージするときはこのキーも足し、`pre-commit install` をもう一度実行してください。
 
 ## 導入先での調整
 

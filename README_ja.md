@@ -130,7 +130,7 @@ pipx install monitor-app
 
 | extra | 追加されるもの | 用途 |
 |---|---|---|
-| `xlsx` | openpyxl | Excel へのエクスポート: `/api/views/{view}/export?format=xlsx` |
+| `xlsx` | openpyxl | Excel へのエクスポート: `/api/views/{view}/export?format=xlsx`(表の画面には CSV のボタンしかないため、この URL を開く) |
 | `postgres` | psycopg(バイナリ版) | 高速な PostgreSQL ドライバ `postgresql+psycopg://`(pg8000 と PyMySQL は常に入っている) |
 
 ```sh
@@ -150,7 +150,7 @@ uv pip compile requirements.in -o requirements.txt --only-binary :all: \
 python3 -m pip download --no-deps --only-binary=:all: -d wheelhouse -r requirements.txt \
     --python-version 3.12 --platform manylinux_2_28_x86_64 \
     --platform manylinux_2_17_x86_64 --platform manylinux2014_x86_64
-# requirements.txt と wheelhouse フォルダ(約 20 MB)を入れる先の PC にコピーし、そこで:
+# requirements.txt と wheelhouse フォルダ(約 12 MB)を入れる先の PC にコピーし、そこで:
 python3 -m venv ~/monitor-app
 ~/monitor-app/bin/pip install --no-index --find-links wheelhouse "monitor-app[xlsx]"
 ~/monitor-app/bin/monitor-app --version
@@ -166,14 +166,14 @@ python3 -m venv ~/monitor-app
 uvx monitor-app serve ./my-csv-folder     # ファイル 1 つでも可: serve ./data/temperature.csv
 ```
 
-http://127.0.0.1:9990 を開きます(終了は Ctrl+C。インストール済みなら `uvx` は不要)。CSV ファイルごとにテーブル・ビュー・行数の KPI カードを作り、数値の列があれば折れ線グラフも作ります。推論する内容:
+http://127.0.0.1:9990 を開きます(終了は Ctrl+C。インストール済みなら `uvx` は不要)。CSV ファイルごとにテーブル・ビュー・行数の KPI カードを作り、数値の列(主キー・`id`・`*_id` の列を除く)があれば折れ線グラフも作ります。推論する内容:
 
 - **ファイルごとの文字コード**: UTF-8(BOM の有無を問わない)か、Excel の「CSV(コンマ区切り)」形式(cp932)。`温度(℃)` のような日本語の見出しも使えます。
 - **データから列の型**: 整数・小数・`TRUE/FALSE/yes/no`(真偽値)・日付と日時(`2026-10-21 08:00`、`2026/10/21 8:00`)。`0012` のように先頭が 0 のコードは文字列のままにします。
 - **主キー**: 重複のない整数の `id` 列。なければ `_row_id` 列を足します。
-- **グラフ**: x は最初の日付・日時の列(なければ行の番号)、y は数値の列を 4 つまで。大きなファイルのビューは新しい 5,000 行を表示し、ホーム画面には最初の 6 つのグラフを並べます。
+- **グラフ**: x は最初の日付・日時の列(なければ主キー。ファイルの `id` か、足した `_row_id`)、y は数値の列を 4 つまで。大きなファイルのビューは新しい 5,000 行を表示し、ホーム画面には最初の 6 つのグラフを並べます。
 
-データは一時的な DB に入れ、終了すると消えます(`--db data.db` で残せます)。CSV を変更すると自動で取り込み直します。`--append` はファイルに追記された行だけを取り込み(ログ・計測値向け)、`--no-watch` は 1 回だけ取り込みます。この PC からだけ接続できます。`--host 0.0.0.0` でほかの PC からも開けるようにするときは `MONITOR_API_KEY` も設定してください(下の「**実行時設定**」)。
+データは一時的な DB に入れ、終了すると消えます。`--db data.db` でファイルに残せますが、次に同じ `--db` で `serve` すると、`--append` を付けない限り各テーブルを CSV の内容に置き換えます(画面や API で足した行は消えます)。CSV を変更すると自動で取り込み直します。`--append` はファイルに追記された行だけを取り込み(ログ・計測値向け)、`--no-watch` は 1 回だけ取り込みます。この PC からだけ接続できます。`--host 0.0.0.0` でほかの PC からも開けるようにするときは `MONITOR_API_KEY` も設定してください(下の「**実行時設定**」)。
 
 **推論した設定を残して**、ふつうのプロジェクトとして続けるには:
 
@@ -205,7 +205,7 @@ http://127.0.0.1:9990 を開きます(API ドキュメントは http://127.0.0.1
 | `import-csv --keep` | 残る。主キーが既にある CSV の行は読み飛ばす | CSV に行を書き足したとき |
 | `import-csv --if-empty` | 残る(`--import-csv-if-empty` と同じ) | スクリプトから |
 
-安全のための決まりが 2 つあります。取り込みは 1 つのトランザクションで行うため、失敗しても何も変わりません。また、置き換えの取り込みは、`config.py` に書いた列(主キー以外)が CSV の見出しに無いテーブルを置き換えず、既存の行を残します。ほかのテーブルは取り込み、`import-csv` は終了コード 1 で終わります。`--force` を付けると置き換え、その列は空になります。なお `--keep` は、画面で削除した行も CSV に残っていれば入れ直します。
+安全のための決まりが 2 つあります。取り込みは 1 つのトランザクションで行うため、読めないファイルがあるときや、1 つのファイルの中で主キーが重なったときは、何も変わりません。変換できない値の行は、行番号つきの警告を出して読み飛ばし、残りの行を取り込みます。また、置き換えの取り込みは、`config.py` に書いた列(主キー以外)が CSV の見出しに無いテーブルを置き換えず、既存の行を残します。ほかのテーブルは取り込み、`import-csv` は終了コード 1 で終わります。`--force` を付けると置き換え、その列は空になります。なお `--keep` は、画面で削除した行も CSV に残っていれば入れ直します。
 
 ## 🧰 コマンド一覧
 
@@ -217,15 +217,15 @@ http://127.0.0.1:9990 を開きます(API ドキュメントは http://127.0.0.1
 | `monitor-app runserver` | Web サーバーを起動する | `--import-csv-if-empty`、`--import-csv`、`--force`、`--host`、`--port`、`--reload`、`--config` |
 | `monitor-app check` | 起動せずに `config.py`・SQL・実行時設定・DB の表定義を点検する | `--data`(CSV の中身も)、`--strict`(警告でも失敗。CI 向け)、`--fix-schema`、`--config` |
 | `monitor-app import-csv` | `csv/` を DB へ取り込む(置き換え) | `--keep`、`--if-empty`、`--force`、`--config` |
-| `monitor-app sync-sources` | `sources` を 1 回取り込む(cron 向け) | `--config` |
+| `monitor-app sync-sources` | `sources` を 1 回取り込む(cron 向け)。読めないソースがあると、ほかのソースを取り込んでから終了コード 1 で終わる(ファイルがまだ無いソースはエラーにしない) | `--config` |
 | `monitor-app migrate` | `config.py` に足した列を既存の表に追加する(2.3 で遅れたままの PostgreSQL の id の連番も直す) | `--dry-run`、`--config` |
 | `monitor-app backup` | SQLite の一貫したバックアップ(稼働中でもよい) | `--dest DIR`、`--keep N`、`--config` |
 | `monitor-app restore FILE` | バックアップから復元する(先にサーバーを止める) | `--yes` / `-y`、`--config` |
 | `monitor-app deploy [TARGET...]` | 起動ファイルを書き出す: `systemd`・`windows`・`all`(既定はこの OS 向けのもの)。API キーを生成して `.env` に書く | `--project DIR`、`--port N`、`--config FILE`、`--force` |
 
-- `monitor-app --version`(`-V`)。`monitor-app --debug <コマンド>`(または `MONITOR_DEBUG=1`)でトレースバックを表示します。ふだんはエラーを最大 3 行で stderr に出します。
-- `--config` には `config.py` のパスかプロジェクトのフォルダを指定します(`~` も可)。ほかのフォルダから実行すると、そのプロジェクトの `.env` も読みます。設定の相対パス(`instances/`・`csv/`・`backups/`)は、コマンドを実行したフォルダが基準のままです。DB(取り込むときは CSV のフォルダも)がプロジェクトのフォルダにしか無いときは、空の DB を作らずに、そのフォルダへ `cd` するよう案内して止まります。
-- すべてのオプションは `monitor-app <コマンド> --help`。終了コードは 0 が成功、1 がエラー、2 が使い方の誤り、143 は `import-csv` などの 1 回きりのコマンドが SIGTERM(`docker stop`・`systemctl stop`)で止まったときです。
+- `monitor-app --version`(`-V`)。`monitor-app --debug <コマンド>`(または `MONITOR_DEBUG=1`)でトレースバックを表示します。ふだんは、コマンドが知っているエラー(設定の誤り・DB に接続できない・CSV を読めないなど)を、メッセージとヒントの最大 3 行で stderr に出します(`serve` は使えない CSV ごとに 1 行)。それ以外の予期しないエラーはトレースバックを出します。
+- `--config` には `config.py` のパスかプロジェクトのフォルダを指定します(`~` も可)。ほかのフォルダから実行すると、そのプロジェクトの `.env` も読みます。設定の相対パス(`instances/`・`csv/`・`backups/`)は、コマンドを実行したフォルダが基準のままです。DB(取り込むときは CSV のフォルダも)がプロジェクトのフォルダにしか無いときは、空の DB を作らずに、そのフォルダへ `cd` するよう案内して止まります。`check` だけは止まらずに案内を警告として出し、`config.py`・SQL・`.env` を点検しますが、プロジェクトの DB の表とは比べず、`--data` でもプロジェクトの CSV は読みません。`deploy` の `--config` だけは、`--project` のフォルダからの相対パスか絶対パスでファイルを指定します(フォルダと `~` は使えません)。
+- すべてのオプションは `monitor-app <コマンド> --help`。終了コードは 0 が成功、1 がエラー、2 が使い方の誤り、143 は `import-csv` などの 1 回きりのコマンドが SIGTERM(`systemctl stop` など)で止まったときです。
 
 ## 📝 設定(`config.py`)
 
@@ -293,6 +293,156 @@ config = MonitorConfig(
 - **アラート** はビューの全データで、画面を誰も開いていなくてもバックグラウンドで評価します。通知先は `console`・`webhook`・`email`。
 - あとからテーブルに足した列は、`monitor-app migrate` で既存の DB に追加します(表は初回の起動で作り、その後は変えません)。
 
+<details>
+<summary>config.py のすべてのキーと既定値</summary>
+
+**`MonitorConfig`**(`config = MonitorConfig(...)`)
+
+| キー | 既定値 | 説明 |
+|---|---|---|
+| `app_title` | `"Monitor App"` | アプリの名前。ブラウザのタブと画面上部のバーに表示する |
+| `header_text` | `Monitor Dashboard`(前にグラフの絵文字が付く) | サイドバーの上・大型表示・ログイン画面に出す見出し |
+| `footer_text` | `"© 2026 Monitor App"` | 画面下部の文言 |
+| `favicon_path` | `"img/favicon.ico"` | ブラウザのタブのアイコン。アプリに同梱の静的ファイルのフォルダからのパス |
+| `refresh_interval_ms` | `2000` | 画面がデータを確かめる間隔(ミリ秒)。アラートもこの間隔で評価する(最短 1 秒) |
+| `refresh_mode` | `"sse"` | `"sse"`(変わったときにサーバーが送る)か `"polling"`(間隔ごとに取りに行く) |
+| `tables` | `{}` | テーブル名 → `TableDef` |
+| `views` | `{}` | ビュー名 → `ViewDef` |
+| `alerts` | `[]` | `AlertRule` のリスト |
+| `kpis` | `{}` | KPI の名前 → `KpiCard` |
+| `kiosk` | (未設定) | `KioskConfig`。未設定でも `/kiosk` は開け、すべてのビューを 15 秒ごとにダークテーマで切り替える |
+| `sources` | `{}` | ソースの名前 → `SourceDef` |
+| `dashboard` | `DashboardConfig()` | ホーム画面のミニグラフ。`DashboardConfig` |
+
+**`TableDef`**(`tables` の値)
+
+| キー | 既定値 | 説明 |
+|---|---|---|
+| `columns` | (必須) | 列名 → 型の dict(型は `"int"` `"float"` `"str"` `"bool"` `"date"` `"datetime"`)。列名だけのリストなら型を列名から推測する |
+| `primary_key` | `"id"` | 主キーの列(`columns` にある列) |
+| `foreign_keys` | `{}` | 列 → 参照先(例 `{"user_id": "users.id"}`)。表に外部キーの制約と索引を作る。制約を確かめるのは PostgreSQL と MySQL だけで、参照先の無い行と、ほかの行から参照されている行の削除を `409` で断る。SQLite では確かめない |
+| `indexes` | `[]` | 索引を張る列のリスト(例 `[["ts"], ["line", "ts"]]`) |
+| `form` | (未設定) | `FormDef`。書くとホーム画面に入力フォームへのリンクが出て、フォームを変えられる。書かなくても `/form/{table}` は開ける |
+| `retention` | (未設定) | `Retention`。古い行を定期的に削除する |
+
+**`Retention`**(`TableDef(retention=...)`。`keep_days` か `keep_rows` のどちらかが必要で、両方も書ける)
+
+| キー | 既定値 | 説明 |
+|---|---|---|
+| `keep_days` | (未設定) | この日数より古い行を削除する(0 より大きい数。`column` が必要) |
+| `keep_rows` | (未設定) | 新しい順にこの行数だけ残す(1 以上) |
+| `column` | (未設定) | 古さを決める列。`keep_days` では `date`・`datetime` か ISO 形式の文字列の列。`keep_rows` では並べる列で、未設定なら主キー |
+
+**`FormDef`**(`TableDef(form=...)`)
+
+| キー | 既定値 | 説明 |
+|---|---|---|
+| `title` | `""` | フォームの見出しとホーム画面のリンクの文字。空なら「readings の入力」のようにテーブル名から作る |
+| `fields` | (未設定) | 入力する列。未設定なら主キー以外のすべての列 |
+| `labels` | `{}` | 列 → 表示名 |
+| `choices` | `{}` | 列 → 選択肢のリスト |
+| `submit_label` | `"登録"` | 送信ボタンの文字 |
+
+**`ViewDef`**(`views` の値)
+
+| キー | 既定値 | 説明 |
+|---|---|---|
+| `query` | (必須) | `SELECT` か `WITH` で始まる SQL。末尾の `;` は取り除く |
+| `title` | `""` | 画面に出す名前。空ならビュー名 |
+| `description` | `""` | ビューの画面でタイトルの下に出す説明 |
+| `labels` | `{}` | 列 → 見出し |
+| `styles` | `{}` | 列 → `CellStyle` |
+| `chart` | (未設定) | `ChartDef`。書くとビューの画面の上にグラフを出し、表は折りたたむ |
+| `group` | `""` | サイドバーとホーム画面の一覧でビューをまとめる見出し。ほかにグループがあれば、空のビューは「その他」にまとめる |
+| `max_rows` | (未設定) | 返す行数の上限(1 以上) |
+
+**`CellStyle`**(`ViewDef(styles=...)` の値。3 つの条件は `greater_than`・`less_than`・`equal_to` の順に確かめ、最初に当てはまったものを使う)
+
+| キー | 既定値 | 説明 |
+|---|---|---|
+| `greater_than` | (未設定) | 値がこれより大きいときの `Threshold` |
+| `less_than` | (未設定) | 値がこれより小さいときの `Threshold` |
+| `equal_to` | (未設定) | 値が等しいときの `Threshold` |
+| `width` | (未設定) | セルの幅(CSS の値。例 `"120px"`) |
+| `font_size` | (未設定) | 文字の大きさ(CSS の値。例 `"1.2rem"`) |
+| `align` | (未設定) | 文字の寄せ(`"left"`・`"center"`・`"right"`) |
+| `bold` | `False` | 太字にする |
+
+**`Threshold`**(`CellStyle` の条件)
+
+| キー | 既定値 | 説明 |
+|---|---|---|
+| `value` | (必須) | 比べる数値 |
+| `class`(`css_class`) | (必須) | 当てはまったセルに付けるクラス(空白区切り。例 `bg-danger text-white`)。`class` は Python の予約語のため、上の例のように `**{...}` で渡すか、`css_class=` と書く |
+
+**`ChartDef`**(`ViewDef(chart=...)`)
+
+| キー | 既定値 | 説明 |
+|---|---|---|
+| `type` | `"line"` | `"line"`(折れ線)か `"bar"`(棒) |
+| `x` | (必須) | 横軸の列 |
+| `y` | (必須) | 縦軸の列。リストなら複数の系列 |
+| `x_label` | (未設定) | 横軸の名前。未設定なら列名 |
+| `y_label` | (未設定) | 縦軸の名前・単位 |
+| `ucl` | (未設定) | 管理上限線の値 |
+| `lcl` | (未設定) | 管理下限線の値 |
+| `target` | (未設定) | 目標線の値 |
+
+**`AlertRule`**(`alerts` の要素)
+
+| キー | 既定値 | 説明 |
+|---|---|---|
+| `view` | (必須) | 監視するビュー |
+| `column` | (必須) | 監視する列 |
+| `op` | (必須) | `">"`・`">="`・`"<"`・`"<="`・`"=="`・`"!="` |
+| `value` | (必須) | 比べる数値 |
+| `level` | `"warning"` | `"info"`・`"warning"`・`"critical"` |
+| `message` | `""` | 画面と通知に出す文。空なら `temp_trend.temp > 80.0` のような文を作る |
+| `notify` | `[]` | 通知先(`"console"`・`"webhook"`・`"email"`)。画面のバナーは通知先が無くても出る |
+
+**`KpiCard`**(`kpis` の値)
+
+| キー | 既定値 | 説明 |
+|---|---|---|
+| `title` | (必須) | カードの見出し |
+| `query` | (必須) | 値を 1 つ返す SQL(`SELECT` か `WITH` で始まる) |
+| `unit` | `""` | 単位 |
+| `target` | (未設定) | 目標値。書くとカードに目標を出し、満たしているかでカードの色が変わる |
+| `higher_is_better` | `True` | 大きいほど良いか(`False` なら小さいほど良い) |
+| `format` | `"{:.0f}"` | 値の表示形式(Python の書式。`"{:.1f}"` で小数 1 桁) |
+| `link_view` | (未設定) | カードを押したときに開くビュー |
+
+**`KioskConfig`**(`kiosk=...`)
+
+| キー | 既定値 | 説明 |
+|---|---|---|
+| `views` | `[]` | 切り替えて表示するビュー。空ならすべてのビュー |
+| `rotate_seconds` | `15` | 切り替えの間隔(秒) |
+| `theme` | `"dark"` | `"dark"` か `"light"` |
+
+**`DashboardConfig`**(`dashboard=...`)
+
+| キー | 既定値 | 説明 |
+|---|---|---|
+| `views` | `[]` | ホーム画面にミニグラフを出すビュー(`chart` のあるビューだけ書ける)。空なら `chart` のあるすべてのビュー |
+| `columns` | `3` | 1 行に並べる数(1〜4) |
+
+**`SourceDef`**(`sources` の値。外部のファイルを読み取り専用で取り込む。決まりの詳細は [docs/design/integrations_v2_2.md](https://github.com/mikawa-bushi/monitor-app/blob/main/docs/design/integrations_v2_2.md))
+
+| キー | 既定値 | 説明 |
+|---|---|---|
+| `kind` | (必須) | `"sqlite"`・`"jsonl"`・`"json"` |
+| `path` | (必須) | 読むファイル(`~` も可) |
+| `table` | (必須) | 取り込み先のテーブル(`tables` にあるもの) |
+| `source_table` | (未設定) | `sqlite`: 読むテーブル(`query` が無ければ必須) |
+| `query` | (未設定) | `sqlite`: 自分で書く `SELECT`(`:wm` で前回の読み取り位置を受け取る) |
+| `watermark_column` | (未設定) | `sqlite`: 増えた行だけを読むための列(`mode="append"` のときだけ) |
+| `record_path` | (未設定) | `json`: レコードの配列までのドット区切りのパス |
+| `mapping` | `{}` | ソースのキー → 列名 |
+| `mode` | `"append"` | `"append"` か `"replace"`(`jsonl` は `"append"` だけ) |
+
+</details>
+
 **サーバーを起動する前に点検します:**
 
 ```sh
@@ -308,13 +458,13 @@ monitor-app check --strict        # 警告も失敗(終了コード 1)にする�
   - config.py 15 行目: TableDef の未知のキー 'primay_key' は無視されます('primary_key' の誤りではありませんか?)
 ```
 
-`check` はほかに、`.env` の `MONITOR_*` の綴りの誤り(`MONITOR_API_KEY` の誤りは認証が無効のままになるためエラー)、説明用の値(`change-me`)・16 文字未満・ASCII 以外の API キー、ビューに無いアラート・グラフの列、設定されていない通知先も知らせます。`check --data` は `import-csv` と同じ方法で CSV を読むため、見出しの対応・変換できない値・主キーの重複を取り込みと同じように報告し、`MONITOR_DATABASE_URL` が PostgreSQL / MySQL なら、その DB が受け付けない値も知らせます。
+`check` はほかに、`.env` の `MONITOR_*` の綴りの誤り(`MONITOR_API_KEY` の誤りは認証が無効のままになるためエラー。サーバーも起動時にログで警告します)、説明用の値(`change-me`)・16 文字未満・ASCII 以外の API キー、ビューに無いアラート・グラフの列、設定されていない通知先も知らせます。`check --data` は `import-csv` と同じ方法で CSV を読むため、見出しの対応・変換できない値・主キーの重複を取り込みと同じように報告し、`MONITOR_DATABASE_URL` が PostgreSQL / MySQL なら、その DB が受け付けない値も知らせます。
 
-旧形式(v1)の dict 形式の `config.py`(`ALLOWED_TABLES` など)もそのまま読めます。下の「**v0.x からの移行**」を参照してください。
+v0.x の dict 形式の `config.py`(`ALLOWED_TABLES` など。アプリのメッセージでは「v1 形式」と呼びます)もそのまま読めます。下の「**v0.x からの移行**」を参照してください。
 
 ## 🖱 画面で設定を変える・CSV を取り込む
 
-サイドバーの「⚙️ 設定」(`/settings`)で、`config.py` を書き換えずに次の項目を変えられます。保存するとサーバーを止めずにすぐ反映され、開いている画面(大型表示を含む)も自動で読み直します。
+サイドバーの「設定」(`/settings`)で、`config.py` を書き換えずに次の項目を変えられます。保存するとサーバーを止めずにすぐ反映され、開いている画面(大型表示を含む)も自動で読み直します。
 
 | タブ | 変えられる項目 |
 |---|---|
@@ -322,7 +472,7 @@ monitor-app check --strict        # 警告も失敗(終了コード 1)にする�
 | ビュー | タイトル・説明・グループ・最大の行数・SQL・列の見出し・セルの色分け・グラフ(管理限界線・目標線)。ビューの追加と削除 |
 | KPI | タイトル・SQL・単位・目標値・表示形式・クリックで開くビュー。KPI の追加と削除 |
 | アラート | ビュー・列・条件・値・レベル・メッセージ・通知先。アラートの追加と削除 |
-| 大型表示・ダッシュボード | 大型表示の切り替えの間隔・配色・表示するビュー、トップページのグラフの数と並べるグラフ |
+| 大型表示・ダッシュボード | 大型表示の切り替えの間隔・配色・表示するビュー、トップページの 1 行に並べるグラフの数(1〜4)と並べるグラフ |
 
 - テーブルの定義・外部ソース(`sources`)・favicon は画面では変えられません(表の作り替えや、サーバーのファイルの読み取りになるため)。`config.py` で変えます。
 - 画面で変えた値は、`config.py` との差分だけを DB(内部テーブル `_settings`)に保存し、再起動しても残ります。画面で変えた項目は `config.py` の同じ項目より優先し、変えていない項目は今までどおり `config.py` の値を使います(アラートの一覧のようなリストは丸ごと画面の値になります)。「config.py の設定に戻す」で差分を消せます。SQLite のバックアップにも含まれます。
@@ -330,7 +480,7 @@ monitor-app check --strict        # 警告も失敗(終了コード 1)にする�
 - ほかの人が先に保存していたら上書きせず、読み込み直すよう知らせます。`MONITOR_AUDIT_ENABLED=true` なら、変更を監査ログ(`/api/audit?table=_settings`)に残します。
 - `config.py` からビューを消したなどで、保存してある差分を重ねられなくなったときは、`config.py` の設定だけで起動し、設定ページで知らせます。
 
-「📤 CSV の取り込み」(`/upload`)では、CSV ファイルを選んでテーブルに取り込めます。`monitor-app import-csv` と同じ処理なので、文字コード(UTF-8・Excel の Shift_JIS)の自動判別、見出しの表記ゆれの吸収、1 回の処理での取り込み(途中で失敗したら何も変わらない)、見出しに列が丸ごと無い CSV での置き換えの拒否も同じです。「追記」(主キーが同じ行は読み飛ばす)と「置き換え」(今の行をすべて CSV の行にする)を選べます。送ったファイルはサーバーに残しません。
+「CSV の取り込み」(`/upload`)では、CSV ファイルを選んでテーブルに取り込めます。`monitor-app import-csv` と同じ処理なので、文字コード(UTF-8・Excel の Shift_JIS)の自動判別、見出しの表記ゆれの吸収、1 回の処理での取り込み(ファイルを読めないときと、CSV の中で主キーが重複しているときは何も変わらない)、見出しに列が丸ごと無い CSV での置き換えの拒否も同じです。値を変換できない行は失敗にせず、行番号つきの警告を出して読み飛ばし、残りの行を取り込みます。「追記」(主キーが同じ行は読み飛ばす)と「置き換え」(今の行をすべて CSV の行にする)を選べます。送ったファイルはサーバーに残しません。
 
 **だれが使えるか。** 設定と CSV の取り込みは「管理の機能」です。
 
@@ -353,7 +503,7 @@ PC ごとに変わる設定(DB の接続先・ポート・パスワード)は `c
 | `MONITOR_SQLITE_JOURNAL_MODE` | `wal` | SQLite のジャーナルモード。`wal`(読み書きが互いを待たない)/ `delete` / `truncate` / `persist` / `memory` / `off`。ネットワーク共有上の DB は自動で `delete` |
 | `MONITOR_SQLITE_SYNCHRONOUS` | `normal` | `off` / `normal` / `full` / `extra`。`normal` は WAL のときだけ使う(停電で直近のコミットが失われ得るが DB は壊れない)。WAL 以外は SQLite 既定の `full` |
 | `MONITOR_SQLITE_BUSY_TIMEOUT_MS` | `5000` | SQLite のロック待ちの上限(ミリ秒) |
-| `MONITOR_DB_WAIT_TIMEOUT` | `15` | PostgreSQL / MySQL に接続できるまで起動時に待つ最大秒数(`0` で待たない)。パスワード違いなどはすぐに失敗する。1 回の接続は、URL で指定しない限り 10 秒で諦める |
+| `MONITOR_DB_WAIT_TIMEOUT` | `15` | PostgreSQL / MySQL に接続できるまで起動時に待つ最大秒数(`0` で待たない)。パスワード違いなどはすぐに失敗する。1 回の接続の確立は、URL で指定しない限り 10 秒で諦める(接続を受け付けたあと何も返さない MySQL のポートには効かない) |
 | **サーバー・Web 配信** | | |
 | `MONITOR_HOST` | `127.0.0.1` | 待ち受けるアドレス。`127.0.0.1` はこの PC からだけ、`0.0.0.0` はほかの PC からも(その場合は `MONITOR_API_KEY` を設定) |
 | `MONITOR_PORT` | `9990` | 待ち受けるポート(0〜65535) |
@@ -364,9 +514,9 @@ PC ごとに変わる設定(DB の接続先・ポート・パスワード)は `c
 | `MONITOR_API_DOCS` | `true` | API ドキュメント(`/docs`・`/redoc`・`/openapi.json`)を出す。`false` で 3 つとも出さない |
 | **認証・セキュリティ** | | |
 | `MONITOR_API_KEY` | (未設定) | 設定すると認証が有効になる。書き込み(API・フォーム・取り込み)にキーが必要(`X-API-Key` ヘッダ、またはブラウザでログイン。ログインは 12 時間有効)。16 文字以上の推測されにくい文字列にする。`monitor-app deploy` が生成して `.env` に書く。空の値は未設定と同じ |
-| `MONITOR_PROTECT_READS` | `false` | 閲覧(画面・読み取り系 API・API ドキュメント)にもキーを必要にする |
+| `MONITOR_PROTECT_READS` | `false` | 閲覧(画面・読み取り系 API・API ドキュメント)にもキーを必要にする。`MONITOR_API_KEY` が無いと効かない(`MONITOR_ADMIN_KEY` だけでは、閲覧も書き込みもキーなしでできる) |
 | `MONITOR_ADMIN_KEY` | (未設定) | 管理の機能(画面での設定の編集・CSV の取り込み)だけに使う鍵。設定すると、管理の機能はこの鍵でだけ使える(この鍵でログインすれば閲覧・書き込みもできる)。未設定なら `MONITOR_API_KEY` で使える。上の「**画面で設定を変える・CSV を取り込む**」を参照 |
-| `MONITOR_ALLOWED_HOSTS` | (未設定) | 受け付けるホスト名(カンマ区切り。`*.example.com` でサブドメイン、`*` で確かめない)。未設定なら、`127.0.0.1` で待ち受けるサーバーは `localhost`・自分の名前・IP アドレス以外のホスト名を断る(DNS リバインディング対策)。LAN・Docker・下のリバースプロキシの設定では確かめない。一覧を書くと、どのアドレスで待ち受けても確かめる |
+| `MONITOR_ALLOWED_HOSTS` | (未設定) | 受け付けるホスト名(カンマ区切り。`*.example.com` でサブドメイン、`*` で確かめない)。未設定なら、`127.0.0.1` で待ち受けるサーバーは `localhost`・自分の名前・IP アドレス以外のホスト名を断る(DNS リバインディング対策)。`0.0.0.0` などほかのアドレスで待ち受けるサーバーと、下のリバースプロキシの設定では確かめない。一覧を書くと、どのアドレスで待ち受けても確かめる |
 | `MONITOR_CORS_ORIGINS` | `[]` | API を呼べる別オリジンの Web アプリ(JSON の配列。例: `["http://localhost:3000"]`)。空なら同一オリジンのみ |
 | **CSV の取り込み** | | |
 | `MONITOR_CSV_DIR` | `csv` | CSV を置くフォルダ(コマンドを実行したフォルダからの相対パス) |
@@ -374,7 +524,7 @@ PC ごとに変わる設定(DB の接続先・ポート・パスワード)は `c
 | `MONITOR_CSV_ENCODING_FALLBACK` | `cp932` | `auto` が UTF-8 の次に試す文字コード(カンマ区切り) |
 | `MONITOR_INGEST_WATCH` | `false` | CSV のフォルダを監視し、変更されたファイルを自動で取り込む(`sources` も定期的に取り込む) |
 | `MONITOR_INGEST_INTERVAL` | `5` | CSV のフォルダを確かめる間隔(秒) |
-| `MONITOR_INGEST_MODE` | `replace` | `replace`(テーブルを CSV の内容にする)/ `append`(CSV に追記された行だけ。読み取り位置を DB に保存するため、サーバーを止めている間に追記された行も次の起動で取り込む) |
+| `MONITOR_INGEST_MODE` | `replace` | `replace`(テーブルを CSV の内容にする)/ `append`(CSV に追記された行だけ。読み取り位置を DB に保存するため、サーバーを止めている間に追記された行も次の起動で取り込む。読み取り位置の無いファイルは末尾から読む。下の「**フォルダの監視**」を参照) |
 | **ビューのキャッシュ** | | |
 | `MONITOR_VIEW_CACHE_TTL_MS` | `1000` | ビューの結果をクライアント間で共有する時間(ミリ秒、`0` でキャッシュしない)。PostgreSQL / MySQL と時刻に依存する SQL に使う |
 | `MONITOR_VIEW_CACHE_MAX_AGE_MS` | `15000` | ファイルの SQLite では変更をすぐ検知する。データが変わらない間に結果を使い回す最大時間(ミリ秒) |
@@ -395,18 +545,19 @@ PC ごとに変わる設定(DB の接続先・ポート・パスワード)は `c
 | `MONITOR_ALERT_EMAIL_TO` | (未設定) | 宛先(カンマ区切りで複数可) |
 | `MONITOR_NOTIFY_RETRIES` | `2` | 通知の送信に失敗したときの再試行回数(1・2・4…秒待つ。最大 30 秒) |
 | **監査ログ** | | |
-| `MONITOR_AUDIT_ENABLED` | `false` | テーブルの API と入力フォームからの変更(誰が・いつ・変更前後)を記録する。`/api/audit` で見られる。一括登録(ingest)・CSV の取り込み・`sources`・保持期間による削除は記録しない |
+| `MONITOR_AUDIT_ENABLED` | `false` | テーブルの API と入力フォームからの変更(誰が・いつ・変更前後)、画面での設定の保存と「config.py の設定に戻す」(テーブル名 `_settings`)、ブラウザからの CSV の取り込み(操作 `import`)を記録する。`/api/audit` で見られる。一括登録(`/api/ingest/{table}`)・`import-csv` のコマンド・フォルダの監視・`sources`・保持期間による削除は記録しない |
 | **ログ** | | |
 | `MONITOR_LOG_LEVEL` | `INFO` | `critical` / `error` / `warning` / `info` / `debug` / `trace`(大文字・小文字は問わない) |
 | `MONITOR_LOG_FORMAT` | `text` | `text` / `json`(1 行 1 つの JSON。ログ収集基盤向け) |
 
 - 次の 2 つは **環境変数でだけ** 効き、`.env` に書いても効きません: `MONITOR_DEBUG=1`(トレースバックを表示。`--debug` と同じ)と `MONITOR_CONFIG_PATH`(`uvicorn monitor_app.main:app_factory --factory` が読む `config.py`。プロジェクトのフォルダや `~` で始まるパスも可。`runserver` は `--config` の値を設定します)。
 - 値の誤りはトレースバックではなく短いメッセージで説明します。例: `MONITOR_PORT='abc'(整数を指定してください)`。パスワード・キー・URL の値は表示しません。
-- `monitor-app check` は設定として読まれない `MONITOR_*`(綴りの誤り)を知らせます。
+- `monitor-app check` は設定として読まれない `MONITOR_*`(綴りの誤り)を知らせます。サーバーも起動時にログで警告します。
+- すべての応答に `X-Content-Type-Options: nosniff`・`X-Frame-Options: SAMEORIGIN`・`Referrer-Policy: same-origin` のヘッダを付けます。
 
 ## ⚡ 性能とデータの保全
 
-**SQLite の WAL モード。** ファイルの DB は `journal_mode=wal` と `synchronous=normal` で動きます。読み取りと書き込みが互いを待たなくなり、書き込みのたびのディスクへの同期も大幅に減ります。停電で直前のいくつかのコミットが失われることはありますが、DB は壊れません。すべてのコミットを確実に残したいときは `MONITOR_SQLITE_SYNCHRONOUS=full` にします。WAL では DB の隣に 2 つのファイル(`database.db-wal`・`database.db-shm`)ができます。移動やコピーは 3 つ一緒に行うか、`monitor-app backup` を使ってください。ネットワーク共有では WAL が使えないため、UNC パス・ネットワークドライブ・NFS / SMB・WSL の `/mnt/c`・Docker Desktop の共有フォルダでは自動で `delete` にします。macOS の共有フォルダは判別できないため `MONITOR_SQLITE_JOURNAL_MODE=delete` を設定します。`delete` にすると 2.3 と同じ動きに戻ります。
+**SQLite の WAL モード。** ファイルの DB は `journal_mode=wal` と `synchronous=normal` で動きます。読み取りと書き込みが互いを待たなくなり、書き込みのたびのディスクへの同期も大幅に減ります。停電で直前のいくつかのコミットが失われることはありますが、DB は壊れません。すべてのコミットを確実に残したいときは `MONITOR_SQLITE_SYNCHRONOUS=full` にします。WAL では DB の隣に 2 つのファイル(`database.db-wal`・`database.db-shm`)ができます。移動やコピーは 3 つ一緒に行うか、`monitor-app backup` を使ってください。ネットワーク共有では WAL が使えないため、UNC パス・ネットワークドライブ・NFS / SMB・WSL の `/mnt/c`・仮想マシンがホストと共有するフォルダ(9p・virtiofs など)では自動で `delete` にします。macOS の共有フォルダは判別できないため `MONITOR_SQLITE_JOURNAL_MODE=delete` を設定します。`delete` にすると 2.3 と同じ動きに戻ります。
 
 **バックアップ。** サーバーの稼働中に `database.db` をコピーしないでください。WAL モードでは、最新の行が `-wal` ファイルにしか無いことがあります。
 
@@ -423,13 +574,13 @@ monitor-app restore backups/database-20261021-172955.db --yes   # 先にサー�
 
 **大きく増え続けるテーブル。** 時系列のテーブルには `Retention(...)` を付け、並べ替え・絞り込みに使う列に `indexes=[["ts"]]` を張り、ビューが返す行を絞ります(`ORDER BY ts DESC LIMIT 1000` や `max_rows=`)。内部では、各ビューを 1 回だけ計算してすべてのブラウザ・大型表示・アラートの評価で共有します。SQLite では、ほかのプログラム(cron の `sync-sources` など)による変更もすぐ検知し、変わらない結果は最大 `MONITOR_VIEW_CACHE_MAX_AGE_MS`(15 秒)使い回します。PostgreSQL / MySQL では `MONITOR_VIEW_CACHE_TTL_MS`(1 秒)使い回します。サーバー自身を通した書き込み(API・フォーム・フォルダの監視)はすぐに表示されます。キャッシュが使うメモリは `MONITOR_VIEW_CACHE_MAX_MB`(256 MB)までです。データが変わらなければ `304 Not Modified` を返し、レスポンスは gzip で圧縮します(ビューの圧縮した本文はキャッシュした結果と一緒に残すので、圧縮はデータが変わったときに 1 回だけです)。
 
-**CSV の文字コード。** 既定の `MONITOR_CSV_ENCODING=auto` では、各ファイルを UTF-8(BOM の有無を問わない)として読み、読めなければ cp932(Excel の「CSV(コンマ区切り)」)として読みます。そのときはファイル名と使った文字コードを警告します。注意: 西欧の Windows で作った CSV(cp1252)も cp932 として読まれて文字化けします(`25°C` → `25ｰC`)。そのようなファイルには `MONITOR_CSV_ENCODING=cp1252`(または `MONITOR_CSV_ENCODING_FALLBACK=cp1252`)を設定します。UTF-8 のファイルに壊れたバイトが少しあっても cp932 には切り替えず、そのバイトを含む行だけを、行番号つきの警告を出して読み飛ばします。NUL(SD カードでの停電で残る)は取り除き、CSV として解析できない行は警告して読み飛ばします。
+**CSV の文字コード。** 既定の `MONITOR_CSV_ENCODING=auto` では、各ファイルを UTF-8(BOM の有無を問わない)として読み、読めなければ cp932(Excel の「CSV(コンマ区切り)」)として読みます。そのときはファイル名と使った文字コードを警告します。注意: 西欧の Windows で作った CSV(cp1252)も cp932 として読まれ、バイトの並びによって、文字化けして取り込まれるか(`25°C` → `25ｰC`)、読めずに失敗します。そのようなファイルには `MONITOR_CSV_ENCODING=cp1252`(または `MONITOR_CSV_ENCODING_FALLBACK=cp1252`)を設定します。UTF-8 のファイルに壊れたバイトが少しあっても cp932 には切り替えず、そのバイトを含む行だけを、行番号つきの警告を出して読み飛ばします。NUL(SD カードでの停電で残る)は取り除き、CSV として解析できない行は警告して読み飛ばします。
 
-**安全な取り込み。** 取り込みは 1 つのトランザクションで行います(全部か無しか)。見出しの表記ゆれ(`Name` と `name`、全角文字、余分な空白、BOM)は宣言した列に合わせて取り込みます。置き換えの取り込みでは、宣言した列(主キー以外)が見出しに無いテーブルを置き換えずに残します(`--force` で置き換え)。どのテーブルにも合わない CSV ファイルは一覧にし、大文字・小文字だけの違いなら正しい名前を提案します。値がすべて空の行(Excel の `,,,` の行)は読み飛ばします。1 つの CSV の中で主キーが重複していれば、両方の行番号を示して取り込みを中止します。PostgreSQL / MySQL では、列に入らない値(255 文字を超える文字列・範囲外の数値)はその行だけを警告して読み飛ばします。SQLite の置き換えの取り込みは、先に CSV を一時的な表に読み込み、最後の入れ替えのときだけ DB をロックするため、大きな取り込みの間もフォームや API が使えます(表のデータと同じくらいの一時的なディスク容量が必要です)。
+**安全な取り込み。** 取り込みは 1 つのトランザクションで行い、読めないファイルや主キーの重複で取り込みを中止したときは、どのテーブルも変わりません。値を変換できない行では中止せず、行番号つきの警告を出してその行だけを読み飛ばします。見出しの表記ゆれ(`Name` と `name`、全角文字、余分な空白、BOM)は宣言した列に合わせて取り込みます。置き換えの取り込みでは、宣言した列(主キー以外)が見出しに無いテーブルを置き換えずに残します(`--force` で置き換え)。どのテーブルにも合わない CSV ファイルは一覧にし、大文字・小文字だけの違いなら正しい名前を提案します。値がすべて空の行(Excel の `,,,` の行)は読み飛ばします。1 つの CSV の中で主キーが重複していれば、両方の行番号を示して取り込みを中止します。64 ビットに収まらない整数の行は、どの DB でも警告して読み飛ばします。PostgreSQL / MySQL では、列に入らない値(255 文字を超える文字列・範囲外の数値)の行も同じです。SQLite の置き換えの取り込みは、先に CSV を一時的な表に読み込み、最後の入れ替えのときだけ DB をロックするため、大きな取り込みの間もフォームや API が使えます(表のデータと同じくらいの一時的なディスク容量が必要です)。
 
-**フォルダの監視。** `MONITOR_INGEST_WATCH=true` にすると、サーバーの稼働中に変更された CSV を取り込みます。`MONITOR_INGEST_MODE=replace` はテーブルを置き換えます(同時に変わった CSV はまとめて置き換え)。`append` はファイルに追加されたバイトだけを読むため、100 万行のログでも負担が増えず、書きかけの最後の行は完成するまで待ちます。ファイルがローテートされたり書き直されたりしたときは先頭から読み直し、主キーが既にある行は読み飛ばしますが、主キーの列が無いファイルではそれらの行がもう一度入ります。読み取り位置は DB に保存するため、サーバーを止めている間に追記された行も次の起動で取り込みます。例外が 2 つあります。起動時に全体を取り込んだ直後(`runserver --import-csv`、または `--import-csv-if-empty` の初回の起動)は、監視が始まるまでの数秒間に追記された行を取り込みません(`monitor-app serve --append` にはこの隙間がありません)。また、2.3 から更新した最初の起動はファイルの末尾から読み始めます。取り込みに失敗したファイル(「database is locked」など)は次の確認で取り込み直し、その後は間隔を延ばしながら(最大 60 秒)繰り返します。成功するまで `/api/health` がエラーを示します。
+**フォルダの監視。** `MONITOR_INGEST_WATCH=true` にすると、サーバーの稼働中に変更された CSV を取り込みます。`MONITOR_INGEST_MODE=replace` はテーブルを置き換えます(同時に変わった CSV はまとめて置き換え)。`append` はファイルに追加されたバイトだけを読むため、100 万行のログでも負担が増えず、書きかけの最後の行は完成するまで待ちます。ファイルがローテートされたり書き直されたりしたときは先頭から読み直し、主キーが既にある行は読み飛ばしますが、主キーの列が無いファイルではそれらの行がもう一度入ります。読み取り位置は DB に保存するため、サーバーを止めている間に追記された行も次の起動で取り込みます。保存した読み取り位置が無いファイルは、監視がファイルの末尾から読み始め、それより前の行は取り込みません。読み取り位置が無いのは、追記の監視がそのファイルを初めて読むとき(2.3 から更新した最初の起動も同じ)、そのテーブルに行を書き込んだ取り込みのあと、`MONITOR_CSV_ENCODING`・`MONITOR_CSV_ENCODING_FALLBACK` を、途中から読める文字コード(UTF-8・Shift_JIS(cp932)・EUC-JP・Latin-1・cp1252)だけの設定とそれ以外の文字コードを含む設定の間で変えたあとです。読み取り位置を消す取り込みは、`import-csv`(`--keep`・`--if-empty` は行を足したときだけ)・`runserver --import-csv`・`--import-csv-if-empty`(行の無いテーブルに取り込んだとき)・ブラウザからの取り込み(追記・置き換えのどちらも)で、サーバーが動いているかどうかに関わりません。行を取りこぼさないために、最初の起動は `runserver --import-csv-if-empty` にして、ファイルにある行を取り込んでから監視を始めます。サーバーを止めている間に取り込んだら、その CSV に行が追記される前にサーバーを起動します。動いている間に取り込んだら、その CSV に次の行が追記されて取り込まれるまでサーバーを止めません。起動時に全体を取り込んだ直後(`runserver --import-csv`、または `--import-csv-if-empty` の初回の起動)は、監視が始まるまでの数秒間に追記された行も取り込みません(`monitor-app serve --append` にはこの隙間がありません)。取り込みに失敗したファイル(「database is locked」など)は次の確認で取り込み直し、その後は間隔を延ばしながら(最大 60 秒)繰り返します。成功するまで、`/api/health` の `tasks."ingest watcher".last_error` がエラーの種類を示します(`status` は `ok`、HTTP は `200` のまま)。
 
-**停止。** `docker stop`・`systemctl stop`・Ctrl+C では、実行中のバックグラウンドの処理(フォルダの監視・保持期間による削除・アラートの評価・`sources`)を次の SQL の実行時に打ち切り、トランザクションを取り消します。サーバーが待つのは最大約 4.5 秒なので、長い取り込みのせいでコンテナが強制終了されるまで停止が遅れることはありません。
+**停止。** `systemctl stop`(SIGTERM)・Ctrl+C では、実行中のバックグラウンドの処理(フォルダの監視・保持期間による削除・アラートの評価・`sources`)を次の SQL の実行時に打ち切り、トランザクションを取り消します。サーバーが待つのは最大約 4.5 秒なので、長い取り込みがあっても、systemd が強制終了する前(`deploy` が書き出すユニットでは 15 秒)に止まります。
 
 ## 🖥 公開・運用
 
@@ -448,7 +599,7 @@ systemctl status monitor-app
 journalctl -u monitor-app -f     # ログ
 ```
 
-サービスは `runserver --import-csv-if-empty` をあなたのユーザーで動かし、異常終了したら再起動し、プロジェクトの `.env`(`deploy` が生成した API キーを書いたファイル。`sudo` で実行したときは、新しく作る `.env` の所有者は `sudo` を実行したユーザー)を読みます。`deploy systemd` は、フォルダに `config.py` が無ければ止まります(`--force` で書き出す。`--config FILE` で別の設定ファイルを使う)。複数のプロジェクトを動かすときはユニットファイルの名前を変えます(`monitor-app-line2.service`)。
+サービスは `runserver --import-csv-if-empty` をあなたのユーザーで動かし、異常終了したら再起動し、プロジェクトの `.env`(`deploy` が生成した API キーを書いたファイル。`sudo` で実行したときは、新しく作る `.env` の所有者は `sudo` を実行したユーザー)を読みます。サービスは `127.0.0.1` で待ち受けるため、この PC からしか開けません。ほかの PC から開くには、`.env` に `MONITOR_HOST=0.0.0.0` を書いてサービスを再起動します(`deploy` も案内します)。`deploy systemd` は、フォルダに `config.py` が無ければ止まります(`--force` で書き出す。`--config FILE` で別の設定ファイルを使う)。複数のプロジェクトを動かすときはユニットファイルの名前を変えます(`monitor-app-line2.service`)。
 
 ### Windows(PC の起動時に開始)
 
@@ -465,7 +616,7 @@ powershell -ExecutionPolicy Bypass -File .\install-task.ps1 -AtLogon
 powershell -ExecutionPolicy Bypass -File .\install-task.ps1 -Uninstall
 ```
 
-プロジェクトはローカルのドライブに置きます(起動時のタスクからはネットワークドライブを使えません)。プロジェクトのフォルダ・`config.py`・`start-monitor.bat` をこの PC のほかのユーザーも変更できるときは、スクリプトが警告します。`-AsSystem` を付けると SYSTEM アカウントで動かします(おすすめしません。プロジェクトのフォルダにあるものがすべての権限で動きます)。タスク スケジューラは異常終了したサーバーを再起動しません。止まったときは `logs\monitor.log` を確かめてください。
+`start-monitor.bat` も `127.0.0.1` で待ち受けます。ほかの PC から開くには、`.env` に `MONITOR_HOST=0.0.0.0` を書いてから起動します。プロジェクトはローカルのドライブに置きます(起動時のタスクからはネットワークドライブを使えません)。プロジェクトのフォルダ・`config.py`・`start-monitor.bat` をこの PC のほかのユーザーも変更できるときは、スクリプトが警告します(`-AtLogon` を付けたときは確かめません)。`-AsSystem` を付けると SYSTEM アカウントで動かします(おすすめしません。プロジェクトのフォルダにあるものがすべての権限で動きます)。タスク スケジューラは異常終了したサーバーを再起動しません。止まったときは `logs\monitor.log` を確かめてください。
 
 ### リバースプロキシ配下のサブパスで公開する
 
@@ -495,8 +646,8 @@ Caddy:
 }
 ```
 
-- `X-Forwarded-*` ヘッダは `MONITOR_FORWARDED_ALLOW_IPS`(既定 `127.0.0.1`)からのものだけを信頼します。プロキシが別のマシンにあるとき、または Monitor App を Docker で動かすとき(接続は Docker のゲートウェイ、例えば `172.17.0.1` から届く)は、プロキシのアドレスを設定します。そのポートにプロキシしか接続できないなら `*` でもかまいません。これを設定して初めて、HTTPS の配下でログインの Cookie に `Secure` が付きます。
-- アプリ自身のパス(`/api`・`/static`・`/table`・`/form`・`/kiosk`・`/login`・`/docs`)と同じサブパスは選ばないでください(選ぶとログに警告が出ます)。
+- `X-Forwarded-*` ヘッダは `MONITOR_FORWARDED_ALLOW_IPS`(既定 `127.0.0.1`)からのものだけを信頼します。プロキシが別のマシンにあるときは、プロキシのアドレスを設定します。そのポートにプロキシしか接続できないなら `*` でもかまいません。これを設定して初めて、HTTPS の配下でログインの Cookie に `Secure` が付きます。
+- アプリ自身のパス(`/api`・`/static`・`/table`・`/form`・`/kiosk`・`/login`・`/settings`・`/upload`・`/docs`・`/redoc`・`/openapi.json`)と同じサブパスは選ばないでください(選ぶとログに警告が出ます)。
 - ログインの Cookie はサブパスに限定されるため、同じホストの複数のインスタンスでセッションが混ざりません。
 - 同じマシンのプロキシが Monitor App をルートのパスで(`MONITOR_ROOT_PATH` なしで)公開し、元の `Host` ヘッダのまま `127.0.0.1` へ転送するときは、`MONITOR_ALLOWED_HOSTS=<公開する名前>` が必要です。設定しないと要求が `400 Invalid host header` になり、ログに設定の名前が出ます。
 
@@ -514,7 +665,7 @@ MONITOR_DATABASE_URL=postgresql+psycopg://monitor:change-me@db-server:5432/monit
 ```
 
 - パスワードの記号は URL エンコードして書きます: `@` → `%40`、`:` → `%3A`、`/` → `%2F`。エンコードしていない `@` があると、どのコマンドも短いメッセージで止まります(パスワードは表示しません)。`postgres://...` の URL(一部のクラウドサービスが示す形式)は、`postgresql+psycopg://...`(psycopg が無ければ `postgresql+pg8000://...`)に書き換えるよう案内して止まります。
-- 起動時に最大 `MONITOR_DB_WAIT_TIMEOUT`(15 秒)まで DB サーバーを待つため、同時に起動しても動きます(Docker Compose・PC の起動時)。応答しないホストでも、1 回の接続は 10 秒で諦めます。
+- 起動時に最大 `MONITOR_DB_WAIT_TIMEOUT`(15 秒)まで DB サーバーを待つため、PC の起動時などに DB サーバーと同時に起動しても動きます。応答しないホストでも、1 回の接続の確立は 10 秒で諦めます(接続を受け付けたあと何も返さない MySQL のポートには、この 10 秒も 15 秒も効きません)。
 - 表は初回の起動で作ります。`monitor-app check` が `config.py` と既存の表を比べ、`monitor-app migrate` が新しい列を追加します。
 - **2.4 で作る表** は、主キー・外部キー以外の整数の列を `BIGINT` にし(Unix 時刻のミリ秒も入る)、MySQL では日時の 1 秒未満も保ちます(`DATETIME(6)`)。以前に作った表で列に入らない値の行は、ファイル・行・列を示す警告を出して読み飛ばします。
 - **2.3.x 以前に作った MySQL の表** は、小数の列が単精度です(`1234567.89` が `1234570` になる)。小数の列ごとに `ALTER TABLE <表> MODIFY <列> DOUBLE;` を実行します。起動時の警告と `migrate` が正確な文を表示します(日時の列には `check` が `DATETIME(6)` の文を表示します)。PostgreSQL と SQLite は対応不要です。
@@ -540,24 +691,26 @@ DB が `SELECT 1` に応答すれば `200`、応答しなければ `503`(`"statu
 |---|---|
 | `/` | ホーム: ミニグラフのダッシュボード・KPI カード・ビュー一覧 |
 | `/table/{view}` | リアルタイムの表 / グラフ |
-| `/kiosk` | Andon 大型表示(全画面・自動で切り替え) |
-| `/form/{table}` | 作業者の入力フォーム |
+| `/kiosk` | Andon 大型表示(全画面・自動で切り替え。`kiosk=` が無ければ、すべてのビューを 15 秒ごとにダークテーマで切り替える) |
+| `/form/{table}` | 作業者の入力フォーム(どのテーブルにも使える。`TableDef.form` を書くとホーム画面にリンクが出て、フォームを変えられる) |
 | `/settings` | 設定ページ(管理の機能) |
 | `/upload` | CSV の取り込み(管理の機能) |
 | `/login` | ログイン画面(`MONITOR_API_KEY`・`MONITOR_ADMIN_KEY` を設定したときに使う) |
 | `/docs`、`/redoc` | OpenAPI ドキュメント(この 2 つのページは版を固定した Swagger UI / ReDoc を CDN から読み込む。`MONITOR_PROTECT_READS` ではログインが必要。`MONITOR_API_DOCS=false` で出さない) |
-| `GET/POST /api/tables/{table}` | 行の一覧(`?limit=`、`?offset=`。ページは主キーの順)/ 行の追加 |
+| `GET/POST /api/tables/{table}` | 行の一覧(`?limit=`、`?offset=`。`?offset=` は `?limit=` と一緒のときだけ効く。ページは主キーの順)/ 行の追加(整数の主キーは送った値を使わず、新しい番号を振る。整数でない主キーは送った値で入れる。整数の主キーを送った値のまま入れるときは `/api/ingest/{table}`) |
 | `GET/PUT/DELETE /api/tables/{table}/{id}` | 1 行 |
 | `POST /api/ingest/{table}` | 一括登録(オブジェクト 1 つか配列)。`?on_conflict=error`(既定。主キーの重複は `409` で何も保存しない)/ `ignore`(既にあるキーは読み飛ばす。再送しても安全)/ `update`(上書き) |
-| `GET /api/views/{view}` | ビューのデータ(`?limit=`、`?offset=`)。`ETag` を返し、変わっていなければ `304` |
+| `GET /api/views/{view}` | ビューのデータ(`?limit=`、`?offset=`。`?offset=` は `?limit=` と一緒のときだけ効く)。`ETag` を返し、変わっていなければ `304` |
 | `GET /api/views/batch?names=a,b` | 複数のビューを 1 回で取得 |
 | `GET /api/views/{view}/stream` | リアルタイム更新(Server-Sent Events) |
-| `GET /api/views/{view}/export` | `?format=csv` か `xlsx`。`?bom=1` で UTF-8 の BOM を付ける(Excel で日本語が化けない)。`=` `+` `-` `@` で始まる文字列は、表計算ソフトが数式として実行しない形で書き出す。`?raw=1` なら保存した値そのまま |
+| `GET /api/views/{view}/export` | `?format=csv`(既定)か `xlsx`。`xlsx` の extra が無いときの `xlsx` と、ほかの値では CSV を返す。`?bom=1` で UTF-8 の BOM を付ける(Excel で日本語が化けない)。`=` `+` `-` `@` で始まる文字列は、表計算ソフトが数式として実行しない形で書き出す。`?raw=1` なら保存した値そのまま |
 | `GET /api/kpis`、`/api/alerts`、`/api/schema` | KPI の値・発生中のアラート・表定義 |
 | `GET /api/audit` | 変更履歴(`?table=`、`?limit=`)。`MONITOR_AUDIT_ENABLED=true` のとき |
 | `GET/PUT/DELETE /api/settings` | 画面で編集できる設定の取得 / 点検して保存(`{"settings": {...}, "revision": "..."}`。エラーは `422`、ほかの人が先に保存していたら `409`)/ `config.py` の設定に戻す。管理の機能 |
 | `POST /api/settings/check` | 保存せずに点検する(`monitor-app check` と同じ判定)。管理の機能 |
 | `POST /api/upload/{table}` | CSV の取り込み(multipart の `file`、`mode=append` か `replace`、`force`)。管理の機能 |
+| `POST /api/login` | ログイン(フォームの `key` と、戻り先の `next`)。キーが合えばセッションの Cookie を付けて `next`(既定は `/`)へ、合わなければ `/login?error=1` へ移動する(`303`) |
+| `POST /api/logout` | ログアウト。セッションを無効にし(サーバーを再起動するまで)、Cookie を消して `/login` へ移動する(`303`) |
 | `GET/HEAD /api/health` | 死活監視(上を参照) |
 
 `MONITOR_API_KEY` を設定したら、キーを `X-API-Key` ヘッダで送ります:
@@ -569,7 +722,17 @@ curl -X POST "http://127.0.0.1:9990/api/ingest/readings?on_conflict=ignore" \
 # {"success":true,"inserted":1,"skipped":0}
 ```
 
-エラーはコードつきの JSON で返します。例: `{"detail": {"code": "CONFLICT", "message": "..."}}`。`404`(`TABLE_NOT_FOUND`・`VIEW_NOT_FOUND`・`RECORD_NOT_FOUND`)、`409 CONFLICT`(主キーの重複・参照されている行)、`422 INVALID_PAYLOAD`(長すぎる・範囲外・形式の誤った値)、`503 DATABASE_BUSY`(大きな取り込みなどで DB がロックされている。`Retry-After` の秒数の後にやり直す)、`500`(`DB_SCHEMA_MISMATCH`・`DATABASE_ERROR`・`INTERNAL_ERROR`)。`500` にはサーバーのログの詳細を探すための `ref=` が付きます。SQL や送った値は応答に含めません。
+アプリが返すエラーは、コードつきの JSON です。例: `{"detail": {"code": "CONFLICT", "message": "..."}}`。
+
+- `401 UNAUTHORIZED`(キーが無い・違う)
+- `403 ADMIN_DISABLED`(管理の機能を使えない設定)、`403 CROSS_SITE_REQUEST`(ほかのサイトのページから送られた要求)
+- `404`(`TABLE_NOT_FOUND`・`VIEW_NOT_FOUND`・`RECORD_NOT_FOUND`)
+- `409 CONFLICT`(主キーの重複。PostgreSQL / MySQL では、参照先の無い行と、ほかの行から参照されている行の削除も。SQLite は外部キーを確かめません)、`409 STALE_SETTINGS`(ほかの人が先に設定を保存した)
+- `422 INVALID_PAYLOAD`(形式の誤った値と、64 ビットに収まらない整数。PostgreSQL / MySQL では、長すぎる文字列と列の範囲外の数値も)、`422 INVALID_SETTINGS`(設定にエラーがあるため保存しない)
+- `503 DATABASE_BUSY`(大きな取り込みなどで DB がロックされている。`Retry-After` の秒数の後にやり直す)
+- `500`(`DB_SCHEMA_MISMATCH`・`DATABASE_ERROR`・`INTERNAL_ERROR`・`QUERY_EXECUTION_ERROR`)。サーバーのログの詳細を探すための `ref=` が付く
+
+SQL や送った値は応答に含めません。コードが付かないのは、FastAPI が要求を検証して断ったとき(`422`。`detail` はリスト)、無いパスと使えないメソッド(`404`・`405`。`{"detail": "..."}`)、断ったホスト名(`400`。本文はテキスト)です。
 
 ## 🔌 外部ツール連携
 
@@ -583,7 +746,7 @@ config = netdiag.attach(config)
 config = network_checker.attach(config, hosts=["plc-01", "gateway"])
 ```
 
-各 `attach()` は既存の config にテーブル・ビュー・KPI・アラートを合成して返します。`monitor-app sync-sources` で必要なときに取り込み(cron からなど)、`MONITOR_INGEST_WATCH=true` で常時取り込みます。詳細: [docs/design/integrations_v2_2.md](https://github.com/mikawa-bushi/monitor-app/blob/main/docs/design/integrations_v2_2.md)
+各 `attach()` は既存の config にテーブル・`sources`・ビュー・KPI を合成して返します。netdiag と network_checker はアラートのルールも足し、procdiag は `findings_json` を渡したときだけ足します。`monitor-app sync-sources` で必要なときに取り込み(cron からなど)、`MONITOR_INGEST_WATCH=true` で常時取り込みます。詳細: [docs/design/integrations_v2_2.md](https://github.com/mikawa-bushi/monitor-app/blob/main/docs/design/integrations_v2_2.md)
 
 ## 🐍 Python API
 
@@ -622,12 +785,12 @@ monitor-app check --data          # 読み取りだけ。直すべき点を知�
 既存のプロジェクトと DB はそのまま動きます。気づく可能性のある変更:
 
 - **SQLite が WAL になります**(初回の起動時)。DB の隣に `database.db-wal` と `database.db-shm` ができます。`database.db` だけをコピーせず、`monitor-app backup` でバックアップしてください。`MONITOR_SQLITE_JOURNAL_MODE=delete` で従来のモードに戻ります。
-- **CSV の文字コードを自動判別します**(`MONITOR_CSV_ENCODING=auto`)。失敗していた cp932 の CSV が取り込めるようになりました。cp1252 の CSV は失敗せず文字化けして取り込まれるため、`MONITOR_CSV_ENCODING=cp1252` を設定してください。
+- **CSV の文字コードを自動判別します**(`MONITOR_CSV_ENCODING=auto`)。失敗していた cp932 の CSV が取り込めるようになりました。cp1252 の CSV は、バイトの並びによって、文字化けして取り込まれるか、読めずに失敗します。どちらの場合も `MONITOR_CSV_ENCODING=cp1252` を設定してください。
 - **`runserver --import-csv-if-empty` を使ってください。** `--import-csv` は従来どおり起動のたびにテーブルを置き換え、入力フォームのあるテーブルを置き換えると警告を出すようになりました。
 - **取り込みが慎重・安全になりました**: 置き換えの取り込みでは、CSV の見出しに宣言した列(主キー以外)が無いテーブルの既存の行を残します(`import-csv` は終了コード 1。`--force` で置き換え)。`--keep` は既にあるキーを読み飛ばし、失敗しなくなりました。値がすべて空の行は読み飛ばします。
 - **コマンドの出力**: エラーは stderr への短いメッセージになりました(`--debug` でトレースバック)。uvicorn の行に時刻が付き、アクセスログは stdout ではなく stderr に出ます。`runserver` は取り込みの前にポートが空いているか確かめ、常に 1 プロセスで動きます。
 - **`/api/health`** は DB に接続できないと `503` を返し、本文に `version`・`database`・`tasks` が加わりました。
-- **一度ログインし直してください**: 2.3.x のログインのセッションは使えなくなります。セッションは 12 時間で切れ、ログアウトするとサーバー側でも無効になります。
+- **一度ログインし直してください**: 2.3.x のログインのセッションは使えなくなります。セッションは 12 時間で切れ、ログアウトするとサーバー側でも無効になります。ただし、ログアウトしたセッションはメモリにだけ記録するため、サーバーを再起動すると、ログアウトした Cookie もその 12 時間の期限までまた使えます。
 - **空の `MONITOR_API_KEY=` の行** は「キーなし」になりました。従来は認証が有効に見えて、実際には回避できました。本物のキーを書くか、行を消してください。
 - **メールの通知は SMTP サーバーの証明書を検証します。** 自己署名などの正しくない証明書の中継サーバーは、環境変数 `SSL_CERT_FILE`(社内の CA)か `MONITOR_SMTP_TLS_VERIFY=false` を設定するまで送れません。
 - **ホスト名を確かめます**(`127.0.0.1` で待ち受けるとき。`MONITOR_ALLOWED_HOSTS` を参照)。設定が必要なのは、同じマシンのリバースプロキシがルートのパスで公開し、元の `Host` ヘッダのまま転送する場合だけです(`MONITOR_ALLOWED_HOSTS=<公開する名前>`)。
@@ -691,7 +854,7 @@ uv run pre-commit run --all-files  # 任意: いますぐ全ファイルに実�
 - **check-commit-identity**(pre-push)— author/committer メールが許可リスト外のコミットを拒否し、社用/別 identity の混入を防止(`scripts/check_commit_identity.py`、`MONITOR_ALLOWED_EMAILS` 環境変数で拡張可)
 - **check-ai-traces**(commit + pre-push)— AI エージェントツールの痕跡(設定ディレクトリ・ファイル内容・コミットメタデータ)を検出し、リポジトリへの混入を防止。検出対象は `scripts/check_ai_traces.py` の `TOOLS`(データ駆動・編集可、`MONITOR_AI_TRACE_EXTRA` で追加、`.ai-trace-ignore` で除外)
 
-**ワークツリー全体＋全 git 履歴**をオンデマンドで監査:
+**git が管理するファイル＋全 git 履歴**をオンデマンドで監査(git に追加していないファイルは対象外。`README.md`・`README_ja.md`・`.pre-commit-config.yaml`・`scripts/check_ai_traces.py` と `.ai-trace-ignore` の指定は常に除外):
 
 ```sh
 python3 scripts/check_ai_traces.py --all   # exit 0 = 痕跡なし

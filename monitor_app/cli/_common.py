@@ -43,7 +43,10 @@ MISSING_CONFIG_HINT = (
     "--config で config.py の場所を指定してください"
 )
 #: ``--config`` の説明(config.py を使うコマンドで共通)。
-CONFIG_HELP = "設定ファイル(config.py)のパス。プロジェクトのフォルダも指定できる"
+CONFIG_HELP = (
+    "設定ファイル(config.py)のパス。プロジェクトのフォルダも指定できる"
+    " (そのフォルダの config.py と .env を読む。DB・CSV の相対パスは今のフォルダが基準)"
+)
 #: 要約に並べるファイル名・テーブル名の最大数。
 _MAX_LISTED = 12
 

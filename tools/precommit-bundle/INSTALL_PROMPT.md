@@ -28,11 +28,18 @@ push される前に検出・ブロックされる状態にすること。バン
 ## 手順
 1. **インストール実行**: `{{BUNDLE_PATH}}/install.sh .` を実行する。これは
    `scripts/` 配置 → `.pre-commit-config.yaml` 設置（既存は上書きせず `*.bundle` に退避）
-   → `pre-commit` を poetry の dev 依存へ → commit / pre-push フック有効化 → `--all` 監査、
-   までを行う。失敗したら原因を要約して停止する。
+   → 使う `pre-commit` の決定（`PATH` にあればそれ。無ければ poetry と `pyproject.toml` があるときだけ
+   poetry の dev 依存へ追加。どちらでもなければ停止し、`pre-commit` を自分では入れない）
+   → `pre-commit install --install-hooks` でフック有効化 → `pre-commit autoupdate` で gitleaks と
+   pre-commit-hooks の `rev:` を最新タグへ書き換え（既存の config も対象。失敗は無視される）
+   → `--all` 監査、までを行う。`--install-hooks` と `autoupdate` はネットワークを使う。入るフックは
+   対象の `.pre-commit-config.yaml` の `default_install_hook_types` に従う（バンドルの config なら
+   commit と pre-push）。失敗したら原因を要約して停止する。
 2. **既存 config のマージ**: `.pre-commit-config.yaml.bundle` が作られた場合は、既存 config に
    gitleaks・detect-private-key・check-added-large-files・check-merge-conflict と、local フック
    （`check-commit-identity` / `check-ai-traces` / `check-ai-traces-commits`）を統合し、`.bundle` を削除する。
+   既存 config に `default_install_hook_types: [pre-commit, pre-push]` が無ければ足し、`pre-commit install`
+   をもう一度実行する（このキーが無いと pre-push のフックが入らない）。
 3. **バージョン整合**: `.pre-commit-config.yaml` の `black` / `ruff` の `rev` を、このリポジトリが
    実際に使う black/ruff のバージョン（pyproject の dev 依存や CI）に**一致**させる。食い違いは
    ローカルと CI で整形結果がズレる原因になる。
@@ -52,8 +59,9 @@ push される前に検出・ブロックされる状態にすること。バン
      通ることを軽く確認し、**作った一時ファイル・テストコミットは必ず後始末**する。
 8. **安全**:
    - **commit / push はユーザーの明示的な許可を得てから**行う。勝手に push しない。
-   - 既存ファイル（特に既存 `.pre-commit-config.yaml`）を破壊しない。
-   - 変更内容（追加ファイル・pyproject の dev 依存追加・調整した設定）を要約して提示する。
+   - 既存ファイル（特に既存 `.pre-commit-config.yaml`）を破壊しない。`install.sh` は既存 config の
+     gitleaks / pre-commit-hooks の `rev:` を書き換えるため、その差分を確認して報告する。
+   - 変更内容（追加ファイル・poetry で追加した場合は pyproject の dev 依存・調整した設定）を要約して提示する。
 
 ## 完了条件（このチェックを満たすこと）
 - [ ] `.pre-commit-config.yaml` に gitleaks / detect-private-key / check-added-large-files /

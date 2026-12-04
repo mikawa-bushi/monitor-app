@@ -45,6 +45,14 @@ We are committed to providing a welcoming and inspiring community for all.
    ```bash
    uv run pre-commit install
    ```
+   This also installs a pre-push hook (`scripts/check_commit_identity.py`) that refuses the
+   push when a commit not yet on `origin` has an author or committer e-mail other than the
+   maintainer's, `noreply@github.com` or `*@users.noreply.github.com`. To push commits made
+   with your own address, set `MONITOR_ALLOWED_EMAILS` to it in the shell that runs
+   `git push` (several addresses separated by commas):
+   ```bash
+   export MONITOR_ALLOWED_EMAILS=you@example.com
+   ```
 4. **Run the tests** to make sure everything works:
    ```bash
    uv run pytest -q
@@ -116,8 +124,9 @@ uv run python scripts/verify.py --setup-browser   # install Chrome for the brows
 - Chrome is taken from `MONITOR_TEST_CHROME`, then from the `PATH` (Chrome, Chromium or
   chrome-headless-shell), then from `~/.cache/monitor-app/verify/` (or
   `$XDG_CACHE_HOME/monitor-app/verify/`). `--setup-browser` installs chrome-headless-shell
-  there with `npx` (Node.js 18+). On Linux it also extracts the missing libraries and a
-  Japanese font with `apt-get download`, without sudo.
+  there with `npx` (Node.js 18+). On Linux it also extracts `libasound2` and a Japanese
+  font with `apt-get download`, without sudo, when they are missing. For any other missing
+  library it prints the names to install with your package manager and exits with code 1.
 - A step that cannot run, such as the browser tests without Chrome, fails instead of
   being skipped. The exit code is 1 when a step fails, and the summary prints the folder
   with the log of each step.
@@ -227,9 +236,13 @@ the tests and the public behaviour above stay the same.
 - **Comments, docstrings, log messages and CLI messages are in Japanese**, in the style and
   density of the surrounding code. Internal ids such as `(#E8)` or `(PERF-06)` may appear
   in comments, but not in docstrings or `Field` descriptions that end up in the OpenAPI
-  document (users read those at `/docs`). Each id must be listed in
+  document (users read those at `/docs`). An id from the 2.4 work, such as `(PERF-06)` or
+  `(D3-01)`, must be listed in
   [docs/design/refactor_2_4_ids.md](https://github.com/mikawa-bushi/monitor-app/blob/main/docs/design/refactor_2_4_ids.md)
-  (`tests/test_internal_ids_documented.py` checks it); prefer writing the reason itself.
+  (`tests/test_internal_ids_documented.py` checks `monitor_app/` and `tests/`). Ids such as
+  `(#E8)` come from
+  [docs/design/improvement_review_2026-06.md](https://github.com/mikawa-bushi/monitor-app/blob/main/docs/design/improvement_review_2026-06.md)
+  and are not checked. Prefer writing the reason itself.
 - **Complexity**: ruff's C901 check fails functions above McCabe complexity 20. Split the
   function, or add `# noqa: C901 - <reason>` when one place is clearer.
 - **Moving code between modules**: re-export the moved names from the old module, and
@@ -259,10 +272,14 @@ the tests and the public behaviour above stay the same.
    ```bash
    git checkout -b feature/your-feature-name    # or fix/..., docs/...
    ```
-3. **Write commit messages in English.** CI (`code-quality-check.yml`) rejects commit
-   messages that contain Japanese, Chinese, Korean, Cyrillic or Arabic characters, or less
-   than 80 % ASCII. (Code comments stay Japanese.) Example: `Add retention to the readings preset`.
-4. **Push** to your fork and open a pull request against `main`. Describe what changed and
+3. **Write commit messages in English.** CI (`code-quality-check.yml`) checks the subject
+   line of each commit, not the body. It first removes URLs, file names, version numbers,
+   commit hashes, `#123` and `@name` from the subject. It then rejects the subject if the
+   rest contains Japanese, Chinese, Korean, Cyrillic or Arabic characters, or is less than
+   80 % ASCII. If fewer than 5 characters are left, the subject passes. (Code comments stay
+   Japanese.) Example: `Add retention to the readings preset`.
+4. **Push** to your fork (with `MONITOR_ALLOWED_EMAILS` set if your commits use your own
+   e-mail; see Setup) and open a pull request against `main`. Describe what changed and
    why, link the issue (`Closes #123`), and add screenshots for UI changes.
 
 CI runs on every pull request: lint (`uv lock --check`, black, ruff), the tests on the

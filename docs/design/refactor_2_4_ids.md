@@ -15,7 +15,7 @@
   [improvement_review_2026-06.md](improvement_review_2026-06.md) にあります。
 
 重要度は 致命的 / 高 / 中 / 低 の 4 段階です。「主な場所」のパスは `monitor_app/` からの
-相対パスです(`Dockerfile`・`docker/`・`.github/` などリポジトリ直下のものを除く)。
+相対パスです(`pyproject.toml`・`.github/` などリポジトリ直下のものを除く)。
 コメントに ID を新しく書くときは、ここに 1 行足してください(できればコメント自体に
 理由を書き、ID は補足にとどめます)。
 
@@ -69,7 +69,7 @@
 | ARCH-01 | 高 | 読み取りの API が一部のデータでアラートの状態を変え、通知が繰り返された | `services/alert_service.py`, `api/routers/views.py` |
 | ARCH-03 | 中 | 行の型変換が 3 か所にあり、取り込みのカーソルをデータとは別のトランザクションで保存していた(途中で落ちるとコネクタが止まる) | `services/rows.py`, `services/connectors.py`, `db/ingest_state.py` |
 | ARCH-06 | 低 | DB 層の整理(URL の接頭辞による読み取り専用の判定、上限の無い ViewCache、使われていないコードなど) | `services/view_cache.py`, `db/engine.py` |
-| DEPLOY-02 | 致命的 | イメージの起動コマンドが起動のたびに CSV で置き換え、画面・API・フォームで入力した行を消した | `Dockerfile`, `docker/entrypoint.sh` |
+| DEPLOY-02 | 致命的 | イメージの起動コマンドが起動のたびに CSV で置き換え、画面・API・フォームで入力した行を消した | `Dockerfile`, `docker/entrypoint.sh`(どちらも 2.6.0 で削除) |
 | DEPLOY-05 | 高 | SSE の接続があると停止が終わらなかった(uvicorn 0.47 未満) | `pyproject.toml`(uvicorn の下限) |
 | DEPLOY-13 | 中 | 運用を始めた後に `config.py` に列を足すと、API が黙って壊れた(表定義のずれの点検も移行も無かった) | `db/schema.py`, `api/errors.py`, `cli/maintenance.py` |
 | FE-03 | 高 | 表の描き直しが大きなデータに耐えなかった(更新のたびに表全体を作り直し、常に全行を取得) | `web/static/js/app.js` |
@@ -81,8 +81,8 @@
 
 | ID | 重要度 | 内容 | 主な場所 |
 |---|---|---|---|
-| D1-02 | 低 | sdist に `tests/` はあるが `docker/` が無く、sdist からテストを実行すると失敗した | `pyproject.toml`(`[tool.hatch]`) |
-| D1-04 | 低 | 生成した `compose.yaml` でイメージのタグしか変えられず、自分でビルドしたイメージを使えなかった | `scaffold/deploy/compose.yaml` |
+| D1-02 | 低 | sdist に `tests/` はあるが `docker/` が無く、sdist からテストを実行すると失敗した(`docker/` は 2.6.0 で削除) | `pyproject.toml`(`[tool.hatch]`) |
+| D1-04 | 低 | 生成した `compose.yaml` でイメージのタグしか変えられず、自分でビルドしたイメージを使えなかった | `scaffold/deploy/compose.yaml`(2.6.0 で削除) |
 
 ### D2 — 性能(v2.3.1 との比較)
 
@@ -140,7 +140,7 @@
 | D6-01 | 中 | `MONITOR_API_KEY` が空のとき、キーなしの要求は 401 なのに、誰でも作れる固定のセッション Cookie で書き込めた(起動時の警告も無かった) | `settings/runtime.py`, `api/deps.py` |
 | D6-02 | 中 | メールの通知が SMTP サーバーの証明書を確かめず(STARTTLS・SMTPS)、中間者に SMTP のパスワードを盗まれ得た | `services/notifiers/email.py` |
 | D6-03 | 中 | Host ヘッダを確かめないため、このパソコンだけで待ち受けるキーなしの既定(runserver・serve)が DNS リバインディングで読み書きされ得た | `security.py`, `web/serving.py`, `cli/server.py` |
-| D6-04 | 中 | rootful Docker で `/project` が root の所有のとき(`-v` の無いパスを Docker が作った場合も)、アプリが uid 0 と既定の権限のまま動いた | `docker/entrypoint.sh` |
+| D6-04 | 中 | rootful Docker で `/project` が root の所有のとき(`-v` の無いパスを Docker が作った場合も)、アプリが uid 0 と既定の権限のまま動いた | `docker/entrypoint.sh`(2.6.0 で削除) |
 | D6-06 | 中 | Windows の起動時のタスクが、プロジェクトのフォルダのコード(`start-monitor.bat`・`config.py`・作業フォルダから読まれるモジュール)を SYSTEM で実行した | `scaffold/deploy/install-task.ps1`, `scaffold/deploy/start-monitor.bat` |
 | D6-07 | 中 | ASCII 以外の API キーや `X-API-Key` ヘッダで比較が例外になり 500 を返した(日本語のキーでは書き込みもログインもできなかった) | `api/deps.py`, `security.py`, `checks.py`, `main.py` |
 | D6-10 | 低 | CSV・xlsx のエクスポートが、`=` などで始まる文字列を表計算ソフトの数式としてそのまま書き出した | `security.py`, `api/routers/views.py` |
@@ -149,7 +149,7 @@
 | D6-13 | 低 | ログインの Cookie が API キーの固定の HMAC で、期限も失効も無く、ログアウトはブラウザ側だけだった | `api/deps.py`, `api/routers/auth.py` |
 | D6-14 | 低 | 依存の下限 `jinja2>=3.1` が既知の脆弱性のある版を許していた | `pyproject.toml` |
 | D6-15 | 低 | リリースのワークフローの供給網の対策の不足(actions を書き換えられるタグで指定、チェックアウトの認証情報を保持) | `.github/workflows/` |
-| D6-16 | 低 | エントリポイントの堅牢化の抜け(差し替えたシンボリックリンクを chown が辿る、`setpriv` に `--no-new-privs` が無い、イメージに setuid の実行ファイルが残る) | `docker/entrypoint.sh`, `Dockerfile` |
+| D6-16 | 低 | エントリポイントの堅牢化の抜け(差し替えたシンボリックリンクを chown が辿る、`setpriv` に `--no-new-privs` が無い、イメージに setuid の実行ファイルが残る) | `docker/entrypoint.sh`, `Dockerfile`(どちらも 2.6.0 で削除) |
 | D6-17 | 低 | 簡単に公開すると安全でない既定: 配備用の API キーを生成しない、例の `change-me` を黙って受け付ける | `deploy.py`, `cli/deploy.py`, `security.py`, `checks.py`, `main.py` |
 
 ### D7 — 保守性
