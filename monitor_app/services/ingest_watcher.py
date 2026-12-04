@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 
 from .connectors import SourceReadError
-from .csv_tail import TailState
+from .csv_tail import TailState, tail_key
 from .importer import CsvImporter
 from .periodic import PeriodicTask
 
@@ -185,18 +185,13 @@ class IngestWatcher(PeriodicTask):
             return self.importer.init_tail(table_name, path), False
         return start(table_name, path)
 
-    def _new_tail(self, table_name: str) -> TailState:
-        """先頭から読む読み取り位置(保存先のキーつき)。"""
-        key = getattr(self.importer, "tail_key", None)
-        return TailState(key=key(table_name) if key is not None else None)
-
     def _import_changed(self, table_name: str) -> bool:
         """変更された 1 つの CSV を取り込む。keep に応じて追記/置換。行が変われば True。"""
         path = self.csv_dir / f"{table_name}.csv"
         if self.keep:
             state = self._tails.get(table_name)
             if state is None:
-                state = self._tails[table_name] = self._new_tail(table_name)
+                state = self._tails[table_name] = TailState(key=tail_key(table_name))
             inserted = self.importer.tail_append(table_name, path, state)
             self._row_counts[table_name] = state.records
             return inserted > 0
@@ -308,7 +303,7 @@ class IngestWatcher(PeriodicTask):
                 state, _resumed = self._start_tail(table_name, path)
                 counts[table_name] = None
             else:
-                state = self._new_tail(table_name)
+                state = TailState(key=tail_key(table_name))
                 counts[table_name] = importer.tail_append(table_name, path, state)
             self._tails[table_name] = state
             self._row_counts[table_name] = state.records

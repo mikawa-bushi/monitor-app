@@ -42,7 +42,6 @@ from sqlalchemy import (
     bindparam,
     delete,
     insert,
-    inspect,
     or_,
     select,
     update,
@@ -85,6 +84,7 @@ from .csv_reading import (
 from .csv_tail import (
     _TAIL_BLOCK,
     _WINDOW,
+    TailCursors,
     TailState,
     _BadRow,
     _complete_prefix,
@@ -95,7 +95,7 @@ from .csv_tail import (
     _whole_lines,
     parse_tail_cursor,
     restore_windows,
-    tail_cursor,
+    tail_key,
 )
 from .rows import HeaderPlan, normalize_name
 from .value_limits import ValueLimits, reflected_limits
@@ -104,9 +104,6 @@ logger = logging.getLogger("monitor_app.importer")
 
 #: 取り込みモード(:meth:`CsvImporter.import_all` の ``mode``)。
 IMPORT_MODES = ("replace", "append", "if-empty")
-
-#: 追記監視の読み取り位置を保存する ``_ingest_state`` のキーの接頭辞。
-TAIL_KEY_PREFIX = "csv:"
 
 
 def duplicates_message(name: str, count: int) -> str:
@@ -278,7 +275,7 @@ class CsvImporter:
         self.on_change = on_change
         #: テーブル → DB の列の制限(DB の列の型から 1 度だけ作る)。
         self._limits: dict[str, ValueLimits | None] = {}
-        self._tail_store = None
+        self._cursors = TailCursors(db)
 
     # ------------------------------------------------------------------
     # 一括取り込み
@@ -479,10 +476,6 @@ class CsvImporter:
     # ------------------------------------------------------------------
     # 追記監視(バイト位置から完全な行だけを読む — PERF-05, PERF-06)
     # ------------------------------------------------------------------
-    def tail_key(self, table_name: str) -> str:
-        """追記監視の読み取り位置を保存する ``_ingest_state`` のキー。"""
-        return TAIL_KEY_PREFIX + table_name
-
     def init_tail(self, table_name: str, csv_path: Path) -> TailState:
         """追記監視の開始時の読み取り位置(取り込み済みとみなす位置)を作る。
 
@@ -562,13 +555,12 @@ class CsvImporter:
         (:meth:`init_tail`)。
         """
         path = Path(csv_path)
-        key = self.tail_key(table_name)
         state = self.resume_tail(table_name, path)
         if state is not None:
             return state, True
         state = self.init_tail(table_name, path)
-        state.key = key
-        self.save_tail(state)
+        state.key = tail_key(table_name)
+        self._cursors.save(state)
         return state, False
 
     def resume_tail(self, table_name: str, csv_path: Path) -> TailState | None:
@@ -577,9 +569,9 @@ class CsvImporter:
         ファイルがその位置までに変わっていれば、先頭から読み直す状態を返す。
         """
         path = Path(csv_path)
-        key = self.tail_key(table_name)
+        key = tail_key(table_name)
         try:
-            raw = self._state_store().get(key)
+            raw = self._cursors.load(table_name)
         except DBAPIError as exc:
             logger.warning("%s: 保存した読み取り位置を読めません: %s", path.name, exc)
             return None
@@ -620,36 +612,6 @@ class CsvImporter:
         )
         return state
 
-    def save_tail(self, state: TailState, *, conn=None) -> None:
-        """読み取り位置を ``_ingest_state`` に保存する(``state.key`` が無ければ何もしない)。"""
-        if state.key is not None:
-            self._state_store().set(state.key, tail_cursor(state), conn=conn)
-
-    def _state_store(self):
-        if self._tail_store is None:
-            from ..db.ingest_state import IngestStateStore
-
-            store = IngestStateStore(self.db)
-            store.create()
-            self._tail_store = store
-        return self._tail_store
-
-    def _forget_tails(self, conn, tables: Sequence[str]) -> None:
-        """全体の取り込みで書き込んだテーブルの、保存した読み取り位置を消す。
-
-        追記監視が古い位置の続きから読むと、取り込んだばかりの行をもう一度入れてしまう
-        (主キーの無い CSV では重複する)。消すと監視は今のファイル末尾から読む。
-        """
-        if not tables:
-            return
-        from ..db.ingest_state import IngestStateStore
-
-        if not inspect(conn).has_table("_ingest_state"):
-            return
-        store = self._tail_store or IngestStateStore(self.db)
-        for name in tables:
-            store.delete(self.tail_key(name), conn=conn)
-
     def tail_append(  # noqa: C901 - 追記・差し替え・文字コードの分岐を 1 か所で追うため
         self, table_name: str, csv_path: Path, state: TailState
     ) -> int:
@@ -667,7 +629,7 @@ class CsvImporter:
         """
         path = Path(csv_path)
         if state.key is not None:
-            self._state_store()  # 保存先の表は取り込みのトランザクションの前に作る
+            self._cursors.create()  # 保存先の表は取り込みのトランザクションの前に作る
         if state.full_read or not self._tailable():
             state.full_read = True
             inserted, total = self.append_since(
@@ -676,7 +638,7 @@ class CsvImporter:
             changed = total != state.records
             state.records = total
             if changed:
-                self.save_tail(state)
+                self._cursors.save(state)
             return inserted
         try:
             st = os.stat(path)
@@ -744,7 +706,7 @@ class CsvImporter:
                         break
                 work.records = stats.line - 1
                 if work.key is not None and work.offset != state.offset:
-                    self.save_tail(work, conn=conn)
+                    self._cursors.save(work, conn)
         state.__dict__.update(work.__dict__)
         for w in _row_warnings(path, stats):
             logger.warning("%s", w)
@@ -821,7 +783,7 @@ class CsvImporter:
                     raise _NoValidRows(src)
                 src.wrote = mode == "replace" or src.result.inserted > 0
                 changed = changed or inserted > 0 or mode == "replace"
-            self._forget_tails(conn, [s.table for s in active if s.wrote])
+            self._cursors.forget(conn, [s.table for s in active if s.wrote])
         return changed
 
     def _write_staged(
@@ -878,7 +840,7 @@ class CsvImporter:
                             )
                         )
                         src.wrote = True
-                    self._forget_tails(conn, [s.table for s in replaced])
+                    self._cursors.forget(conn, [s.table for s in replaced])
             finally:
                 _drop_stages(conn, stages.values())
         return bool(replaced)

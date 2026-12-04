@@ -14,9 +14,15 @@ import io
 import json
 import re
 import zlib
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from sqlalchemy import inspect
+from sqlalchemy.engine import Connection
+
+from ..db.engine import Database
+from ..db.ingest_state import IngestStateStore
 from .rows import HeaderPlan
 
 #: 追記監視が 1 回に読むバイト数(大きなファイルでもメモリを一定に保つ)。
@@ -26,6 +32,8 @@ _WINDOW = 4096
 _EOL = re.compile(rb"\r\n|\r|\n")
 #: 引用符の中で行が終わっているか(書きかけの行か)を確かめるための番兵の行。
 _SENTINEL = "\uffff\n"
+#: 追記監視の読み取り位置を保存する ``_ingest_state`` のキーの接頭辞。
+TAIL_KEY_PREFIX = "csv:"
 
 
 @dataclass
@@ -275,3 +283,48 @@ def restore_windows(
         else:
             state.tail = window
     return None
+
+
+def tail_key(table_name: str) -> str:
+    """追記監視の読み取り位置を保存する ``_ingest_state`` のキー。"""
+    return TAIL_KEY_PREFIX + table_name
+
+
+class TailCursors:
+    """追記監視の読み取り位置(``_ingest_state`` の ``csv:<テーブル>`` の行)。
+
+    この行を読み書き・削除するのはこのクラスだけ。保存先の表は最初に読み書きするときに作る。
+    """
+
+    def __init__(self, db: Database) -> None:
+        self.db = db
+        self._store: IngestStateStore | None = None
+
+    def create(self) -> IngestStateStore:
+        """保存先の表を(無ければ)作る。取り込みのトランザクションの前に呼ぶ。"""
+        if self._store is None:
+            store = IngestStateStore(self.db)
+            store.create()
+            self._store = store
+        return self._store
+
+    def load(self, table_name: str) -> str | None:
+        """保存した読み取り位置(:func:`tail_cursor` の文字列。無ければ None)。"""
+        return self.create().get(tail_key(table_name))
+
+    def save(self, state: TailState, conn: Connection | None = None) -> None:
+        """読み取り位置を保存する(``state.key`` が無ければ何もしない)。"""
+        if state.key is not None:
+            self.create().set(state.key, tail_cursor(state), conn=conn)
+
+    def forget(self, conn: Connection, tables: Sequence[str]) -> None:
+        """全体の取り込みで書き込んだテーブルの、保存した読み取り位置を消す。
+
+        追記監視が古い位置の続きから読むと、取り込んだばかりの行をもう一度入れてしまう
+        (主キーの無い CSV では重複する)。消すと監視は今のファイル末尾から読む。
+        """
+        if not tables or not inspect(conn).has_table("_ingest_state"):
+            return
+        store = self._store or IngestStateStore(self.db)
+        for name in tables:
+            store.delete(tail_key(name), conn=conn)
