@@ -9,7 +9,7 @@
 - procdiag プリセット(`findings_json` を指定したとき)で取り込んだ診断所見の検知開始(`start_ts`)と検知終了(`end_ts`)がどの所見でも空だったのを、findings JSON の `detected_at` の 2 つの時刻(epoch 秒)が入るようにした。診断所見のビューは、同じ深刻度の所見を検知開始の新しい順に並べる。プリセットの `mapping` が、この 2 列だけ逆向き(ソースのキー → 列名)に書かれていた。取り込み済みの所見には、procdiag が findings JSON を書き直した次の取り込みで時刻が入る
 - サーバーの起動時(`runserver`・`serve`・`demo`・`uvicorn monitor_app.main:app_factory --factory`)に、環境変数と読み込んだ `.env` にある、設定として読まれない `MONITOR_*`(`MONITOR_API_KYE` のような綴りの誤り)を、`monitor-app check` と同じ文と候補でログに警告する(これまでは `check` だけが知らせ、起動時は黙って無視していた)。警告だけで、起動は止めない。`demo` は `.env` を読まないため、環境変数だけを見る
 - `monitor-app check` と起動時の警告は、このリポジトリの git フック(`scripts/check_commit_identity.py`・`scripts/check_ai_traces.py`)が読む `MONITOR_ALLOWED_EMAILS`・`MONITOR_AI_TRACE_EXTRA` を「monitor-app の設定ではありません」と知らせない(これまでは開発の手順どおりに export すると `check` が警告し、`check --strict` が失敗した)
-- `monitor-app check` は、ほかのコマンド(`runserver`・`import-csv`・`migrate`)が止まる接続 URL を、同じ文と案内のエラーにする(終了コード 1)。`postgres://` には `postgresql+psycopg://`(psycopg が無ければ `postgresql+pg8000://`)への書き換えを、`mysql://` のように同梱していないドライバを使う URL には同梱のドライバを案内する(これまでは「データベースの表定義を読めない」警告だけで `✅ OK`、終了コード 0 だった。ドライバ名を誤った SQLite の URL は、DB のファイルがまだ無いと警告も出なかった)。パスワードの `@` をエンコードしていない URL などの解釈できない URL も、ほかのコマンドと同じ文と案内にした(これまでの案内は、psycopg が無くても `postgresql+psycopg://` を勧めていた)
+- `monitor-app check` は、ほかのコマンド(`runserver`・`import-csv`)が止まる接続 URL を、同じ文と案内のエラーにする(終了コード 1)。`postgres://` には `postgresql+psycopg://`(psycopg が無ければ `postgresql+pg8000://`)への書き換えを、`mysql://` のように同梱していないドライバを使う URL には同梱のドライバを案内する(これまでは「データベースの表定義を読めない」警告だけで `✅ OK`、終了コード 0 だった。ドライバ名を誤った SQLite の URL は、DB のファイルがまだ無いと警告も出なかった)。パスワードの `@` をエンコードしていない URL などの解釈できない URL も、ほかのコマンドと同じ文と案内にした(これまでの案内は、psycopg が無くても `postgresql+psycopg://` を勧めていた)
 
 ## [2.6.0] - 2026-11-15
 
