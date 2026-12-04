@@ -32,6 +32,19 @@ _LOG_LEVEL_ALIASES = ("warn", "fatal", "notset")
 EXTRA_ENV_KEYS = frozenset({"MONITOR_CONFIG_PATH", "MONITOR_DEBUG"})
 #: この接頭辞で始まる変数は未知として扱わない(テスト用の DB 接続先など)。
 EXTRA_ENV_PREFIXES = ("MONITOR_TEST_",)
+#: monitor-app は読まないが、このリポジトリの git フック(.pre-commit-config.yaml)が読む
+#: 変数。開発の手順(README)でシェルに export するため、未知として扱わない。ただし
+#: 設定の綴りの誤りに見える名前(正しい変数名の候補がある名前)は知らせる。
+#: - MONITOR_ALLOWED_EMAILS … scripts/check_commit_identity.py が許可するメールアドレス
+#: - MONITOR_AI_TRACE_EXTRA … scripts/check_ai_traces.py が追加で探すツールの名前
+GIT_HOOK_ENV_KEYS = frozenset({"MONITOR_ALLOWED_EMAILS", "MONITOR_AI_TRACE_EXTRA"})
+#: 認証に関わる設定(変数名 → AppSettings のフィールド名)。綴りを誤ると認証が無効の
+#: まま起動するため、check はエラーとして扱う。
+_AUTH_ENV_KEYS = {
+    "MONITOR_API_KEY": "api_key",
+    "MONITOR_PROTECT_READS": "protect_reads",
+    "MONITOR_ADMIN_KEY": "admin_key",
+}
 #: ``MONITOR_`` で始まらないキーを「綴りの誤り」とみなす類似度(.env のみ対象)。
 _NEAR_MISS_CUTOFF = 0.85
 #: 未知の ``MONITOR_*`` の綴りの誤りとみなす類似度。共通の接頭辞 ``MONITOR_`` を除いた
@@ -346,6 +359,7 @@ def find_unknown_env_keys(
             upper.startswith(prefix)
             and upper not in known
             and not upper.startswith(EXTRA_ENV_PREFIXES)
+            and (upper not in GIT_HOOK_ENV_KEYS or suggest(key) is not None)
         )
 
     environ = os.environ if environ is None else environ
@@ -365,6 +379,43 @@ def find_unknown_env_keys(
                 if near:
                     found.append(UnknownEnvKey(key, str(path), near[0]))
     return found
+
+
+class UnknownEnvProblem(NamedTuple):
+    """未知の ``MONITOR_*`` 1 件の説明(``check`` の問題・起動時の警告に使う)。"""
+
+    message: str
+    hint: str
+    #: 認証の設定(MONITOR_API_KEY など)の綴りの誤りで、その設定が効いていない
+    #: (``check`` はエラーにする)。
+    auth_unset: bool
+
+
+def unknown_env_problems(
+    settings: AppSettings, env_files: Iterable[str | os.PathLike] | None = None
+) -> list[UnknownEnvProblem]:
+    """:func:`find_unknown_env_keys` が見つけた変数を、利用者に見せる文にする。
+
+    ``settings`` は実際に使う実行時設定、``env_files`` はそれを読んだ .env(既定:
+    作業フォルダの .env)。認証の設定の綴りを誤っていても、正しい名前でも設定して
+    あれば認証は効いているため、``settings`` の値で見分ける。
+    """
+    problems: list[UnknownEnvProblem] = []
+    for found in find_unknown_env_keys(env_files=env_files):
+        field = _AUTH_ENV_KEYS.get(found.suggestion or "")
+        auth_unset = field is not None and not getattr(settings, field)
+        # 「環境変数の MONITOR_X」・「/path/.env の MONITOR_X」(ファイルのパスの後だけ空ける)
+        place = found.source if found.source == "環境変数" else f"{found.source} "
+        message = f"{place}の {found.key} は monitor-app の設定ではありません"
+        if auth_unset:
+            message += "(このままでは認証が有効になりません)"
+        hint = (
+            f"{found.suggestion} の誤りではありませんか?"
+            if found.suggestion
+            else "設定の一覧は .env.example を参照してください"
+        )
+        problems.append(UnknownEnvProblem(message, hint, auth_unset))
+    return problems
 
 
 # ---------------------------------------------------------------------------
@@ -458,4 +509,97 @@ def settings_error_message(exc: BaseException) -> str | None:
             f"実行時設定(環境変数・.env)の値を読み取れません: {_env_name(field)}"
             f"{_list_hint(field)}"
         )
+    return None
+
+
+# ---------------------------------------------------------------------------
+# 接続 URL(MONITOR_DATABASE_URL)の誤りの短い説明
+# ---------------------------------------------------------------------------
+#: DB ドライバのモジュール名(この import に失敗したら URL のドライバ指定を案内する)。
+_DB_DRIVER_MODULES = frozenset(
+    {
+        "MySQLdb",
+        "pymysql",
+        "mysql",  # mysql.connector
+        "mariadb",
+        "psycopg2",
+        "psycopg",
+        "pg8000",
+        "asyncpg",
+        "aiomysql",
+        "aiosqlite",
+        "pyodbc",
+        "oracledb",
+        "cx_Oracle",
+    }
+)
+#: 接続 URL の例(psycopg があるときの案内に表示する)。
+_DB_URL_EXAMPLES = (
+    "sqlite:///instances/database.db、"
+    "postgresql+psycopg://ユーザー:パスワード@ホスト:5432/DB名、"
+    "mysql+pymysql://ユーザー:パスワード@ホスト:3306/DB名"
+)
+#: 接続 URL の書き方の案内(psycopg(monitor-app[postgres])があるとき)。
+_DB_URL_HINT = (
+    f"MONITOR_DATABASE_URL は {_DB_URL_EXAMPLES} の形で指定してください"
+    "(postgres:// で始まる接続文字列は postgresql+psycopg:// に書き換えます。"
+    "パスワードの @ : / などの記号は @ → %40 のように URL エンコードします)"
+)
+#: psycopg(monitor-app[postgres])が無いときの接続 URL の案内(同梱の pg8000 を使う)。
+_DB_URL_HINT_PG8000 = (
+    "MONITOR_DATABASE_URL は sqlite:///instances/database.db、"
+    "postgresql+pg8000://ユーザー:パスワード@ホスト:5432/DB名、"
+    "mysql+pymysql://ユーザー:パスワード@ホスト:3306/DB名 の形で指定してください"
+    "(postgres:// で始まる接続文字列は postgresql+pg8000://(同梱のドライバ)に"
+    "書き換えます。postgresql+psycopg:// を使うには "
+    'pip install "monitor-app[postgres]" が必要です。'
+    "パスワードの @ : / などの記号は @ → %40 のように URL エンコードします)"
+)
+
+
+def _db_url_hint() -> str:
+    """接続 URL の書き方の案内。PostgreSQL の例は、使えるドライバに合わせる。"""
+    import importlib.util
+
+    if importlib.util.find_spec("psycopg") is not None:
+        return _DB_URL_HINT
+    return _DB_URL_HINT_PG8000
+
+
+#: URL に書いたドライバが入っていないときの案内(同梱のドライバを勧める)。
+_DB_DRIVER_HINT = (
+    "同梱のドライバを URL に書いてください: MySQL は mysql+pymysql://、"
+    "PostgreSQL は postgresql+pg8000:// か postgresql+psycopg://"
+    '(pip install "monitor-app[postgres]" が必要)'
+)
+
+
+def _is_db_driver_module(name: str | None) -> bool:
+    return bool(name) and name.split(".")[0] in _DB_DRIVER_MODULES
+
+
+def database_url_error(exc: BaseException) -> tuple[str, str] | None:
+    """接続 URL の誤りでエンジンを作れない例外を、(メッセージ, ヒント) にする。
+
+    SQLAlchemy の知らない種類(``postgres://`` など)・入っていないドライバ・解釈できない
+    URL。CLI のエラーの表示と ``monitor-app check`` が同じ説明を使う。メッセージに URL
+    (パスワードを含み得る)は入れない。対象外の例外なら None。
+    """
+    if isinstance(exc, ModuleNotFoundError) and _is_db_driver_module(exc.name):
+        # 例: mysql:// は同梱していない mysqlclient(MySQLdb)を使う。
+        return (
+            f"データベースのドライバ {exc.name} がインストールされていません",
+            _DB_DRIVER_HINT,
+        )
+    from sqlalchemy.exc import ArgumentError, NoSuchModuleError
+
+    if isinstance(exc, NoSuchModuleError):
+        # 例: postgres://(Heroku などの接続文字列)は SQLAlchemy の名前ではない。
+        return (
+            f"MONITOR_DATABASE_URL のデータベースの種類を読み取れません: {exc}",
+            _db_url_hint(),
+        )
+    if isinstance(exc, ArgumentError) and "URL" in str(exc):
+        # SQLAlchemy 2.0 の文言は URL(パスワードを含む)をそのまま含むため表示しない。
+        return "MONITOR_DATABASE_URL の形式が正しくありません", _db_url_hint()
     return None

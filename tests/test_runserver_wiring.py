@@ -1,5 +1,5 @@
 """``runserver`` の起動まわり(uvicorn はモック): uvicorn への引数、起動時のログ、
-公開範囲に応じた警告と案内。
+公開範囲に応じた警告と案内、設定として読まれない ``MONITOR_*`` の警告。
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ import pytest
 from typer.testing import CliRunner
 
 import monitor_app
+from monitor_app import main as main_mod
 from monitor_app.cli import app
 from monitor_app.cli import server as server_mod
 from monitor_app.cli._common import stop_signals
@@ -146,6 +147,120 @@ def test_container_hint_replaces_lan_urls(project, runner, calls, monkeypatch):
 def test_root_path_is_mentioned(project, runner, calls):
     result = _run(runner, env={"MONITOR_ROOT_PATH": "/monitor/"})
     assert "公開パス /monitor" in result.output
+
+
+# ---------------------------------------------------------------------------
+# 設定として読まれない MONITOR_*(綴りの誤り)の警告
+# ---------------------------------------------------------------------------
+#: 未知の MONITOR_* の警告に必ず含まれる文(check が報告する問題と同じ文)。
+UNKNOWN_ENV = "は monitor-app の設定ではありません"
+
+
+@pytest.fixture
+def started(monkeypatch) -> list:
+    """uvicorn.run の代わり: uvicorn と同じく、アプリファクトリを呼んでアプリを作る。"""
+    apps: list = []
+
+    def start(target, **kw):
+        assert target == "monitor_app.main:app_factory" and kw["factory"] is True
+        application = main_mod.app_factory()
+        application.state.services.close()
+        apps.append(application)
+
+    monkeypatch.setattr("uvicorn.run", start)
+    return apps
+
+
+def _unknown_env_lines(output: str) -> list[str]:
+    return [line for line in output.splitlines() if UNKNOWN_ENV in line]
+
+
+def test_a_misspelt_name_in_dotenv_is_warned_once_and_the_server_starts(
+    project, runner, started
+):
+    (project / ".env").write_text("MONITOR_API_KYE=x\n", encoding="utf-8")
+    result = _run(runner)
+    assert len(started) == 1  # 警告であって、起動は止めない
+    (line,) = _unknown_env_lines(result.output)
+    assert " WARNING " in line
+    assert (
+        ".env の MONITOR_API_KYE は monitor-app の設定ではありません"
+        "(このままでは認証が有効になりません)。MONITOR_API_KEY の誤りではありませんか?"
+    ) in line
+
+
+def test_the_startup_warning_has_the_wording_and_suggestion_of_check(
+    project, runner, started
+):
+    (project / ".env").write_text("MONITOR_PROTECT_READ=true\n", encoding="utf-8")
+    checked = runner.invoke(app, ["check"]).stdout.splitlines()
+    index = next(i for i, line in enumerate(checked) if UNKNOWN_ENV in line)
+    message = checked[index].removeprefix("  - ")
+    hint = checked[index + 1].removeprefix("    ヒント: ")
+    (line,) = _unknown_env_lines(_run(runner).output)
+    assert line.endswith(f"{message}。{hint}")
+
+
+def test_an_unknown_environment_variable_is_warned_too(project, runner, started):
+    result = _run(runner, env={"MONITOR_NAME": "line-3"})
+    (line,) = _unknown_env_lines(result.output)
+    assert (
+        "環境変数の MONITOR_NAME は monitor-app の設定ではありません。"
+        "設定の一覧は .env.example を参照してください"
+    ) in line
+
+
+def test_a_misspelt_auth_name_beside_the_real_one_does_not_claim_auth_is_off(
+    project, runner, started
+):
+    (project / ".env").write_text(
+        f"MONITOR_API_KEY={'k' * 32}\nMONITOR_API_KYE=old\n", encoding="utf-8"
+    )
+    (line,) = _unknown_env_lines(_run(runner).output)
+    assert (
+        "MONITOR_API_KYE は monitor-app の設定ではありません。"
+        "MONITOR_API_KEY の誤りではありませんか?"
+    ) in line
+
+
+def test_known_names_start_without_the_warning(project, runner, started):
+    # runserver がアプリへ渡す MONITOR_CONFIG_PATH・MONITOR_HOST も未知ではない
+    (project / ".env").write_text("MONITOR_PORT=9990\n", encoding="utf-8")
+    result = _run(runner, "--host", "127.0.0.1", env={"MONITOR_LOG_LEVEL": "INFO"})
+    assert len(started) == 1
+    assert _unknown_env_lines(result.output) == []
+
+
+def test_the_git_hook_variables_of_this_repository_are_not_warned(
+    project, runner, started
+):
+    env = {"MONITOR_ALLOWED_EMAILS": "a@example.com", "MONITOR_AI_TRACE_EXTRA": "x"}
+    assert _unknown_env_lines(_run(runner, env=env).output) == []
+
+
+def test_uvicorn_started_directly_with_the_factory_warns_too(
+    project, monkeypatch, capsys
+):
+    """``MONITOR_CONFIG_PATH=config.py uvicorn monitor_app.main:app_factory --factory``"""
+    (project / ".env").write_text("MONITOR_API_KYE=x\n", encoding="utf-8")
+    monkeypatch.setenv("MONITOR_CONFIG_PATH", "config.py")
+    main_mod.app_factory().state.services.close()
+    (line,) = _unknown_env_lines(capsys.readouterr().err)
+    assert "MONITOR_API_KEY の誤りではありませんか?" in line
+
+
+def test_the_dotenv_beside_a_config_py_outside_the_working_folder_is_covered(
+    project, tmp_path, monkeypatch, capsys
+):
+    (project / ".env").write_text("MONITOR_LOGLEVEL=debug\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("MONITOR_CONFIG_PATH", str(project / "config.py"))
+    main_mod.app_factory().state.services.close()
+    (line,) = _unknown_env_lines(capsys.readouterr().err)
+    assert (
+        f"{project / '.env'} の MONITOR_LOGLEVEL は monitor-app の設定ではありません。"
+        "MONITOR_LOG_LEVEL の誤りではありませんか?"
+    ) in line
 
 
 # ---------------------------------------------------------------------------

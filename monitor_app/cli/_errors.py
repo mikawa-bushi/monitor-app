@@ -24,7 +24,17 @@ import typer
 from typer.core import TyperGroup
 
 from ..settings.loader import ConfigError
-from ..settings.runtime import settings_error_message
+from ..settings.runtime import (  # noqa: F401 - _DB_* などは従来の import 先(cli._common)のため
+    _DB_DRIVER_HINT,
+    _DB_DRIVER_MODULES,
+    _DB_URL_EXAMPLES,
+    _DB_URL_HINT,
+    _DB_URL_HINT_PG8000,
+    _db_url_hint,
+    _is_db_driver_module,
+    database_url_error,
+    settings_error_message,
+)
 from ._signals import StopRequested, stop_signals
 
 __all__ = [
@@ -198,72 +208,6 @@ def _db_hint(
     )
 
 
-#: DB ドライバのモジュール名(この import に失敗したら URL のドライバ指定を案内する)。
-_DB_DRIVER_MODULES = frozenset(
-    {
-        "MySQLdb",
-        "pymysql",
-        "mysql",  # mysql.connector
-        "mariadb",
-        "psycopg2",
-        "psycopg",
-        "pg8000",
-        "asyncpg",
-        "aiomysql",
-        "aiosqlite",
-        "pyodbc",
-        "oracledb",
-        "cx_Oracle",
-    }
-)
-
-
-_DB_URL_EXAMPLES = (
-    "sqlite:///instances/database.db、"
-    "postgresql+psycopg://ユーザー:パスワード@ホスト:5432/DB名、"
-    "mysql+pymysql://ユーザー:パスワード@ホスト:3306/DB名"
-)
-
-
-_DB_URL_HINT = (
-    f"MONITOR_DATABASE_URL は {_DB_URL_EXAMPLES} の形で指定してください"
-    "(postgres:// で始まる接続文字列は postgresql+psycopg:// に書き換えます。"
-    "パスワードの @ : / などの記号は @ → %40 のように URL エンコードします)"
-)
-
-
-#: psycopg(monitor-app[postgres])が無いときの接続 URL の案内(同梱の pg8000 を使う)。
-_DB_URL_HINT_PG8000 = (
-    "MONITOR_DATABASE_URL は sqlite:///instances/database.db、"
-    "postgresql+pg8000://ユーザー:パスワード@ホスト:5432/DB名、"
-    "mysql+pymysql://ユーザー:パスワード@ホスト:3306/DB名 の形で指定してください"
-    "(postgres:// で始まる接続文字列は postgresql+pg8000://(同梱のドライバ)に"
-    "書き換えます。postgresql+psycopg:// を使うには "
-    'pip install "monitor-app[postgres]" が必要です。'
-    "パスワードの @ : / などの記号は @ → %40 のように URL エンコードします)"
-)
-
-
-def _db_url_hint() -> str:
-    """接続 URL の書き方の案内。PostgreSQL の例は、使えるドライバに合わせる。"""
-    import importlib.util
-
-    if importlib.util.find_spec("psycopg") is not None:
-        return _DB_URL_HINT
-    return _DB_URL_HINT_PG8000
-
-
-_DB_DRIVER_HINT = (
-    "同梱のドライバを URL に書いてください: MySQL は mysql+pymysql://、"
-    "PostgreSQL は postgresql+pg8000:// か postgresql+psycopg://"
-    '(pip install "monitor-app[postgres]" が必要)'
-)
-
-
-def _is_db_driver_module(name: str | None) -> bool:
-    return bool(name) and name.split(".")[0] in _DB_DRIVER_MODULES
-
-
 #: 実行時設定の値の誤りに添える案内。
 _SETTINGS_HINT = (
     "環境変数か .env の MONITOR_* の値を直してください"
@@ -296,26 +240,14 @@ def explain_error(exc: BaseException) -> tuple[str, str | None] | None:
         return exc.message, exc.hint
     if isinstance(exc, MonitorAppError):
         return exc.message, None
-    if isinstance(exc, ModuleNotFoundError) and _is_db_driver_module(exc.name):
-        # 例: mysql:// は同梱していない mysqlclient(MySQLdb)を使う。
-        return (
-            f"データベースのドライバ {exc.name} がインストールされていません",
-            _DB_DRIVER_HINT,
-        )
+    url_error = database_url_error(exc)
+    if url_error is not None:
+        return url_error
     # SQLAlchemy は例外が起きたときだけ import する(CLI の起動を軽く保つ)。
-    from sqlalchemy.exc import ArgumentError, DBAPIError, NoSuchModuleError
+    from sqlalchemy.exc import DBAPIError
 
     from ..db import errors as db_errors
 
-    if isinstance(exc, NoSuchModuleError):
-        # 例: postgres://(Heroku などの接続文字列)は SQLAlchemy の名前ではない。
-        return (
-            f"MONITOR_DATABASE_URL のデータベースの種類を読み取れません: {exc}",
-            _db_url_hint(),
-        )
-    if isinstance(exc, ArgumentError) and "URL" in str(exc):
-        # SQLAlchemy 2.0 の文言は URL(パスワードを含む)をそのまま含むため表示しない。
-        return "MONITOR_DATABASE_URL の形式が正しくありません", _db_url_hint()
     if not isinstance(exc, DBAPIError):
         return None
     kind = db_errors.classify(exc)

@@ -7,6 +7,7 @@ uvicorn.run から戻ると一時ファイルの DB を消すため、確認は�
 from __future__ import annotations
 
 import datetime as dt
+import logging
 import os
 import signal
 import socket
@@ -217,6 +218,31 @@ def test_serve_honours_env_and_options(tmp_path, runner, fake_uvicorn, monkeypat
         for t in call["app"].state.services.background_tasks
     )
     assert "LIMIT 5000" in call["app"].state.config.views["items_view"].query
+
+
+def test_serve_warns_once_about_names_it_does_not_read(
+    tmp_path, runner, fake_uvicorn, monkeypatch, caplog
+):
+    """serve も環境変数と作業フォルダの .env を読むため、綴りの誤りを起動時に知らせる。"""
+    (tmp_path / ".env").write_text("MONITOR_API_KYE=x\n", encoding="utf-8")
+    monkeypatch.setenv("MONITOR_NAME", "line-3")
+    monkeypatch.setattr(logging.getLogger("monitor_app"), "propagate", True)
+    path = _codes_csv(tmp_path / "data" / "items.csv")
+    fake = fake_uvicorn()
+    with caplog.at_level(logging.WARNING, logger="monitor_app"):
+        result = runner.invoke(cli_app, ["serve", str(path)])
+    assert result.exit_code == 0, result.output
+    assert len(fake.calls) == 1
+    assert [
+        record.getMessage()
+        for record in caplog.records
+        if "monitor-app の設定ではありません" in record.getMessage()
+    ] == [
+        "環境変数の MONITOR_NAME は monitor-app の設定ではありません。"
+        "設定の一覧は .env.example を参照してください",
+        ".env の MONITOR_API_KYE は monitor-app の設定ではありません"
+        "(このままでは認証が有効になりません)。MONITOR_API_KEY の誤りではありませんか?",
+    ]
 
 
 def test_serve_watches_and_reimports_changed_csv(tmp_path, runner, fake_uvicorn):

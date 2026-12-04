@@ -67,12 +67,13 @@ def demo_command(
 ) -> None:
     """物流センターの在庫画面のデモを起動する(準備不要。データは架空で、終了すると消える)。"""
     from ..demo import SOURCE, WarehouseSimulator, write_project
-    from ..main import create_app
+    from ..main import create_app, warn_about_unknown_env_keys
     from ..settings.loader import load_config
     from ..settings.runtime import AppSettings
 
     env = AppSettings(_env_file=None)
     logging_conf.configure_logging(env.log_level, log_format=env.log_format)
+    warn_about_unknown_env_keys(env, env_files=())
     host = host or env.host
     port = port or env.port
     _server.check_port(port)

@@ -12,6 +12,8 @@
   型を推論した列のデータが数値か(#DX-08)・宣言した型に変換できない値・主キーの
   重複・PostgreSQL / MySQL の列に入らない値・読めない行。取り込み(CsvImporter)と
   同じ処理で調べる(点検が OK と言った CSV が取り込みで行を落とさない)。
+- **接続 URL** … サーバーの起動・取り込みがエンジンを作るときに止まる誤り
+  (``postgres://``・入っていないドライバ・解釈できない URL)。説明は CLI のエラーと同じ。
 - **セキュリティ** … API キーなしで LAN に公開している・未知の ``MONITOR_*``
   (``.env`` の綴りの誤りで認証が無効のままになる — #CRIT-04)。
 - **通知** … アラートの通知先(notify)のチャネルが未知・未設定(通知が届かない)。
@@ -32,7 +34,7 @@ from typing import TYPE_CHECKING, Literal
 
 from .security import is_loopback_host
 from .settings.declarative import MonitorConfig, SourceDef, TableDef
-from .settings.runtime import AppSettings, find_unknown_env_keys
+from .settings.runtime import AppSettings, database_url_error, unknown_env_problems
 
 if TYPE_CHECKING:
     from sqlalchemy import Connection
@@ -43,12 +45,6 @@ Level = Literal["error", "warning", "info"]
 #: 表示用の重要度の名前と並び順。
 LEVEL_LABELS: dict[str, str] = {"error": "エラー", "warning": "警告", "info": "情報"}
 _LEVEL_ORDER = {"error": 0, "warning": 1, "info": 2}
-#: 認証に関わる設定。綴りを誤ると認証が無効のまま起動するため、エラーとして扱う。
-_AUTH_ENV_KEYS = {
-    "MONITOR_API_KEY": "api_key",
-    "MONITOR_PROTECT_READS": "protect_reads",
-    "MONITOR_ADMIN_KEY": "admin_key",
-}
 #: 一覧として表示する列名などの最大数。
 _MAX_LISTED = 12
 
@@ -140,27 +136,31 @@ def _encoding_issues(settings: AppSettings) -> list[Issue]:
     return issues
 
 
-def _settings_issues(
-    settings: AppSettings, env_files: Sequence[str | os.PathLike] | None = None
-) -> list[Issue]:
-    issues: list[Issue] = []
+def _database_url_issues(settings: AppSettings) -> list[Issue]:
+    """ほかのコマンドがエンジンを作るときに止まる接続 URL を、同じ説明のエラーにする。
+
+    エンジンを作るときと同じく URL を解釈し、方言とドライバを読み込む(接続はしない)。
+    説明できない失敗はそのまま送出する(点検の失敗として警告になる)。
+    """
+    from sqlalchemy import create_engine
     from sqlalchemy.exc import ArgumentError
 
     from .db.engine import parse_url
 
     try:
-        parse_url(settings.database_url)
-    except ArgumentError:
-        issues.append(
-            Issue(
-                "error",
-                "database-url",
-                "MONITOR_DATABASE_URL を接続先として解釈できません",
-                "例: sqlite:///instances/database.db"
-                " / postgresql+psycopg://user:pass@host:5432/db"
-                "(パスワードの @ : / などの記号は @ → %40 のように URL エンコードします)",
-            )
-        )
+        create_engine(parse_url(settings.database_url)).dispose()
+    except (ArgumentError, ModuleNotFoundError) as exc:
+        explained = database_url_error(exc)
+        if explained is None:
+            raise
+        return [Issue("error", "database-url", *explained)]
+    return []
+
+
+def _settings_issues(
+    settings: AppSettings, env_files: Sequence[str | os.PathLike] | None = None
+) -> list[Issue]:
+    issues: list[Issue] = []
     if not 0 <= settings.port <= 65535:
         issues.append(
             Issue(
@@ -200,23 +200,9 @@ def _settings_issues(
     for problem in configured_key_problems(settings.api_key, settings.admin_key):
         issues.append(Issue("warning", problem.code, problem.message, problem.hint))
 
-    for found in find_unknown_env_keys(env_files=env_files):
-        field = _AUTH_ENV_KEYS.get(found.suggestion or "")
-        # 認証の設定の綴りを誤ったまま、その設定が実際に効いていなければエラー
-        level: Level = (
-            "error" if field is not None and not getattr(settings, field) else "warning"
-        )
-        # 「環境変数の MONITOR_X」・「/path/.env の MONITOR_X」(ファイルのパスの後だけ空ける)
-        place = found.source if found.source == "環境変数" else f"{found.source} "
-        message = f"{place}の {found.key} は monitor-app の設定ではありません"
-        if field is not None and level == "error":
-            message += "(このままでは認証が有効になりません)"
-        hint = (
-            f"{found.suggestion} の誤りではありませんか?"
-            if found.suggestion
-            else "設定の一覧は .env.example を参照してください"
-        )
-        issues.append(Issue(level, "env-unknown-key", message, hint))
+    for problem in unknown_env_problems(settings, env_files):
+        level: Level = "error" if problem.auth_unset else "warning"
+        issues.append(Issue(level, "env-unknown-key", problem.message, problem.hint))
     return issues
 
 
@@ -1125,6 +1111,7 @@ def run_checks(
     ``env_files`` は未知の ``MONITOR_*`` を探す .env(既定: 作業フォルダの .env)。
     """
     stages = [
+        ("接続 URL", lambda: _database_url_issues(settings)),
         ("実行時設定", lambda: _settings_issues(settings, env_files)),
         ("通知", lambda: _notify_issues(cfg, settings)),
         ("ソース", lambda: _source_issues(cfg)),

@@ -379,6 +379,17 @@ def test_check_and_migrate_accept_the_project_folder(project, runner):
     assert "phone" in _columns(_db(project), "users")
 
 
+def test_strict_check_passes_with_the_git_hook_variables_exported(
+    project, runner, monkeypatch
+):
+    """README の開発の手順どおりに、このリポジトリのフックの変数を export したシェル。"""
+    monkeypatch.setenv("MONITOR_ALLOWED_EMAILS", "a@example.com")
+    monkeypatch.setenv("MONITOR_AI_TRACE_EXTRA", "x")
+    result = runner.invoke(app, ["check", "--strict"])
+    assert result.exit_code == 0, result.output
+    assert "monitor-app の設定ではありません" not in result.output
+
+
 # ---------------------------------------------------------------------------
 # アラートの通知先
 # ---------------------------------------------------------------------------
@@ -416,11 +427,17 @@ def test_uri_style_sqlite_url_is_inspected_read_only(project, runner, monkeypatc
     assert db.read_bytes() == before
 
 
-def test_missing_driver_module_is_a_warning(project, runner, monkeypatch):
+def test_missing_driver_module_is_an_error_as_in_the_other_commands(
+    project, runner, monkeypatch
+):
+    monkeypatch.setitem(sys.modules, "MySQLdb", None)  # 入っている PC でも同じにする
     monkeypatch.setenv("MONITOR_DATABASE_URL", f"mysql+mysqldb://u:{SECRET}@h/db")
     result = runner.invoke(app, ["check"])
-    assert result.exit_code == 0, result.output
-    assert "ドライバ MySQLdb がインストールされていません" in result.stdout
+    assert result.exit_code == 1
+    assert (
+        "データベースのドライバ MySQLdb がインストールされていません" in result.stdout
+    )
+    assert "mysql+pymysql://" in result.stdout  # 同梱のドライバの案内
     assert SECRET not in result.output
 
 
@@ -430,7 +447,7 @@ def test_unparsable_url_is_reported_once_by_the_settings_check(
     monkeypatch.setenv("MONITOR_DATABASE_URL", f"not a url {SECRET}")
     result = runner.invoke(app, ["check"])
     assert result.exit_code == 1
-    assert "MONITOR_DATABASE_URL を接続先として解釈できません" in result.stdout
+    assert "MONITOR_DATABASE_URL の形式が正しくありません" in result.stdout
     assert "表定義を読めない" not in result.stdout
     assert SECRET not in result.output
 

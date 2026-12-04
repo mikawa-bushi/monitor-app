@@ -7,6 +7,7 @@ uvicorn.run から戻ると一時フォルダを消すため、確認は差し�
 from __future__ import annotations
 
 import datetime as dt
+import logging
 import os
 import signal
 import socket
@@ -185,6 +186,28 @@ def test_demo_uses_the_host_and_port_from_the_environment(
     assert "API キーが未設定" in result.output
     result = runner.invoke(cli_app, ["demo", "--host", "127.0.0.1", "--port", "9123"])
     assert (fake.calls[1]["host"], fake.calls[1]["port"]) == ("127.0.0.1", 9123)
+
+
+def test_demo_warns_about_misspelt_environment_variables_but_not_the_dotenv(
+    tmp_path, runner, fake_uvicorn, temp_root, monkeypatch, caplog
+):
+    """デモは環境変数だけを読む。読まない .env の中身は警告しない。"""
+    (tmp_path / ".env").write_text("MONITOR_PROTECT_READ=true\n", encoding="utf-8")
+    monkeypatch.setenv("MONITOR_API_KYE", "x")
+    monkeypatch.setattr(logging.getLogger("monitor_app"), "propagate", True)
+    fake = fake_uvicorn()
+    with caplog.at_level(logging.WARNING, logger="monitor_app"):
+        result = runner.invoke(cli_app, ["demo"])
+    assert result.exit_code == 0, result.output
+    assert len(fake.calls) == 1
+    assert [
+        record.getMessage()
+        for record in caplog.records
+        if "monitor-app の設定ではありません" in record.getMessage()
+    ] == [
+        "環境変数の MONITOR_API_KYE は monitor-app の設定ではありません"
+        "(このままでは認証が有効になりません)。MONITOR_API_KEY の誤りではありませんか?"
+    ]
 
 
 def test_demo_busy_port_fails_before_creating_anything(

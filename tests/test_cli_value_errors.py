@@ -113,7 +113,7 @@ def test_check_reports_unencoded_passwords(project, runner, monkeypatch, url):
     result = runner.invoke(app, ["check"])
     assert result.exit_code == 1
     assert LEAK not in result.output
-    assert "MONITOR_DATABASE_URL を接続先として解釈できません" in result.stdout
+    assert "MONITOR_DATABASE_URL の形式が正しくありません" in result.stdout
     assert "%40" in result.stdout
 
 

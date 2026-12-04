@@ -15,6 +15,7 @@ import importlib.resources as resources
 import logging
 import os
 import uuid
+from collections.abc import Iterable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -41,7 +42,7 @@ from .api.routers import settings as settings_router
 from .container import Services, build_services
 from .security import configured_key_problems, host_policy
 from .settings.declarative import MonitorConfig
-from .settings.runtime import AppSettings
+from .settings.runtime import AppSettings, project_env_files, unknown_env_problems
 from .web.api_docs import install_api_docs
 from .web.serving import (
     CompressionMiddleware,
@@ -175,6 +176,19 @@ def _warn_about_weak_api_key(settings: AppSettings) -> None:
     """説明用の値・短すぎる・ASCII 以外の API キーを起動時に警告する(#D6-17・#D6-07)。"""
     for problem in configured_key_problems(settings.api_key, settings.admin_key):
         logger.warning("%s(%s)", problem.message, problem.hint)
+
+
+def warn_about_unknown_env_keys(
+    settings: AppSettings, env_files: Iterable[str | os.PathLike] | None = None
+) -> None:
+    """設定として読まれない ``MONITOR_*``(綴りの誤り)を警告する(``check`` と同じ文)。
+
+    環境変数と .env から ``settings`` を読んだ側が、起動のたびに 1 回呼ぶ(どの .env を
+    読んだかは、読んだ側しか知らない)。``env_files`` はその .env(既定: 作業フォルダの
+    .env。読んでいなければ空)。警告だけで、起動は止めない。
+    """
+    for problem in unknown_env_problems(settings, env_files):
+        logger.warning("%s。%s", problem.message, problem.hint)
 
 
 def create_app(
@@ -315,7 +329,8 @@ def app_factory() -> FastAPI:
     読む(``runserver --config <別のフォルダ>`` の CLI 側と同じ規則。作業フォルダの
     .env が優先)。設定に誤りがあれば長いトレースバックではなく 1 行のエラーを
     記録して終了する(``--reload`` 中なら、次に config.py を保存したときに再読み込み
-    される)。
+    される)。読んだ環境変数と .env に設定として読まれない ``MONITOR_*`` があれば、
+    警告して起動を続ける。
     """
     from .db.engine import DatabaseWaitAborted
     from .logging_conf import configure_logging
@@ -337,6 +352,7 @@ def app_factory() -> FastAPI:
         raise SystemExit(1) from None
     # MONITOR_LOG_FORMAT を反映する(runserver を通さず uvicorn から直接使う場合も)。
     configure_logging(settings.log_level, log_format=settings.log_format)
+    warn_about_unknown_env_keys(settings, project_env_files(config_path))
     try:
         config = load_config(config_path)
     except ConfigError as exc:

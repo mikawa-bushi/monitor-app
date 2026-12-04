@@ -13,6 +13,9 @@
 - `monitor-app sync-sources` は、取り込めないソースがあると終了コード 1 で終わる(これまでは警告を出すだけで、「✅ 同期完了」と表示して終了コード 0 で終わり、cron や CI から取り込みの失敗に気付けなかった)。ほかのソースはこれまでどおり取り込む。取り込めなかったソースは「エラー — 理由」の行で示し、最後に「❌ 取り込めなかったソースが 1 件あります: 名前(ほかのソースは取り込み済み: 合計 N 行)」と表示する。ファイルがまだ無いソースは失敗にせず、そのソースの行に「ファイルがまだありません」と出す。フォルダに入る権限が無いなどでファイルを確かめられないソースも失敗にする(Python 3.14 では、これまで「ファイルが無い」と同じに扱われ、何も知らせなかった)。フォルダの監視(`MONITOR_INGEST_WATCH`)も、読み取れなかったソースを `/api/health` の `last_error` に出す(`SourceReadError`。フォルダに入る権限が無いときは `PermissionError`。これまでは警告のログだけで、例外で止まったときにしか出なかった)
 - `kind="jsonl"` のソースは、UTF-8 として読めない行(Shift_JIS で書いた行など)と、4,300 桁を超える整数を含む行を、その行だけ読み飛ばし、続きの行を取り込む(これまではその行で毎回取り込みが失敗し、以後の行も取り込まれなかった)。`sync-sources` も失敗にしない。読み飛ばした行(JSON として読めない行・object でない行も)の警告に、ファイルの何行目かを出す
 - `kind="json"` のソースは、UTF-8 でないファイルと、4,300 桁を超える整数を含むファイルを、ほかの読めない JSON と同じく「JSON 読み込み失敗」として扱う(これまでは例外のまま伝わり、警告の文がほかの読めない JSON と違った)
+- サーバーの起動時(`runserver`・`serve`・`demo`・`uvicorn monitor_app.main:app_factory --factory`)に、環境変数と読み込んだ `.env` にある、設定として読まれない `MONITOR_*`(`MONITOR_API_KYE` のような綴りの誤り)を、`monitor-app check` と同じ文と候補でログに警告する(これまでは `check` だけが知らせ、起動時は黙って無視していた)。警告だけで、起動は止めない。`demo` は `.env` を読まないため、環境変数だけを見る
+- `monitor-app check` と起動時の警告は、このリポジトリの git フック(`scripts/check_commit_identity.py`・`scripts/check_ai_traces.py`)が読む `MONITOR_ALLOWED_EMAILS`・`MONITOR_AI_TRACE_EXTRA` を「monitor-app の設定ではありません」と知らせない(これまでは開発の手順どおりに export すると `check` が警告し、`check --strict` が失敗した)
+- `monitor-app check` は、ほかのコマンド(`runserver`・`import-csv`)が止まる接続 URL を、同じ文と案内のエラーにする(終了コード 1)。`postgres://` には `postgresql+psycopg://`(psycopg が無ければ `postgresql+pg8000://`)への書き換えを、`mysql://` のように同梱していないドライバを使う URL には同梱のドライバを案内する(これまでは「データベースの表定義を読めない」警告だけで `✅ OK`、終了コード 0 だった。ドライバ名を誤った SQLite の URL は、DB のファイルがまだ無いと警告も出なかった)。パスワードの `@` をエンコードしていない URL などの解釈できない URL も、ほかのコマンドと同じ文と案内にした(これまでの案内は、psycopg が無くても `postgresql+psycopg://` を勧めていた)
 
 ## [2.6.0] - 2026-11-15
 
