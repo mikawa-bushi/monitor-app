@@ -19,7 +19,7 @@ from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
 from monitor_app.cli import app
-from monitor_app.cli._common import relative_path_hint, relative_paths
+from monitor_app.cli._common import relative_path_hint, relative_path_mismatches
 from monitor_app.settings.runtime import (
     AppSettings,
     load_app_settings,
@@ -206,19 +206,36 @@ def test_app_factory_without_a_project_env_keeps_the_default(tmp_path, monkeypat
 # ---------------------------------------------------------------------------
 # 相対パスの基準の案内
 # ---------------------------------------------------------------------------
-def test_relative_paths_are_listed():
+def _mismatched(project: Path, settings: AppSettings) -> list[str]:
+    """作業フォルダには無く、プロジェクトのフォルダにはある相対パス。"""
+    return [
+        name
+        for name, _kind in relative_path_mismatches(project / "config.py", settings)
+    ]
+
+
+@pytest.fixture
+def project_paths(project) -> Path:
+    for folder in ("instances", "csv", "bk"):
+        (project / folder).mkdir(exist_ok=True)
+    (project / "instances" / "x.db").touch()
+    return project
+
+
+def test_relative_paths_are_listed(project_paths, elsewhere):
     settings = AppSettings(
         _env_file=None, database_url="sqlite:///instances/x.db", backup_dir="bk"
     )
-    assert relative_paths(settings) == ["instances/x.db", "csv", "bk"]
+    assert _mismatched(project_paths, settings) == ["instances/x.db", "csv", "bk"]
     absolute = AppSettings(
         _env_file=None,
-        database_url=_abs_sqlite(Path.cwd() / "x.db"),
-        csv_dir=Path.cwd() / "csv",
+        database_url=_abs_sqlite(project_paths / "instances" / "x.db"),
+        csv_dir=project_paths / "csv",
     )
-    assert relative_paths(absolute) == []
+    assert _mismatched(project_paths, absolute) == []
     for url in ("sqlite://", "sqlite:///:memory:", "postgresql+psycopg://u@h/db"):
-        assert relative_paths(AppSettings(_env_file=None, database_url=url)) == ["csv"]
+        settings = AppSettings(_env_file=None, database_url=url)
+        assert _mismatched(project_paths, settings) == ["csv"]
 
 
 def test_hint_when_the_working_folder_is_not_the_project_folder(
@@ -272,9 +289,9 @@ def test_hint_mentions_relative_source_paths(project, elsewhere):
     assert hint is not None and "logs/a.jsonl" in hint
 
 
-def test_relative_paths_ignore_an_unparsable_url():
+def test_relative_paths_ignore_an_unparsable_url(project_paths, elsewhere):
     settings = AppSettings(_env_file=None, database_url="not a url")
-    assert relative_paths(settings) == ["csv"]
+    assert _mismatched(project_paths, settings) == ["csv"]
 
 
 def test_missing_folders_are_compared_by_their_names(tmp_path):

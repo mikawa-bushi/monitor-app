@@ -1,7 +1,7 @@
 """API レスポンス用 Pydantic スキーマ。
 
-レコード本体はテーブルが動的なので ``dict[str, Any]`` だが、エンベロープと
-エラー形は型で固定し、OpenAPI に反映させる。
+レコード本体はテーブルが動的なので ``dict[str, Any]`` だが、エンベロープは
+型で固定し、OpenAPI に反映させる。
 """
 
 from __future__ import annotations
@@ -42,12 +42,3 @@ class ViewDataResponse(BaseModel):
 class SchemaResponse(BaseModel):
     success: bool = True
     tables: dict[str, Any]
-
-
-class ErrorBody(BaseModel):
-    code: str
-    message: str
-
-
-class ErrorResponse(BaseModel):
-    detail: ErrorBody

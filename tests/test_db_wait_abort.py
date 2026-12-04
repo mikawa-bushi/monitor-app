@@ -17,7 +17,7 @@ import pytest
 from sqlalchemy.exc import DBAPIError
 
 from monitor_app import main as main_mod
-from monitor_app.cli._common import StopRequested, stop_signals
+from monitor_app.cli._signals import StopRequested, stop_signals
 from monitor_app.db.engine import Database, DatabaseWaitAborted
 
 pytestmark = pytest.mark.skipif(

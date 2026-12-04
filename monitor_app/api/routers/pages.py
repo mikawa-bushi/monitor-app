@@ -76,10 +76,6 @@ def _nav_groups(config: MonitorConfig, *, chart: bool | None = None) -> list[dic
     return result
 
 
-#: 後方互換の別名(``_nav_groups`` が ``chart`` 引数での絞り込みを兼ねる)。
-_nav_groups_filtered = _nav_groups
-
-
 def _favicon(config: MonitorConfig) -> str:
     """表示する favicon の static パス。
 

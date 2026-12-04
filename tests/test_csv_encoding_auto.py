@@ -17,7 +17,7 @@ from typer.testing import CliRunner
 import monitor_app.services.importer as importer_mod
 from monitor_app import MonitorConfig, TableDef
 from monitor_app.cli import app as cli_app
-from monitor_app.cli._common import explain_error
+from monitor_app.cli._errors import explain_error
 from monitor_app.db.engine import Database
 from monitor_app.db.registry import TableRegistry
 from monitor_app.exceptions import CsvEncodingError

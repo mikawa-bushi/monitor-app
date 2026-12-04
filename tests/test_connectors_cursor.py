@@ -128,7 +128,7 @@ def test_rows_without_a_watermark_are_skipped_and_the_rest_imported(tmp_path, ca
     assert conn.poll_once().inserted == 0
     assert conn.poll_once().inserted == 0
     assert len(_ids(db)) == 2
-    assert state.get_value("src") == 11
+    assert decode_cursor(state.get("src")) == 11
 
 
 def test_custom_query_rows_with_null_watermarks_are_skipped_with_a_warning(
@@ -238,8 +238,8 @@ def test_cursor_keeps_the_native_type(tmp_path, ddl, rows, new_row, cursor):
     config, registry, db, state = _env(tmp_path, sdef, columns)
     conn = SqliteSourceConnector("src", sdef, config, registry, db, state)
     assert conn.poll_once().inserted == 2
-    assert state.get_value("src") == cursor
-    assert type(state.get_value("src")) is type(cursor)
+    assert decode_cursor(state.get("src")) == cursor
+    assert type(decode_cursor(state.get("src"))) is type(cursor)
     _add_source_rows(src, [new_row])
     assert conn.poll_once().inserted == 1
 

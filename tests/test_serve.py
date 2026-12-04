@@ -25,7 +25,8 @@ from typer.testing import CliRunner
 
 from monitor_app.cli import app as cli_app
 from monitor_app.cli import server, zero
-from monitor_app.cli._common import StopRequested, sqlite_url, stop_signals
+from monitor_app.cli._common import sqlite_url
+from monitor_app.cli._signals import StopRequested, stop_signals
 from monitor_app.services.ingest_watcher import IngestWatcher
 
 

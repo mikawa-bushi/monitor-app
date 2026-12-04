@@ -430,7 +430,6 @@ def test_worker_survives_unexpected_dispatch_errors(monkeypatch, alerts_log):
         return real_dispatch(*args, **kwargs)
 
     monkeypatch.setattr(alert_service_mod, "dispatch", flaky_dispatch)
-    engine._ensure_worker()
     engine._enqueue(["webhook"], "1", "b", "info")
     engine._enqueue(["webhook"], "2", "b", "info")
     assert engine.close() is True

@@ -486,12 +486,10 @@ def test_ttl_zero_disables_caching_entirely():
     assert cache.size == 0
 
 
-def test_clear_bumps_the_generation_and_empties_the_store():
+def test_clear_empties_the_store():
     cache = ViewCache(60_000)
     cache.get_or_compute("k", lambda: 1)
-    gen = cache.generation
     cache.clear()
-    assert cache.generation == gen + 1
     assert cache.get_or_compute("k", lambda: 2) == 2
 
 

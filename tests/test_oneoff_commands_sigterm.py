@@ -19,7 +19,7 @@ from contract import helpers
 from typer.testing import CliRunner
 
 from monitor_app.cli import app
-from monitor_app.cli._common import SELF_MANAGED_SIGNAL_COMMANDS
+from monitor_app.cli._errors import SELF_MANAGED_SIGNAL_COMMANDS
 
 pytestmark = pytest.mark.skipif(os.name == "nt", reason="POSIX のシグナル")
 

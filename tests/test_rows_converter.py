@@ -243,10 +243,3 @@ def test_dot_get_and_flatten():
     assert flatten({"k": "日本"}) == '{"k": "日本"}'
     assert flatten([1, "x"]) == "1 x"
     assert flatten(3) == 3
-
-
-def test_connectors_keep_the_old_helper_names():
-    from monitor_app.services import connectors
-
-    assert connectors._dot_get is dot_get
-    assert connectors._flatten is flatten

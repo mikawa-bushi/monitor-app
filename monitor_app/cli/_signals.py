@@ -2,7 +2,6 @@
 
 :func:`stop_signals` のブロックの間、SIGTERM(と既定の動作のままの SIGHUP)を
 :class:`StopRequested` にする。
-:mod:`monitor_app.cli._common` からも同じ名前で import できる。
 """
 
 from __future__ import annotations

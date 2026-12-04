@@ -39,7 +39,6 @@ from ..settings.declarative import MonitorConfig, SourceDef
 from .importer import insert_in_chunks
 from .rows import ColumnError, RowConverter
 from .rows import dot_get as _dot_get
-from .rows import flatten as _flatten  # noqa: F401 - 従来の名前で import できるように
 from .value_limits import ValueLimits, reflected_limits
 
 logger = logging.getLogger("monitor_app.connectors")

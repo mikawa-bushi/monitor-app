@@ -19,7 +19,7 @@ from sqlalchemy.exc import NoSuchModuleError
 from typer.testing import CliRunner
 
 from monitor_app.cli import app
-from monitor_app.cli._common import explain_error
+from monitor_app.cli._errors import explain_error
 
 #: パスワード(どの出力にも出てはいけない文字列)。
 SECRET = "s3cret-pw"

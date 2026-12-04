@@ -25,7 +25,7 @@ from sqlalchemy.exc import (
 )
 
 from monitor_app.api.errors import register_exception_handlers
-from monitor_app.cli._common import explain_error
+from monitor_app.cli._errors import explain_error
 from monitor_app.db import errors as db_errors
 from monitor_app.exceptions import BackupError, SchemaMismatchError
 

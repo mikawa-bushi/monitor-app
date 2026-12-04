@@ -19,7 +19,7 @@ from sqlalchemy.exc import OperationalError
 from typer.testing import CliRunner
 
 from monitor_app.cli import app
-from monitor_app.cli._common import _db_hint, explain_error
+from monitor_app.cli._errors import _db_hint, explain_error
 from monitor_app.db.engine import Database
 
 posix_non_root = pytest.mark.skipif(

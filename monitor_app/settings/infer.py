@@ -235,8 +235,6 @@ class ColumnScan:
     mask: int = _ALL
     #: 空でない値の数。
     non_empty: int = 0
-    #: 型の候補を外した最初の値: ビット → (行番号, 値)。
-    examples: dict[int, tuple[int, str]] = field(default_factory=dict)
 
     @property
     def type(self) -> ColumnType:
@@ -252,12 +250,6 @@ class ColumnScan:
         if logical == "str" or not self.non_empty:
             return True
         return bool(self.mask & _ACCEPT_BITS[logical])
-
-    def counterexample(self, logical: ColumnType) -> tuple[int, str] | None:
-        """``logical`` 型に変換できない最初の値(行番号, 値)。"""
-        if self.accepts(logical):
-            return None
-        return self.examples.get(_ACCEPT_BITS[logical])
 
 
 @dataclass
@@ -324,10 +316,6 @@ def _plan_columns(header: list[str], notes: list[str]) -> list[tuple[str, int]]:
     return list(positions.items())
 
 
-#: 型の候補を外した値を記録するビット(例として表示する)。
-_EXAMPLE_BITS = (_INT, _FLOAT, _BOOL, _BOOLISH, _DATE, _DATETIME)
-
-
 class _ColumnState:
     """1 列分の判定の途中経過(まとめて判定・1 値ずつの判定・id の検査)。"""
 
@@ -349,7 +337,7 @@ class _ColumnState:
         self.ids_increasing = True
         self.id_problem: str | None = None
 
-    def feed(self, raw: Sequence[str], lines: Sequence[int]) -> None:
+    def feed(self, raw: Sequence[str]) -> None:
         """1 チャンク分の値(行の順)を判定に加える。"""
         col = self.col
         stripped = [v.strip() for v in raw]
@@ -361,16 +349,12 @@ class _ColumnState:
             return
         bits = self._chunk_bits(values)
         if bits is None:  # 混在しているチャンクは 1 値ずつ判定する
-            for line, value in zip(lines, stripped):
-                if value:
-                    self._observe(value, self._value_bits(value), line)
-                    if not col.mask:
-                        break
+            for value in values:
+                col.mask &= self._value_bits(value)
+                if not col.mask:
+                    break
             return
-        lost = col.mask & ~bits
-        if lost:
-            self._record_examples(lost, stripped, lines)
-            col.mask &= bits
+        col.mask &= bits
 
     # --- まとめて判定 -------------------------------------------------------
     def _chunk_bits(self, values: list[str]) -> int | None:
@@ -396,7 +380,7 @@ class _ColumnState:
             else:
                 return None
             if _MIXED_SEPARATORS.search(joined) or not self._calendar_ok(joined):
-                return None  # 1 値ずつの判定に任せる(該当する値を弾き、反例を記録する)
+                return None  # 1 値ずつの判定に任せる(該当する値を弾く)
             # 形式(数字を 9 にした形)ごとに、取り込めるかを確かめる
             shapes = dict(zip(joined.translate(_DIGITS_TO_NINE).split("\n"), values))
             for value in shapes.values():
@@ -430,31 +414,6 @@ class _ColumnState:
             if len(self.cache) < _CACHE_LIMIT:
                 self.cache[value] = bits
         return bits
-
-    def _observe(self, value: str, bits: int, line: int) -> None:
-        col = self.col
-        lost = col.mask & ~bits
-        if lost:
-            for bit in _EXAMPLE_BITS:
-                if lost & bit and bit not in col.examples:
-                    col.examples[bit] = (line, value)
-            col.mask &= bits
-
-    def _record_examples(
-        self, lost: int, stripped: list[str], lines: Sequence[int]
-    ) -> None:
-        """まとめて判定で外れた型について、最初の反例(行番号, 値)を記録する。"""
-        examples = self.col.examples
-        pending = [b for b in _EXAMPLE_BITS if lost & b and b not in examples]
-        for line, value in zip(lines, stripped):
-            if not pending:
-                return
-            if not value:
-                continue
-            bits = self._value_bits(value)
-            for bit in [b for b in pending if not bits & b]:
-                examples[bit] = (line, value)
-                pending.remove(bit)
 
     # --- id 列 --------------------------------------------------------------
     def _check_ids(self, stripped: list[str], values: list[str]) -> None:
@@ -545,23 +504,19 @@ def _scan_reader(
 
     rows = 0
     sampled = False
-    logical = 1  # 見出しを 1 行目とした行番号(空行は数えない。取り込みの警告と同じ)
     chunk: list[list[str]] = []
-    lines: list[int] = []
 
     def flush() -> None:
         if not chunk:
             return
         transposed = list(zip(*chunk))
         for state in states:
-            state.feed(transposed[state.col.index], lines)
+            state.feed(transposed[state.col.index])
         chunk.clear()
-        lines.clear()
 
     for row in reader:
         if not row:
             continue  # 空行(csv.DictReader と同じく飛ばす)
-        logical += 1
         if not any(row):
             continue  # すべて空欄の行(Excel の ,,, の行)は取り込まれない
         if limit is not None and rows >= limit:
@@ -571,7 +526,6 @@ def _scan_reader(
         if len(row) < width:
             row = row + padding[len(row) :]  # 値の足りない行は空欄として扱う
         chunk.append(row)
-        lines.append(logical)
         if len(chunk) >= _CHUNK_ROWS:
             flush()
     flush()

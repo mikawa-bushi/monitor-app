@@ -23,7 +23,7 @@ from typer.testing import CliRunner
 
 from monitor_app.cli import app as cli_app
 from monitor_app.cli import demo as demo_mod
-from monitor_app.cli._common import StopRequested
+from monitor_app.cli._signals import StopRequested
 from monitor_app.demo import SOURCE
 from monitor_app.demo.simulation import WarehouseSimulator
 
