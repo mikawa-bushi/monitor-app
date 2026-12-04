@@ -467,7 +467,7 @@ def test_an_integer_beyond_64_bits_skips_row(tmp_path, caplog):
     connector = JsonSourceConnector("src", sdef, config, registry, db, state)
 
     with caplog.at_level("WARNING", logger="monitor_app.connectors"):
-        assert connector.poll_once() == 2
+        assert connector.poll_once().inserted == 2
 
     with db.connect() as conn:
         rows = conn.execute(registry.get("events").select()).fetchall()
