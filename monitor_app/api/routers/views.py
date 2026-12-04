@@ -129,9 +129,9 @@ def get_views_batch(
     engine: AlertEngine = Depends(get_alert_engine),
     _: None = Depends(require_read_auth),
 ):
-    """複数ビューを 1 リクエストでまとめて返す(ダッシュボード用 — #19)。
+    """複数ビューを 1 リクエストでまとめて返す(ダッシュボード用)。
 
-    存在しないビュー名は黙って無視する。共有キャッシュ(#18)を通すため、
+    存在しないビュー名は黙って無視する。共有キャッシュを通すため、
     同一ビューを各カードが個別取得するより DB 負荷が下がる。
     """
     snaps: dict[str, ViewSnapshot] = {}
@@ -169,8 +169,8 @@ def get_views_batch(
 def get_view(
     view_name: str,
     request: Request,
-    limit: int | None = Query(None, ge=1, description="返す最大行数(#17)"),
-    offset: int = Query(0, ge=0, description="先頭からのスキップ行数(#17)"),
+    limit: int | None = Query(None, ge=1, description="返す最大行数"),
+    offset: int = Query(0, ge=0, description="先頭から飛ばす行数(limit 指定時のみ)"),
     service: ViewService = Depends(get_view_service),
     engine: AlertEngine = Depends(get_alert_engine),
     _: None = Depends(require_read_auth),

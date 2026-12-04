@@ -109,7 +109,7 @@ def _print_issues(issues: list[Issue]) -> None:
 def check(
     config: str = typer.Option("config.py", help=CONFIG_HELP),
     data: bool = typer.Option(
-        False, "--data", help="CSV の中身(見出し・型・文字コード)も点検する"
+        False, "--data", help="CSV の中身(見出し・型・文字コード)・sources も点検する"
     ),
     strict: bool = typer.Option(
         False, "--strict", help="警告があっても終了コード 1 にする(CI 向け)"
@@ -295,7 +295,8 @@ def import_csv(
     """csv/ フォルダの CSV をデータベースへ取り込む。
 
     既定は置き換え(テーブルの行を CSV の内容にする)。CSV の見出しに config.py の
-    列が無いテーブルは置き換えを中止して既存の行を残し、終了コード 1 にする。
+    列(主キーを除く)が無いテーブルは置き換えを中止して既存の行を残し、終了コード 1
+    にする。整数の主キーの列が無ければ、取り込むときに番号を振る。
     """
     if keep and if_empty:
         fail(

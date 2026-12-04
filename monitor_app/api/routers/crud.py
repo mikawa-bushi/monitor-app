@@ -21,8 +21,8 @@ router = APIRouter(prefix="/api/tables", tags=["CRUD"])
 @router.get("/{table_name}", response_model=TableDataResponse)
 def list_records(
     table_name: str,
-    limit: int | None = Query(None, ge=1, description="返す最大行数(#17)"),
-    offset: int = Query(0, ge=0, description="先頭からのスキップ行数(#17)"),
+    limit: int | None = Query(None, ge=1, description="返す最大行数"),
+    offset: int = Query(0, ge=0, description="先頭から飛ばす行数(limit 指定時のみ)"),
     service: CrudService = Depends(get_crud_service),
     _: None = Depends(require_read_auth),
 ):
