@@ -99,27 +99,41 @@ def _unavailable_detail(exc: Exception) -> str:
     return f"{type(exc).__name__}: {exc}"
 
 
-def inspect_configured_schema(
+def read_configured_schema(
     settings: AppSettings, cfg: MonitorConfig
-) -> tuple[SchemaReport | None, Issue | None]:
+) -> SchemaReport | None:
     """config.py と、設定の DB の表定義を比べる(読み取りのみ)。
 
-    戻り値は (ずれの報告, 点検できなかったときの警告)。DB がまだ無い(初回の起動・
-    取り込みで作られる)・メモリ上なら (None, None)。
+    DB がまだ無い(初回の起動・取り込みで作られる)・メモリ上なら None。
+    DB を読めないときは、その例外をそのまま送出する。
     """
-    from ..checks import Issue
     from ..db.engine import Database
     from ..db.registry import TableRegistry
     from ..db.schema import inspect_schema
 
     url = _schema_url(settings)
     if url is None:
-        return None, None
-    db = None
+        return None
+    # 応答の無いホストで何十秒も止まらないよう、短く待つ
+    db = Database(url, connect_timeout=_SCHEMA_CONNECT_TIMEOUT)
     try:
-        # 点検は短く待つ(応答の無いホストで check が何十秒も止まらない)
-        db = Database(url, connect_timeout=_SCHEMA_CONNECT_TIMEOUT)
-        return inspect_schema(db, TableRegistry(cfg)), None
+        return inspect_schema(db, TableRegistry(cfg))
+    finally:
+        db.dispose()
+
+
+def inspect_configured_schema(
+    settings: AppSettings, cfg: MonitorConfig
+) -> tuple[SchemaReport | None, Issue | None]:
+    """:func:`read_configured_schema` の、``check`` 向けの形。
+
+    戻り値は (ずれの報告, 点検できなかったときの警告)。DB を読めなくても例外にせず、
+    警告にして返す(``check`` はほかの点検を続ける)。
+    """
+    from ..checks import Issue
+
+    try:
+        return read_configured_schema(settings, cfg), None
     except Exception as exc:  # noqa: BLE001 - 点検できなくても他の点検は続ける
         return None, Issue(
             "warning",
@@ -128,9 +142,6 @@ def inspect_configured_schema(
             f" {_unavailable_detail(exc)}",
             "MONITOR_DATABASE_URL の接続先とデータベースの状態を確認してください",
         )
-    finally:
-        if db is not None:
-            db.dispose()
 
 
 def schema_issues(report: SchemaReport) -> list[Issue]:
@@ -230,9 +241,10 @@ def migrate(
 
     if dry_run:
         # 読み取りだけ(SQLite は読み取り専用で開き、WAL への切り替えもしない)
-        report, problem = inspect_configured_schema(settings, cfg)
+        # 読めないときの例外は migrate と同じく CLI のエラー層が説明する
+        report = read_configured_schema(settings, cfg)
         if report is None:
-            fail(problem.message if problem else "表定義を読めません")
+            fail("表定義を読めません")
         statements = _additive_statements(report)
         show(statements)
     else:
