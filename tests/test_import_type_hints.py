@@ -13,7 +13,8 @@ import pytest
 from monitor_app import MonitorConfig, TableDef
 from monitor_app.db.engine import Database
 from monitor_app.db.registry import TableRegistry
-from monitor_app.services.importer import CsvImporter, TailState
+from monitor_app.services.csv_tail import TailState
+from monitor_app.services.importer import CsvImporter
 
 #: テストで作った DB(終わったらコネクションを閉じる)。
 _DATABASES: list = []

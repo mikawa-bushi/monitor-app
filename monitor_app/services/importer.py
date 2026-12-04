@@ -72,20 +72,16 @@ from ..settings.declarative import MonitorConfig
 from ..settings.infer import numeric_kind
 from . import csv_encoding
 from .coercion import CoercionError
-from .csv_tail import (  # noqa: F401 - 従来の名前で import できるように
-    _EOL,
-    _SENTINEL,
+from .csv_tail import (
     _TAIL_BLOCK,
     _WINDOW,
     TailState,
     _BadRow,
     _complete_prefix,
-    _count_lines,
     _first_record_end,
     _parse_complete,
     _parse_complete_safe,
     _read_at,
-    _scan_complete,
     _unparsable_message,
     _whole_lines,
     parse_tail_cursor,
@@ -102,8 +98,6 @@ IMPORT_MODES = ("replace", "append", "if-empty")
 
 #: 文字コードの判別に読むファイル先頭のバイト数。
 _SNIFF_BYTES = 64 * 1024
-#: 追記監視でバイト位置から読める文字コード(従来の名前。:mod:`.csv_encoding` を参照)。
-_TAILABLE_CODECS = csv_encoding.TAILABLE_CODECS
 #: 列名から str と推論した列が数値ばかりか(DX-08)を確かめる値の数(列ごと)。
 _TYPE_HINT_SAMPLE = 10_000
 #: 取り込み警告に並べる行番号の最大数。
@@ -119,11 +113,6 @@ _LEADING_ZERO = re.compile(r"[+-]?0[0-9]")
 #: 取り込み結果(TableImportResult・ImportReport)にも同じ内容が入るログの印。
 #: ``import-csv`` は結果の一覧に表示するため、このログを出さない(D5-06)。
 IN_RESULT = {"monitor_in_result": True}
-
-
-# 従来の名前(:mod:`.csv_encoding` に移した)。
-_split_encodings = csv_encoding.split_encodings
-_codec_name = csv_encoding.codec_name
 
 
 def duplicates_message(name: str, count: int) -> str:
@@ -489,7 +478,9 @@ class CsvImporter:
         self.db = db
         self.csv_dir = Path(csv_dir)
         self.encoding = encoding
-        self.encoding_fallback: list[str] = _split_encodings(encoding_fallback)
+        self.encoding_fallback: list[str] = csv_encoding.split_encodings(
+            encoding_fallback
+        )
         self.on_change = on_change
         self._converters: dict[str, RowConverter] = {}
         #: 一度だけ出す警告の記録(文字コードの判別、DX-08 の型の推奨)。
@@ -891,14 +882,14 @@ class CsvImporter:
         if sample.isascii():
             return
         current = state.encoding or csv_encoding.UTF8_FIRST
-        chain = {_codec_name(current): current}
+        chain = {csv_encoding.codec_name(current): current}
         if self._auto:
             for encoding in self.encoding_candidates():
-                chain.setdefault(_codec_name(encoding), encoding)
+                chain.setdefault(csv_encoding.codec_name(encoding), encoding)
         for encoding in chain.values():
             evidence = csv_encoding.line_evidence(sample, encoding)
             if evidence > 0:
-                name = _codec_name(encoding)
+                name = csv_encoding.codec_name(encoding)
                 state.encoding = "utf-8" if name == "utf-8-sig" else encoding
                 state.evidence = evidence
                 return
@@ -1845,7 +1836,7 @@ class CsvImporter:
         at_start = state.offset == 0
         if self._auto:
             chain = ["utf-8-sig" if at_start else "utf-8", *self.encoding_fallback]
-        elif not at_start and _codec_name(self.encoding) == "utf-8-sig":
+        elif not at_start and csv_encoding.codec_name(self.encoding) == "utf-8-sig":
             chain = ["utf-8"]  # BOM はファイルの先頭にしかない
         else:
             chain = [self.encoding]
@@ -1853,7 +1844,7 @@ class CsvImporter:
             chain = [state.encoding] + [e for e in chain if e != state.encoding]
         unique: dict[str, str] = {}
         for encoding in chain:
-            unique.setdefault(_codec_name(encoding), encoding)
+            unique.setdefault(csv_encoding.codec_name(encoding), encoding)
         return list(unique.values())
 
     def _decode_block(
@@ -1918,7 +1909,7 @@ class CsvImporter:
                 for row in rows
             ]
         if consumed:
-            name = _codec_name(encoding)
+            name = csv_encoding.codec_name(encoding)
             state.encoding = "utf-8" if name == "utf-8-sig" else encoding
             state.evidence = evidence
             if self._is_fallback(encoding):

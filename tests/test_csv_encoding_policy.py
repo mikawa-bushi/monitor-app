@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import pytest
 
-import monitor_app.services.importer as importer_mod
 from monitor_app import MonitorConfig, TableDef
 from monitor_app.checks import run_checks
 from monitor_app.db.engine import Database
@@ -55,10 +54,9 @@ def test_utf8_test_and_label_accept_aliases(name, utf8, label):
     assert _encoding_label(name) == label
 
 
-def test_importer_keeps_the_old_names():
-    assert importer_mod._split_encodings(" a, ,b ") == ["a", "b"]
-    assert importer_mod._codec_name("utf8") == "utf-8"
-    assert importer_mod._TAILABLE_CODECS is csv_encoding.TAILABLE_CODECS
+def test_encoding_names_and_tailable_encodings():
+    assert csv_encoding.split_encodings(" a, ,b ") == ["a", "b"]
+    assert csv_encoding.codec_name("utf8") == "utf-8"
     assert csv_encoding.is_tailable(["utf-8-sig", "cp932"])
     assert not csv_encoding.is_tailable(["utf-16"])
     assert not csv_encoding.is_tailable(["nope"])

@@ -18,7 +18,8 @@ from monitor_app.container import build_services
 from monitor_app.db.engine import Database
 from monitor_app.db.registry import TableRegistry
 from monitor_app.main import create_app
-from monitor_app.services.importer import CsvImporter, TailState
+from monitor_app.services.csv_tail import TailState
+from monitor_app.services.importer import CsvImporter
 from monitor_app.services.ingest_watcher import IngestWatcher
 from monitor_app.settings.runtime import AppSettings
 

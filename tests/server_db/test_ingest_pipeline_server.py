@@ -26,7 +26,8 @@ from monitor_app.db.ingest_state import IngestStateStore
 from monitor_app.db.registry import TableRegistry
 from monitor_app.exceptions import ConflictError
 from monitor_app.services.connectors import SqliteSourceConnector
-from monitor_app.services.importer import CsvImporter, TailState
+from monitor_app.services.csv_tail import TailState
+from monitor_app.services.importer import CsvImporter
 from monitor_app.settings.declarative import SourceDef
 
 pytestmark = pytest.mark.server_db

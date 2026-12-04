@@ -21,7 +21,8 @@ import monitor_app.services.importer as importer_mod
 from monitor_app import MonitorConfig, TableDef
 from monitor_app.db.engine import Database
 from monitor_app.db.registry import TableRegistry
-from monitor_app.services.importer import CsvImporter, TailState
+from monitor_app.services.csv_tail import TailState
+from monitor_app.services.importer import CsvImporter
 from monitor_app.services.ingest_watcher import IngestWatcher
 
 COLUMNS = {"id": "int", "line": "str", "note": "str", "temp": "float"}

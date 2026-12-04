@@ -29,7 +29,8 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 
 from .connectors import SourceReadError
-from .importer import CsvImporter, TailState
+from .csv_tail import TailState
+from .importer import CsvImporter
 from .periodic import PeriodicTask
 
 if TYPE_CHECKING:
