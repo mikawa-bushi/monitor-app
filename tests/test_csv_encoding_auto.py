@@ -149,11 +149,11 @@ def test_fallback_chain_is_configurable(env):
     importer = CsvImporter(
         config, registry, db, csv_dir, encoding_fallback=" euc-jp , cp932 "
     )
-    assert importer.encoding_candidates() == ["utf-8-sig", "euc-jp", "cp932"]
+    assert importer.rules.encoding_candidates() == ["utf-8-sig", "euc-jp", "cp932"]
     assert importer.import_table("t", path).encoding == "euc-jp"
     assert _names(db) == {1: "ライン"}
     as_list = CsvImporter(config, registry, db, csv_dir, encoding_fallback=["euc-jp"])
-    assert as_list.encoding_candidates() == ["utf-8-sig", "euc-jp"]
+    assert as_list.rules.encoding_candidates() == ["utf-8-sig", "euc-jp"]
 
 
 def test_western_cp1252_files_are_read_as_cp932_with_a_visible_warning(env, caplog):

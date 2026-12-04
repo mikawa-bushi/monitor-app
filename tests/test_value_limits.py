@@ -16,7 +16,8 @@ from monitor_app.db.engine import Database
 from monitor_app.db.registry import TableRegistry
 from monitor_app.exceptions import InvalidPayloadError
 from monitor_app.services.coercion import CoercionError
-from monitor_app.services.importer import CsvImporter, _KeyTracker
+from monitor_app.services.csv_reading import _KeyTracker
+from monitor_app.services.importer import CsvImporter
 from monitor_app.services.rows import RowConverter
 from monitor_app.services.value_limits import declared_limits, value_limits
 

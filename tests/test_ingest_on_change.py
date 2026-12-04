@@ -129,8 +129,8 @@ def test_build_services_wires_importer_and_connectors_to_the_view_cache(tmp_path
     try:
         (watcher,) = services.background_tasks
         assert watcher.importer.on_change == services.view_cache.clear
-        assert watcher.importer.encoding == "auto"
-        assert watcher.importer.encoding_fallback == ["euc-jp", "cp932"]
+        assert watcher.importer.rules.encoding == "auto"
+        assert watcher.importer.rules.encoding_fallback == ["euc-jp", "cp932"]
         assert services.connectors["ev"].on_change == services.view_cache.clear
     finally:
         services.close()

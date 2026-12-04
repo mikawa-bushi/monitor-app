@@ -81,7 +81,7 @@ def test_importer_and_check_use_the_same_candidates(tmp_path):
             "auto",
             encoding_fallback="utf_8_sig, cp932",
         )
-        assert importer.encoding_candidates() == ["utf-8-sig", "cp932"]
+        assert importer.rules.encoding_candidates() == ["utf-8-sig", "cp932"]
     finally:
         db.dispose()
     # 予備の文字コード名の誤りは点検のエラー 1 件(CSV ごとには報告しない)
