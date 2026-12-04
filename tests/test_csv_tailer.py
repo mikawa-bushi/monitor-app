@@ -284,6 +284,20 @@ def test_coercion_failures_are_logged_with_record_numbers(env, caplog):
     assert "r.csv: 値がすべて空の行を 1 行スキップしました(5 行目)" in caplog.messages
 
 
+def test_an_integer_beyond_64_bits_is_skipped_with_its_record_number(env, caplog):
+    importer = _importer(env)
+    path = env[3] / "r.csv"
+    path.write_bytes(b"id,line,note,temp\n1,a,b,1\n")
+    state = importer.init_tail("r", path)
+    _append(path, f"{2**70},a,b,2\n3,a,b,3\n".encode())
+    assert importer.tail_append("r", path, state) == 1
+    assert [r[0] for r in _rows(env)] == [3]
+    assert any(
+        m.startswith(f"r.csv 3行目: 列 id の値 {2**70} は SQLite")
+        for m in caplog.messages
+    )
+
+
 def test_encodings_that_cannot_be_tailed_fall_back_to_full_reads(env):
     importer = _importer(env, encoding="utf-16")
     path = env[3] / "r.csv"
@@ -295,6 +309,24 @@ def test_encodings_that_cannot_be_tailed_fall_back_to_full_reads(env):
     assert importer.tail_append("r", path, state) == 1
     assert state.records == 2
     assert [r[0] for r in _rows(env)] == [2]
+
+
+def test_full_reads_skip_an_integer_beyond_64_bits_too(env, caplog):
+    importer = _importer(env, encoding="utf-16")
+    path = env[3] / "r.csv"
+    path.write_text("id,line,note,temp\n1,a,b,1\n", encoding="utf-16")
+    state = importer.init_tail("r", path)
+    path.write_text(
+        f"id,line,note,temp\n1,a,b,1\n{2**70},a,b,2\n3,a,b,3\n", encoding="utf-16"
+    )
+    assert importer.tail_append("r", path, state) == 1
+    # 読み飛ばした行は既読の行数に数えない(型変換の失敗と同じ)
+    assert state.records == 2
+    assert [r[0] for r in _rows(env)] == [3]
+    assert any(
+        m.startswith(f"r.csv 3行目: 列 id の値 {2**70} は SQLite")
+        for m in caplog.messages
+    )
 
 
 # ---------------------------------------------------------------------------

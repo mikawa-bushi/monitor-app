@@ -9,6 +9,7 @@ from sqlalchemy import text
 from monitor_app import KpiCard, MonitorConfig, TableDef
 from monitor_app.db.engine import Database
 from monitor_app.db.registry import TableRegistry
+from monitor_app.db.repository import TableRepository
 from monitor_app.exceptions import RecordNotFoundError
 from monitor_app.services import importer as importer_mod
 from monitor_app.services.crud_service import CrudService
@@ -20,7 +21,10 @@ from monitor_app.services.kpi_service import KpiService
 # E8: パスパラメータ主キーの型変換
 # ---------------------------------------------------------------------------
 def _crud(config: MonitorConfig) -> CrudService:
-    return CrudService(config, registry=None, repository=None)  # _coerce_pk のみ使う
+    registry = TableRegistry(config)
+    return CrudService(
+        config, registry, TableRepository(Database("sqlite://"), registry)
+    )
 
 
 def test_coerce_pk_converts_string_to_column_type():

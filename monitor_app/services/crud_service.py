@@ -19,6 +19,7 @@ from ..exceptions import (
 from ..settings.declarative import FormDef, MonitorConfig
 from .audit_service import AuditService
 from .coercion import CoercionError, coerce
+from .value_limits import ValueLimits, reflected_limits
 from .view_cache import ViewCache
 
 
@@ -36,6 +37,8 @@ class CrudService:
         self.repo = repository
         self.audit = audit
         self.view_cache = view_cache
+        #: テーブル → DB の列の制限(取り込みと同じ — D3-06)。表ごとに 1 度だけ作る。
+        self._limits: dict[str, ValueLimits | None] = {}
 
     def _invalidate_views(self) -> None:
         """書き込み後にビュー共有キャッシュを無効化し、鮮度を保つ(#18)。"""
@@ -46,37 +49,55 @@ class CrudService:
         if not self.registry.has(table_name):
             raise TableNotFoundError(f"テーブル '{table_name}' は定義されていません")
 
+    def _value_limits(self, table_name: str) -> ValueLimits | None:
+        if table_name not in self._limits:
+            with self.repo.db.readonly() as conn:
+                self._limits[table_name] = reflected_limits(
+                    conn, self.registry.get(table_name)
+                )
+        return self._limits[table_name]
+
     def _coerce_pk(self, table_name: str, record_id: Any) -> Any:
         """URL 上の主キー(常に文字列)を主キー列の論理型へ変換する(#E8)。
 
         本文は ``_clean_payload`` で coerce されるのに主キーだけ未変換だと、
         SQLite 以外(PostgreSQL/MySQL)で ``integer = '5'(text)`` の型不一致に
-        なり得る。型に合わない id は該当レコードが存在し得ないため、見つからな
-        かったものとして扱う。
+        なり得る。型に合わない id・列に入らない id(SQLite の 64 ビットを超える
+        整数など)は該当レコードが存在し得ないため、見つからなかったものとして扱う。
         """
         tdef = self.config.tables[table_name]
+        limits = self._value_limits(table_name)
         try:
-            return coerce(record_id, tdef.column_type(tdef.primary_key))
+            key = coerce(record_id, tdef.column_type(tdef.primary_key))
+            if limits is not None:
+                limits({tdef.primary_key: key})
         except CoercionError:
             raise RecordNotFoundError(
                 f"id={record_id} のレコードが見つかりません"
             ) from None
+        return key
 
     def _clean_payload(self, table_name: str, data: dict[str, Any], *, drop_pk: bool):
-        """設定の列だけ残し、論理型に変換する。未知の列は捨てる。"""
+        """設定の列だけ残し、論理型に変換する。未知の列は捨てる。
+
+        変換できない値・DB の列に入らない値(長すぎる文字列・範囲外の整数)は 422。
+        """
         tdef = self.config.tables[table_name]
         pk = tdef.primary_key
         allowed = set(tdef.column_names)
+        limits = self._value_limits(table_name)
         cleaned: dict[str, Any] = {}
-        for key, value in data.items():
-            if key not in allowed:
-                continue
-            if drop_pk and key == pk:
-                continue
-            try:
+        try:
+            for key, value in data.items():
+                if key not in allowed:
+                    continue
+                if drop_pk and key == pk:
+                    continue
                 cleaned[key] = coerce(value, tdef.column_type(key))
-            except CoercionError as exc:
-                raise InvalidPayloadError(str(exc)) from exc
+            if limits is not None:
+                limits(cleaned)
+        except CoercionError as exc:
+            raise InvalidPayloadError(str(exc)) from exc
         if not cleaned:
             raise InvalidPayloadError("有効な列が 1 つもありません")
         return cleaned

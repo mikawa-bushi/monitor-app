@@ -75,6 +75,26 @@ def test_a_csv_that_failed_on_a_locked_db_is_retried(env, keep):
     assert watcher.poll_once() == []  # 成功した後は変わるまで読まない
 
 
+@pytest.mark.parametrize("keep", [False, True], ids=["replace", "append"])
+def test_an_integer_beyond_64_bits_does_not_stop_the_watcher(env, keep):
+    """SQLite の整数に入らない値の行は読み飛ばし、失敗として取り込み直し続けない。"""
+    config, registry, db, csv_dir, _db_file = env
+    csv = csv_dir / "items.csv"
+    csv.write_text("id,name\n1,a\n")
+    importer = CsvImporter(config, registry, db, csv_dir)
+    importer.import_table("items", csv)
+    watcher = IngestWatcher(importer, 0.5, keep=keep)
+    watcher.setup()
+    csv.write_text(f"id,name\n1,a\n{2**70},b\n3,c\n")
+    assert watcher.poll_once() == ["items"]
+    watcher.record_result()
+    assert watcher.last_error is None
+    with db.connect() as conn:
+        ids = [row[0] for row in conn.execute(text("SELECT id FROM items ORDER BY id"))]
+    assert ids == [1, 3]
+    assert watcher.poll_once() == []
+
+
 def test_the_error_stays_visible_until_the_retry_succeeds(env, monkeypatch):
     config, registry, db, csv_dir, _db_file = env
     csv = csv_dir / "items.csv"

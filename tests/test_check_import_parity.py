@@ -208,6 +208,22 @@ def test_duplicate_primary_keys_are_an_error_in_check_and_named_by_the_import(tm
     )
 
 
+def test_check_reports_an_integer_sqlite_cannot_store(tmp_path):
+    """SQLite の整数(64 ビット)に入らない値の行は取り込みが読み飛ばすので、点検も知らせる。"""
+    huge = 2**70
+    issues, result = _run(
+        tmp_path,
+        {"columns": {"id": "int", "note": "str", "n": "int"}},
+        f"id,note,n\n1,ok,1\n2,ok,{huge}\n3,ok,3\n".encode(),
+    )
+    (issue,) = [i for i in issues if i.code == "csv-db-limit"]
+    assert issue.level == "warning"
+    assert issue.message.startswith(f"items.csv 3 行目: 列 n の値 {huge} は SQLite")
+    assert "SQLite では入ります" not in issue.hint
+    assert (result.inserted, result.skipped) == (2, 1)
+    assert result.warnings[0].startswith(f"items.csv 3行目: 列 n の値 {huge} は SQLite")
+
+
 def test_check_reports_values_that_server_databases_reject(tmp_path):
     # n(主キー・外部キー以外の整数列)は新しく作る表では BIGINT のため入るが、主キーの
     # id は INTEGER(32 ビット)のまま

@@ -16,8 +16,8 @@ pandas の ``to_sql(if_exists="replace")`` のようにデータ側の推論で�
   読めている CSV に壊れたバイトが混じっただけなら、その行だけを行番号つきの警告を
   残して読み飛ばす(D3-01, D3-02)。
 - 行の中の NUL(電源断で末尾が 0 埋めになった SD カードなど)は取り除き、CSV として
-  読めない行は読み飛ばす(D3-09)。PostgreSQL / MySQL の列に入らない値(長すぎる文字列・
-  範囲外の整数)の行も同じく読み飛ばす(D3-06)。
+  読めない行は読み飛ばす(D3-09)。DB の列に入らない値(PostgreSQL / MySQL では長すぎる
+  文字列・範囲外の整数、SQLite では 64 ビットを超える整数)の行も同じく読み飛ばす(D3-06)。
 - 追記監視は前回の続き(バイト位置)から完全な行だけを読む(:meth:`CsvImporter.tail_append`
   — PERF-05, PERF-06)。読み取り位置は取り込んだ行と同じトランザクションで DB に保存し、
   再起動後もその続きから読む(停止中に追記された行も取りこぼさない — D3-03)。
@@ -231,7 +231,7 @@ class CsvFileCheck:
     failures: dict[str, tuple[int, str]] = field(default_factory=dict)
     #: int / float の列 → 先頭の 0 が落ちる最初の値(``007`` など)。
     leading_zeros: dict[str, tuple[int, str]] = field(default_factory=dict)
-    #: 列 → DB の列に入らない最初の値と理由(PostgreSQL / MySQL — D3-06)。
+    #: 列 → DB の列に入らない最初の値と理由(D3-06)。
     too_large: dict[str, tuple[int, str]] = field(default_factory=dict)
     #: 列名から str と推論した列のうち、値がすべて数値の列 → 勧める型(DX-08)。
     numeric: dict[str, str] = field(default_factory=dict)
@@ -309,17 +309,6 @@ class _CheckedPlan:
             if non_ascii:
                 stats.good += 1
         return self._convert(raw)
-
-
-class _GuardedPlan:
-    """変換した行が DB の列の制限に収まるかを確かめる変換(D3-06)。"""
-
-    def __init__(self, plan: Any, limits: ValueLimits) -> None:
-        self._convert = plan.convert
-        self._limits = limits
-
-    def convert(self, raw: Sequence[str]) -> dict[str, Any]:
-        return self._limits(self._convert(raw))
 
 
 @dataclass
@@ -519,7 +508,7 @@ class CsvImporter:
         self._converters: dict[str, RowConverter] = {}
         #: 一度だけ出す警告の記録(文字コードの判別、DX-08 の型の推奨)。
         self._warned: set = set()
-        #: テーブル → DB の列の制限(サーバー DB だけ。DB の列の型から 1 度だけ作る)。
+        #: テーブル → DB の列の制限(DB の列の型から 1 度だけ作る)。
         self._limits: dict[str, ValueLimits | None] = {}
         self._tail_store = None
 
@@ -687,15 +676,19 @@ class CsvImporter:
 
         戻り値は ``(rows, skipped, warnings)``。未知列は破棄。型変換に失敗した
         行と、値がすべて空の行(Excel が書き出すカンマだけの行)はスキップして
-        警告に積む。
+        警告に積む。DB の列に入らない値の行も同じ(取り込みと同じ行を数える)。
         """
         path = Path(csv_path)
         src = _Source(table_name, path, TableImportResult(table=table_name))
         src.encodings, _header = self._sniff(path)
+        with self.db.connect() as conn:
+            limits = self._value_limits(conn, table_name)
 
         def attempt(encoding: str, _expect: HeaderPlan | None, lossy: bool):
             stats = _Stats()
-            records = self._records(table_name, path, encoding, stats, lossy=lossy)
+            records = self._records(
+                table_name, path, encoding, stats, lossy=lossy, limits=limits
+            )
             try:
                 rows = list(records)
             finally:
@@ -756,8 +749,8 @@ class CsvImporter:
         """CSV を取り込みと同じ規則(文字コードの判別・見出しの対応・値の変換・読めない
         行の扱い)で読み、取り込んだらどうなるかを調べる(DB には書き込まない)。
 
-        ``limit`` は調べるデータ行の上限(大きなファイル用)。``database_url`` が
-        PostgreSQL / MySQL なら、その列に入らない値(D3-06)も調べる。読めない CSV は
+        ``limit`` は調べるデータ行の上限(大きなファイル用)。``database_url`` を渡すと、
+        その DB の列に入らない値(D3-06)も調べる。読めない CSV は
         :class:`CsvEncodingError`。
         """
         path = Path(csv_path)
@@ -1126,7 +1119,7 @@ class CsvImporter:
                         if work.plan is not None and rows:
                             plan: Any = work.plan
                             if limits is not None:
-                                plan = _GuardedPlan(plan, limits)
+                                plan = limits.guard(plan)
                             if checked:
                                 plan = _CheckedPlan(plan, work.encoding or "utf-8")
                             records = self._convert_rows(rows, plan, path.name, stats)
@@ -1611,7 +1604,7 @@ class CsvImporter:
                 return
             plan: Any = self._converter(src.table).header_plan(header)
             if limits is not None:
-                plan = _GuardedPlan(plan, limits)
+                plan = limits.guard(plan)
             convert = _CheckedPlan(plan, encoding, _Stats() if lossy else None).convert
             for line, raw in _numbered_rows(reader):
                 try:
@@ -1672,9 +1665,7 @@ class CsvImporter:
         return _NumericHint(columns) if columns else None
 
     def _value_limits(self, conn, table_name: str) -> ValueLimits | None:
-        """サーバー DB の列の制限(SQLite は None)。DB の列の型から 1 度だけ作る。"""
-        if conn.dialect.name == "sqlite":
-            return None
+        """DB の列の制限。DB の列の型から 1 度だけ作る。"""
         if table_name not in self._limits:
             self._limits[table_name] = reflected_limits(
                 conn, self.registry.get(table_name)
@@ -1718,7 +1709,7 @@ class CsvImporter:
                 raise _PlanMismatch()
             converter: Any = plan
             if limits is not None:
-                converter = _GuardedPlan(converter, limits)
+                converter = limits.guard(plan)
             if lossy:
                 converter = _CheckedPlan(converter, encoding, stats)
             yield from self._convert_rows(reader, converter, path.name, stats)

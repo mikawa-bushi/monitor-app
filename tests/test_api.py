@@ -7,6 +7,9 @@ from monitor_app import MonitorConfig, TableDef
 from monitor_app.main import create_app
 from monitor_app.settings.runtime import AppSettings
 
+#: SQLite の整数(64 ビット)に入らない値。
+HUGE = 2**70
+
 
 class TestSchema:
     def test_schema_lists_tables(self, client):
@@ -79,6 +82,59 @@ class TestWrite:
 
     def test_delete_missing(self, client):
         assert client.delete("/api/tables/products/999").status_code == 404
+
+
+class TestIntegerOutOfRange:
+    """SQLite の整数に入らない値は、ほかの入らない値と同じ形の 422 / 404 で断る。"""
+
+    @pytest.fixture
+    def api(self, app) -> TestClient:
+        return TestClient(app, raise_server_exceptions=False)
+
+    @staticmethod
+    def _assert_invalid(res, column: str) -> None:
+        assert res.status_code == 422, res.text
+        detail = res.json()["detail"]
+        assert set(detail) == {"code", "message"}
+        assert detail["code"] == "INVALID_PAYLOAD"
+        assert f"列 {column} の値 {HUGE}" in detail["message"]
+
+    @pytest.mark.parametrize("value", [HUGE, str(HUGE)], ids=["number", "form text"])
+    def test_create(self, api, value):
+        res = api.post(
+            "/api/tables/orders", json={"user_id": value, "product_id": 1, "amount": 1}
+        )
+        self._assert_invalid(res, "user_id")
+        assert api.get("/api/tables/orders").json()["count"] == 5
+
+    def test_update(self, api):
+        res = api.put("/api/tables/orders/1", json={"user_id": HUGE})
+        self._assert_invalid(res, "user_id")
+        assert api.get("/api/tables/orders/1").json()["data"]["user_id"] == 1
+
+    def test_ingest(self, api):
+        res = api.post(
+            "/api/ingest/users", json=[{"id": 6, "name": "ok"}, {"id": HUGE}]
+        )
+        self._assert_invalid(res, "id")
+        assert api.get("/api/tables/users").json()["count"] == 5
+
+    @pytest.mark.parametrize("method", ["GET", "PUT", "DELETE"])
+    def test_a_record_id_out_of_range_is_not_found(self, api, method):
+        body = {"name": "x"} if method == "PUT" else None
+        res = api.request(method, f"/api/tables/users/{HUGE}", json=body)
+        assert res.status_code == 404, res.text
+        detail = res.json()["detail"]
+        assert set(detail) == {"code", "message"}
+        assert detail["code"] == "RECORD_NOT_FOUND"
+
+    def test_the_largest_and_smallest_integers_are_stored(self, api):
+        rows = [{"id": 2**63 - 1, "name": "max"}, {"id": -(2**63), "name": "min"}]
+        assert api.post("/api/ingest/users", json=rows).status_code == 200
+        for row in rows:
+            res = api.get(f"/api/tables/users/{row['id']}")
+            assert res.status_code == 200, res.text
+            assert res.json()["data"]["name"] == row["name"]
 
 
 class TestViews:

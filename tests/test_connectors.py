@@ -449,6 +449,35 @@ def test_coercion_failure_skips_row(tmp_path):
     assert 3 in ids
 
 
+def test_an_integer_beyond_64_bits_skips_row(tmp_path, caplog):
+    """SQLite の整数に入らない値の行は警告を残して読み飛ばし、残りを取り込む。"""
+    json_path = tmp_path / "events.json"
+    json_path.write_text(
+        json.dumps(
+            [
+                {"id": 1, "name": "ok"},
+                {"id": 2**70, "name": "too large"},
+                {"id": 3, "name": "also_ok"},
+            ]
+        )
+    )
+    sdef = SourceDef(kind="json", path=str(json_path), table="events")
+    config = make_config(sources={"src": sdef})
+    db, registry, state = make_env(tmp_path, config)
+    connector = JsonSourceConnector("src", sdef, config, registry, db, state)
+
+    with caplog.at_level("WARNING", logger="monitor_app.connectors"):
+        assert connector.poll_once().inserted == 2
+
+    with db.connect() as conn:
+        rows = conn.execute(registry.get("events").select()).fetchall()
+    assert sorted(r[0] for r in rows) == [1, 3]
+    assert any(
+        m.startswith(f"source 'src': 列 id の値 {2**70} は SQLite")
+        for m in caplog.messages
+    )
+
+
 # ---------------------------------------------------------------------------
 # 読み取れないソース: 0 行と見分けられる失敗(error)を返す
 # ---------------------------------------------------------------------------
