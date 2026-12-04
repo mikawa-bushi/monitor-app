@@ -538,7 +538,8 @@ def test_missing_integer_primary_key_that_is_a_foreign_key_is_a_warning(tmp_path
         (
             "warning",
             "notes.csv に主キーの列 'part_id' がありません(この主キーは自動採番"
-            "されないため、取り込みに失敗するか主キーが空になります)",
+            "されないため、取り込みが失敗します。ただし SQLite の整数の主キーには"
+            "行の番号が入ります)",
         )
     ]
 

@@ -985,7 +985,8 @@ class _DataChecker:
                     "warning",
                     "csv-header-missing",
                     f"{path.name} に主キーの列 '{col}' がありません(この主キーは"
-                    "自動採番されないため、取り込みに失敗するか主キーが空になります)",
+                    "自動採番されないため、取り込みが失敗します。ただし SQLite の"
+                    "整数の主キーには行の番号が入ります)",
                 )
             else:
                 self.add(
