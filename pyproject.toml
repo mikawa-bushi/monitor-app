@@ -32,7 +32,7 @@ dependencies = [
     "fastapi>=0.133,<1.0",
     # fastapi が使う。1.46.0 は fastapi の get_logger の呼び方と合わず、すべてのリクエストが
     # TypeError で失敗する(2026-12-04 公開)。1.45.2 未満には CVE-2026-126360 がある
-    "opentelemetry-api>=1.45.2,<1.46",
+    "opentelemetry-api>=1.45.2,<1.47",
     # 0.47 未満は SSE 接続中に SIGTERM で停止できない(sse-starlette の
     # handle_exit パッチが間に合わない)。0.47 以降は即時に停止する。
     # [standard](uvloop・httptools など)は依存を減らすため付けない。利用者が同じ環境に
@@ -55,7 +55,7 @@ dependencies = [
     # 3.1 未満は停止用のイベントが最初のイベントループに結び付き、ループが変わると
     # SSE が動かない(2.x)、または SIGTERM での停止が数秒遅れる(3.0)。3.3 未満には
     # 停止の合図(shutdown_event)が無く、停止のたびに接続ごとの ERROR がログに残る
-    "sse-starlette>=3.3,<4.0",
+    "sse-starlette>=3.3,<5.0",
     # MySQL 対応。1.2 未満は MySQL 8 の既定の認証方式(caching_sha2_password)で、
     # サーバーの再起動後やパスワード違いのときに cryptography が無いと RuntimeError になる
     # (正しいパスワードでも接続できない)
