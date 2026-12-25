@@ -1085,8 +1085,8 @@ def test_dashboard_says_no_alerts_only_while_it_can_tell(server, tab):
         )
         tab.eval("""window.__fetch = window.fetch;
             window.fetch = () => Promise.reject(new Error("offline")); 1""")
-        tab.wait_for(f'{status}.includes("データを更新できません")')
-        assert tab.eval(shown) is False
+        # 数字のカードやグラフが先に失敗すると、アラートの行はその後で消える
+        tab.wait_for(f'{status}.includes("データを更新できません") && !({shown})')
         tab.eval("window.fetch = window.__fetch; 1")
         tab.wait_for(f'{shown} && {status}.startsWith("最終更新")', timeout=15)
     finally:
