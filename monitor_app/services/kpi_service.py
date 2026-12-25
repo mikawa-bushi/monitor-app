@@ -68,6 +68,7 @@ class KpiService:
             "display": self._format(card, value),
             "unit": card.unit,
             "target": card.target,
+            "higher_is_better": card.higher_is_better,
             "status": self._status(card, value),
             "link_view": card.link_view,
         }, failed

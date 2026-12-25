@@ -169,6 +169,16 @@ class TestKpiChart:
         count = next(k for k in kpis if k["key"] == "count")
         assert count["value"] == 3.0 and count["status"] == "good"
 
+    @pytest.mark.parametrize(("higher", "status"), [(True, "bad"), (False, "good")])
+    def test_kpis_say_which_direction_is_good(self, higher, status):
+        card = KpiCard(
+            title="不良", query="SELECT 2", target=3, higher_is_better=higher
+        )
+        config = MonitorConfig(kpis={"defects": card})
+        client = TestClient(create_app(config, AppSettings(database_url="sqlite://")))
+        [kpi] = client.get("/api/kpis").json()["kpis"]
+        assert (kpi["higher_is_better"], kpi["status"]) == (higher, status)
+
     def test_chart_embedded_in_page(self, fclient):
         html = fclient.get("/table/products_view").text
         assert 'id="chart"' in html and "chart-config" in html
