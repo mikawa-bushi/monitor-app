@@ -38,6 +38,12 @@ class DashboardLayout:
     unknown_views: list[str]
     unknown_kpis: list[str]
 
+    @property
+    def all_hidden(self) -> bool:
+        """出すものはあるのに、すべて隠してあるか。"""
+        hidden = self.hidden_kpis or any(card.default for card in self.spare_cards)
+        return bool(hidden) and not self.kpis and not self.cards
+
 
 def dashboard_layout(config: MonitorConfig) -> DashboardLayout:
     """設定からダッシュボードの中身を決める。

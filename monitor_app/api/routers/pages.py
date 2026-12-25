@@ -129,8 +129,9 @@ def index(
             config,
             views=list(config.views.keys()),
             current_page="dashboard",
-            has_charts=any(v["chart"] for v in dash_views),
-            has_kpis=bool(layout.kpis),
+            layout=layout,
+            has_charts=any(not card.table for card in layout.cards),
+            has_tables=any(card.table for card in layout.cards),
             has_alert_rules=any(rule.enabled for rule in config.alerts),
             refresh_interval_ms=config.refresh_interval_ms,
             form_tables=[

@@ -244,6 +244,24 @@ def test_page_follows_the_layout_and_keeps_hidden_views_reachable():
     assert _listed(html) == ["a"]
 
 
+@pytest.mark.parametrize(
+    ("views", "kpis", "dashboard", "says_so"),
+    [
+        pytest.param(VIEWS, "x", {}, False, id="何も隠していない"),
+        pytest.param({"log": False}, "", {}, False, id="出すものが初めから無い"),
+        pytest.param(VIEWS, "x", {"cards": ALL_HIDDEN}, False, id="数字は出ている"),
+        pytest.param(VIEWS, "", {"cards": ALL_HIDDEN}, True, id="グラフを全部隠した"),
+        pytest.param(
+            {}, "x", {"kpis": [DashboardKpi(kpi="x", hidden=True)]}, True, id="数字だけ"
+        ),
+    ],
+)
+def test_page_says_so_when_everything_is_hidden(views, kpis, dashboard, says_so):
+    config = _config(views, kpis, dashboard=DashboardConfig(**dashboard))
+    html = _client(config).get("/").text
+    assert ("すべて隠してあります" in html) is says_so
+
+
 def test_page_has_no_kpi_area_when_every_kpi_is_hidden():
     config = _config(VIEWS, "x")
     assert 'id="kpi-grid"' in _client(config).get("/").text
