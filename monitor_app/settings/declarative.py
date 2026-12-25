@@ -456,6 +456,7 @@ class AlertRule(_ConfigModel):
     level: Literal["info", "warning", "critical"] = "warning"
     message: str = ""  # 空ならルールから自動生成
     notify: list[str] = Field(default_factory=list)  # 通知チャネル名
+    enabled: bool = True  # False なら設定に残すだけで、評価も通知もしない
 
     def describe(self) -> str:
         if self.message:

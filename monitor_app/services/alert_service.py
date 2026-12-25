@@ -86,22 +86,24 @@ class AlertEngine:
 
     @staticmethod
     def _index(config: MonitorConfig) -> dict[str, list[AlertRule]]:
+        """ビューごとのルール。止めてあるルール(``enabled=False``)は入れない。"""
         by_view: dict[str, list[AlertRule]] = {}
         for rule in config.alerts:
-            by_view.setdefault(rule.view, []).append(rule)
+            if rule.enabled:
+                by_view.setdefault(rule.view, []).append(rule)
         return by_view
 
     def reconfigure(self, config: MonitorConfig) -> None:
         """ルールを差し替える(画面で設定を変えたとき。サーバーは止めない)。
 
-        消えたルール・条件(ビュー・列・比較・閾値)を変えたルールの発火中のアラートは、
-        通知せずに解除する(ルールが無くなったので「復帰」とは言えない)。評価済みの記録を
-        捨て、次の評価で全ビューを新しいルールで評価し直す(違反していれば、条件を変えた
-        ルールは新しく発火して通知する)。メッセージ・レベル・通知先だけを変えたルールは
-        発火中のまま、次の評価から新しい値を使う。
+        消えたルール・止めたルール・条件(ビュー・列・比較・閾値)を変えたルールの発火中の
+        アラートは、通知せずに解除する(ルールが無くなったので「復帰」とは言えない)。
+        評価済みの記録を捨て、次の評価で全ビューを新しいルールで評価し直す(違反していれば、
+        条件を変えたルールは新しく発火して通知する)。メッセージ・レベル・通知先だけを変えた
+        ルールは発火中のまま、次の評価から新しい値を使う。
         """
         by_view = self._index(config)
-        keys = {self._rule_key(rule) for rule in config.alerts}
+        keys = {self._rule_key(rule) for rules in by_view.values() for rule in rules}
         with self._lock:
             self.config = config
             self._by_view = by_view

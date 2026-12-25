@@ -493,6 +493,22 @@ def test_put_without_the_layout_as_older_clients_send_it_means_the_defaults():
     assert app.state.config.dashboard == DashboardConfig(columns=2)
 
 
+def test_an_alert_is_switched_off_and_on_without_a_restart():
+    client = TestClient(_app(_config(alerts=[AlertRule(**_RULE)])))
+    rows = [{"id": 1, "line": "A", "temp": 90}]
+    client.post("/api/ingest/readings", json=rows)
+
+    def alerts() -> int:
+        client.get("/api/views/hot")
+        return len(client.get("/api/alerts").json()["alerts"])
+
+    assert alerts() == 1
+    for enabled in (False, True):
+        res = _patch(client, {"alerts": [{**_RULE, "enabled": enabled}]})
+        assert res.status_code == 200, res.text
+        assert alerts() == int(enabled)
+
+
 def test_reset_returns_to_config_py():
     app = _app()
     client = TestClient(app)
@@ -746,6 +762,17 @@ def test_an_error_that_the_save_adds_stops_it(change, added):
         assert [code for code, blocking in _errors(res) if blocking] == [added]
     assert app.state.config is before
     assert _stored(app) is None
+
+
+def test_a_rule_on_a_missing_column_is_kept_only_while_it_is_off():
+    client = TestClient(_app())
+    res = _patch(client, {"alerts": [{**_BAD_RULE, "enabled": False}]})
+    assert res.status_code == 200, res.text
+    [issue] = res.json()["issues"]
+    assert (issue["level"], issue["code"]) == ("warning", "alert-column")
+    res = _patch(client, {"alerts": [_BAD_RULE]})
+    assert res.status_code == 422
+    assert _errors(res) == [("alert-column", True)]
 
 
 def test_check_tells_what_would_stop_the_save():

@@ -110,6 +110,59 @@ def test_older_snapshot_does_not_overwrite_a_newer_evaluation(notified):
 
 
 # ---------------------------------------------------------------------------
+# 止めてあるルール(enabled=False)
+# ---------------------------------------------------------------------------
+def _with_rules(*changes: dict) -> MonitorConfig:
+    """_config() のルールの一部を変えたものを並べた設定。"""
+    config = _config()
+    [rule] = config.alerts
+    config.alerts = [rule.model_copy(update=change) for change in changes]
+    return config
+
+
+def _levels(engine: AlertEngine) -> list[str]:
+    return [alert["level"] for alert in engine.active_alerts()]
+
+
+def test_a_disabled_rule_is_neither_evaluated_nor_notified(notified):
+    engine = AlertEngine(_with_rules({"enabled": False}), _settings())
+    engine.evaluate_view("v", [{"temp": 95}])
+    assert engine.active_alerts() == []
+    assert notified == []
+
+
+def test_switching_a_rule_off_clears_its_alert_without_a_recovery_notice(notified):
+    engine = AlertEngine(_config(), _settings())
+    engine.evaluate_view("v", [{"temp": 95}])
+    engine.reconfigure(_with_rules({"enabled": False}))
+    assert engine.active_alerts() == []
+    engine.evaluate_view("v", [{"temp": 20}])
+    assert [subject for subject, _ in notified] == ["異常検知: v"]
+
+    engine.reconfigure(_config())  # 動かし直すと、違反していれば新しく知らせる
+    engine.evaluate_view("v", [{"temp": 95}])
+    assert [subject for subject, _ in notified] == ["異常検知: v"] * 2
+
+
+@pytest.mark.parametrize("order", [[True, False], [False, True]])
+def test_a_disabled_rule_with_the_same_condition_changes_nothing(notified, order):
+    engine = AlertEngine(_config(), _settings())
+    engine.evaluate_view("v", [{"temp": 95}])
+    engine.reconfigure(
+        _with_rules(
+            *({"enabled": on, "level": "critical" if on else "info"} for on in order)
+        )
+    )
+    assert _levels(engine) == ["critical"]
+    engine.evaluate_view("v", [{"temp": 96}])
+    assert _levels(engine) == ["critical"]
+    assert [subject for subject, _ in notified] == ["異常検知: v"]
+    engine.evaluate_view("v", [{"temp": 20}])
+    assert engine.active_alerts() == []
+    assert [subject for subject, _ in notified] == ["異常検知: v", "復帰: v"]
+
+
+# ---------------------------------------------------------------------------
 # HTTP の読み取り経路
 # ---------------------------------------------------------------------------
 def test_paged_get_does_not_evaluate_but_reports_active_alerts(app, evaluations):

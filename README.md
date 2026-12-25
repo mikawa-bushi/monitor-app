@@ -516,6 +516,7 @@ config = MonitorConfig(
 | `level` | `"warning"` | `"info"`, `"warning"` or `"critical"`. The pages show お知らせ, 注意 or 重大 |
 | `message` | `""` | Text for the pages and the notifications. Empty: a text such as `temp_trend.temp > 80.0` |
 | `notify` | `[]` | Channels (`"console"`, `"webhook"`, `"email"`). The pages show the alert without any channel |
+| `enabled` | `True` | `False` keeps the rule in the settings but switches it off: it is not evaluated and sends nothing |
 
 **`KpiCard`** (values of `kpis`)
 

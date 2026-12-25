@@ -6,6 +6,7 @@
 - `config.py` の `dashboard` に、ホーム画面のカードの並びと見せ方を書く `cards`(`DashboardCard`)と、KPI カードの並びを書く `kpis`(`DashboardKpi`)を足した。カードは、並べ替え・非表示(`hidden`)・グラフのあるビューの表での表示(`as_table`)・幅(`width` の `"normal"`・`"wide"`・`"full"`)を書ける。グラフの無いビューもカードにできる。書かなかったビューと KPI は後ろに続くので、後から `config.py` に足したものも自動で出る。無い名前は読み飛ばし、`monitor-app check` が近い名前を添えて警告する(`dashboard-unknown-name`)。大型表示(`/kiosk`)と `/api/kpis`・`/api/alerts` には効かない
 - 画面で変えられる設定のうち、送った項目だけを変えて保存する `PATCH /api/settings` を足した(JSON Merge Patch。`null` はその項目を消し、リストは丸ごと置き換わる)。`revision` は必須。点検・応答・反映は `PUT` と同じで、画面で変えられない項目を送ると `422 INVALID_SETTINGS`
 - `GET /api/views/batch` に `head` を足した。`?names=a,b&head=b` で、`b` は先頭の 10 行だけを返す(一部の行なので、アラートは評価しない)
+- アラートのルールを、消さずに止められるようにした。`AlertRule` に `enabled=False` と書くと、設定に残したまま評価も通知もしない。発生中に止めると、復帰の通知を出さずにアラートを消す。止めてあるルールの列がビューに無いときは、`monitor-app check` でエラーではなく警告になる
 
 ### Changed
 - 設定ページと `PUT /api/settings` は、その保存で増えるエラーがあるときだけ保存を止める。これまでは、使っている設定に前からあるエラー(`config.py` に書いた、実行できない SQL のビューなど)が 1 つでもあると、関係の無い変更も保存できなかった。前からあるエラーは、保存した後も知らせる。応答の `issues` の各項目に、保存を止めたかを示す `blocking` が付く。前からあるエラーが残っているときの保存の応答は `200` で、`ok` は `false`
