@@ -437,7 +437,7 @@ def test_missing_driver_module_is_an_error_as_in_the_other_commands(
     assert (
         "データベースのドライバ MySQLdb がインストールされていません" in result.stdout
     )
-    assert "mysql+pymysql://" in result.stdout  # 同梱のドライバの案内
+    assert "mysql+pymysql://" in result.stdout  # 追加機能のドライバの案内
     assert SECRET not in result.output
 
 

@@ -171,25 +171,33 @@ pydantic-core or MarkupSafe. Raspberry Pi OS configures pip to also use
 behind the newest pydantic-core release, and building pydantic-core yourself needs a
 Rust compiler. uv does not read pip's settings, so set
 `UV_EXTRA_INDEX_URL=https://www.piwheels.org/simple` when you use uv.
-The `[postgres]` extra is not available on 32-bit ARM. Use the built-in pg8000 driver
-(`postgresql+pg8000://...`).
+The `[postgres]` extra is not available on 32-bit ARM. Install `[pg8000]` there and write
+the database URL as `postgresql+pg8000://...`.
 
 ### Optional extras
 
 | Extra | Adds | Needed for |
 |---|---|---|
 | `xlsx` | openpyxl | Excel export: `/api/views/{view}/export?format=xlsx` (the view page has a CSV button only, so open this URL) |
-| `postgres` | psycopg (binary) | the fast PostgreSQL driver `postgresql+psycopg://` (pg8000 and PyMySQL are always included) |
+| `postgres` | psycopg (binary) | PostgreSQL: `postgresql+psycopg://` |
+| `mysql` | PyMySQL | MySQL: `mysql+pymysql://` |
+| `pg8000` | pg8000 | PostgreSQL on 32-bit ARM, where psycopg has no prebuilt package: `postgresql+pg8000://` (imports are more than ten times slower) |
+
+SQLite, the default database, needs no extra.
 
 ```sh
-pipx install "monitor-app[xlsx,postgres]"       # pipx: add --force if already installed
-uv tool install "monitor-app[xlsx,postgres]"    # uv: running it again adds the extras
+pipx install "monitor-app[xlsx,postgres]"       # add --force if already installed
+uv tool install "monitor-app[xlsx,postgres]"    # the same command changes the extras later
 ```
+
+Reinstalling leaves only the extras you name, so name all that you use.
 
 ### Offline / air-gapped PCs
 
 Download the packages on a PC with internet access and copy them over. Set the target
-PC's Python version and platform (here Python 3.12 on 64-bit Linux):
+PC's Python version and platform (here Python 3.12 on 64-bit Linux). For PostgreSQL or
+MySQL, write for example `monitor-app[xlsx,postgres]` in both places instead of
+`monitor-app[xlsx]`:
 
 ```sh
 # On the PC with internet access (needs uv and pip):
@@ -649,7 +657,7 @@ setting) or set them as environment variables, which win over `.env`.
 | Variable | Default | Description |
 |---|---|---|
 | **Database** | | |
-| `MONITOR_DATABASE_URL` | `sqlite:///instances/database.db` | Database URL (SQLAlchemy form). PostgreSQL: `postgresql+psycopg://…` (with `[postgres]`) or `postgresql+pg8000://…`; MySQL: `mysql+pymysql://…`. URL-encode `@ : /` in passwords (`@` → `%40`). |
+| `MONITOR_DATABASE_URL` | `sqlite:///instances/database.db` | Database URL (SQLAlchemy form). PostgreSQL: `postgresql+psycopg://…` (with `[postgres]`); MySQL: `mysql+pymysql://…` (with `[mysql]`). URL-encode `@ : /` in passwords (`@` → `%40`). |
 | `MONITOR_SQLITE_JOURNAL_MODE` | `wal` | SQLite journal mode: `wal` (readers and writers don't wait for each other), `delete`, `truncate`, `persist`, `memory` or `off`. Databases on network shares use `delete` automatically. |
 | `MONITOR_SQLITE_SYNCHRONOUS` | `normal` | `off`, `normal`, `full` or `extra`. `normal` applies only in WAL mode: a power cut can lose the last commits but never corrupts the file. Otherwise SQLite's `full` is used. |
 | `MONITOR_SQLITE_BUSY_TIMEOUT_MS` | `5000` | How long SQLite waits for a lock, in milliseconds. |
@@ -920,21 +928,24 @@ Caddy:
 ### PostgreSQL and MySQL
 
 ```sh
-pipx install "monitor-app[postgres]"   # psycopg, the fast PostgreSQL driver
+pipx install "monitor-app[postgres]"   # PostgreSQL
+pipx install "monitor-app[mysql]"      # MySQL
 ```
+
+If monitor-app is already installed, add `--force`. With uv, use `uv tool install`.
 
 ```sh
 # .env
 MONITOR_DATABASE_URL=postgresql+psycopg://monitor:change-me@db-server:5432/monitor
-# MONITOR_DATABASE_URL=postgresql+pg8000://monitor:change-me@db-server:5432/monitor   # no extra needed
 # MONITOR_DATABASE_URL=mysql+pymysql://monitor:change-me@db-server:3306/monitor
 ```
 
 - Write special characters in the password URL-encoded: `@` → `%40`, `:` → `%3A`,
   `/` → `%2F`. An unencoded `@` makes every command stop with a short message (the
   password is never printed). `postgres://...` URLs (as handed out by some cloud
-  services) are rejected with a hint to write `postgresql+psycopg://...` (or
-  `postgresql+pg8000://...` when psycopg is not installed).
+  services) are rejected with a hint to write `postgresql+psycopg://...`.
+- When the driver in the URL is not installed, every command stops and prints the command
+  that installs it.
 - At startup Monitor App waits up to `MONITOR_DB_WAIT_TIMEOUT` (15 s) for the database
   server, so it can start together with it (at boot, for example). Establishing a
   connection gives up after 10 s, also for a host that does not answer. Neither limit
@@ -1091,6 +1102,9 @@ pipx upgrade monitor-app          # or: uv tool upgrade monitor-app / pip instal
 monitor-app check --data          # read-only: reports what to adjust
 ```
 
+With PostgreSQL or MySQL, reinstall with the extra for the driver instead, for example
+`pipx install --force "monitor-app[mysql]"`.
+
 Existing projects and databases keep working. Things you may notice:
 
 - **SQLite switches to WAL** at the first start: `database.db-wal` and `database.db-shm`
@@ -1157,8 +1171,9 @@ Existing projects and databases keep working. Things you may notice:
 
   Use the Python that has monitor-app 2.4 (the `python` of its venv; for pipx or
   `uv tool` installs, `uvx --from monitor-app python -c "..."` works), and for
-  PostgreSQL/MySQL your `MONITOR_DATABASE_URL` instead of the SQLite URL. It prints how
-  many rows it converted. The same in SQL:
+  PostgreSQL/MySQL your `MONITOR_DATABASE_URL` instead of the SQLite URL (with `uvx`, add
+  the extra for the driver: `--from "monitor-app[mysql]"`). It prints how many rows it
+  converted. The same in SQL:
   `UPDATE _ingest_state SET cursor = json_extract(cursor, '$.v') WHERE cursor LIKE '{"v":%'`
   (SQLite), `UPDATE _ingest_state SET cursor = (cursor::json ->> 'v') WHERE cursor LIKE '{"v":%'`
   (PostgreSQL),
