@@ -134,16 +134,19 @@ class AlertEngine:
         消えたルール・止めたルール・条件(ビュー・列・比較・閾値)を変えたルールの発火中の
         アラートは、通知せずに解除する(ルールが無くなったので「復帰」とは言えない)。
         評価済みの記録を捨て、次の評価で全ビューを新しいルールで評価し直す(違反していれば、
-        条件を変えたルールは新しく発火して通知する)。メッセージ・レベル・通知先だけを変えた
-        ルールは発火中のまま、次の評価から新しい値を使う。
+        条件を変えたルールは新しく発火して通知する)。メッセージ・レベルだけを変えたルールは
+        発火中のまま、すぐに新しい値で出す。
         """
         by_view = self._index(config)
-        keys = {_rule_key(rule) for rules in by_view.values() for rule in rules}
+        rules = {_rule_key(rule): rule for group in by_view.values() for rule in group}
         with self._lock:
             self.config = config
             self._by_view = by_view
-            for key in [k for k in self._active if k not in keys]:
-                del self._active[key]
+            self._active = {
+                key: _build_alert(rules[key], alert.count)
+                for key, alert in self._active.items()
+                if key in rules
+            }
             self._evaluated.clear()
         self._warn_unusable_channels()
 

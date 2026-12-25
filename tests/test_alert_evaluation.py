@@ -144,6 +144,16 @@ def test_switching_a_rule_off_clears_its_alert_without_a_recovery_notice(notifie
     assert [subject for subject, _ in notified] == ["異常検知: v"] * 2
 
 
+def test_a_new_level_and_message_show_before_the_next_evaluation(notified):
+    engine = AlertEngine(_config(), _settings())
+    engine.evaluate_view("v", [{"temp": 95}, {"temp": 96}])
+    engine.reconfigure(_with_rules({"level": "info", "message": "温度が高めです"}))
+    [alert] = engine.active_alerts()
+    assert (alert["level"], alert["message"]) == ("info", "温度が高めです")
+    assert alert["count"] == 2
+    assert len(notified) == 1  # 発火中のままなので、知らせ直さない
+
+
 @pytest.mark.parametrize("order", [[True, False], [False, True]])
 def test_a_disabled_rule_with_the_same_condition_changes_nothing(notified, order):
     engine = AlertEngine(_config(), _settings())

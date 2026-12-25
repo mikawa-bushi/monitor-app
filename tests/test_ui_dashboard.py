@@ -105,15 +105,18 @@ def test_dashboard_has_status_bar_and_grid(client_with_chart):
     assert 'id="dashboard-grid"' in res.text
 
 
-def test_no_alerts_line_needs_an_alert_rule(config_with_chart, client_with_chart):
+@pytest.mark.parametrize("enabled", [True, False])
+def test_no_alerts_line_needs_a_working_alert_rule(
+    config_with_chart, client_with_chart, enabled
+):
     """何も監視していないのに「アラートはありません」と言わない。"""
     assert "アラートはありません" not in client_with_chart.get("/").text
     config_with_chart.alerts = [
-        AlertRule(view="chart_view", column="amount", op=">", value=1)
+        AlertRule(view="chart_view", column="amount", op=">", value=1, enabled=enabled)
     ]
     settings = AppSettings(database_url="sqlite:///:memory:")
-    watching = TestClient(create_app(config_with_chart, settings))
-    assert "アラートはありません" in watching.get("/").text
+    page = TestClient(create_app(config_with_chart, settings)).get("/").text
+    assert ("アラートはありません" in page) is enabled
 
 
 def test_chart_less_views_appear_in_list(client_with_chart):

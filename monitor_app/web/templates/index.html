@@ -2,12 +2,12 @@
   index.html — ダッシュボードホームページ。
 
   base.html を継承する。base.html の共通コンテキストに加えて受け取る変数:
-    dashboard_json      : str  — JSON文字列。{columns, views:[{name,title,chart}]}
-    list_views          : list — chart なしビューの nav_groups と同形式
+    dashboard_json      : str  — JSON文字列。{columns, views:[{name,title,chart,table,width}], kpis}
+    list_views          : list — カードになっていないビュー。nav_groups と同形式
     nav_groups          : list — 全ビューのグループ一覧
     has_kiosk           : bool
     has_kpis            : bool
-    has_alert_rules     : bool — アラートのルールが 1 つでもあるか
+    has_alert_rules     : bool — 動いているアラートのルールが 1 つでもあるか
     refresh_interval_ms : int
     form_tables         : list — [{name, heading}](heading は FormDef.heading())
 #}
