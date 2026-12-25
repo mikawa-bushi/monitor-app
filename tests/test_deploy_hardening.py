@@ -19,7 +19,6 @@ import tomllib
 from pathlib import Path
 
 import pytest
-import yaml
 from cli_runner import CliRunner
 from contract import helpers
 
@@ -258,6 +257,19 @@ def test_jinja2_floor_excludes_versions_with_known_vulnerabilities():
 WORKFLOWS = sorted((ROOT / ".github" / "workflows").glob("*.yml"))
 
 
+def _yaml_text(path: Path) -> str:
+    """YAML の文字列。コメントと空行は除く。"""
+    text = re.sub(r"(^| +)#.*", "", path.read_text(encoding="utf-8"), flags=re.M)
+    return re.sub(r"^\s*\n", "", text, flags=re.M)
+
+
+def _yaml_block(text: str, key: str) -> str:
+    """``key:`` の行に続く、それより深く字下げした行(YAML を読むための依存は足さない)。"""
+    found = re.search(rf"^( *){key}:\n((?:\1 +.*\n)+)", text, re.M)
+    assert found, f"{key}: が無い"
+    return found[2]
+
+
 @pytest.mark.parametrize("workflow", WORKFLOWS, ids=lambda p: p.name)
 def test_workflow_actions_are_pinned_to_commit_shas(workflow):
     for line in workflow.read_text(encoding="utf-8").splitlines():
@@ -271,30 +283,21 @@ def test_workflow_actions_are_pinned_to_commit_shas(workflow):
 
 @pytest.mark.parametrize("workflow", WORKFLOWS, ids=lambda p: p.name)
 def test_checkouts_do_not_persist_credentials(workflow):
-    data = yaml.safe_load(workflow.read_text(encoding="utf-8"))
-    for job in data["jobs"].values():
-        for step in job.get("steps", []):
-            if str(step.get("uses", "")).startswith("actions/checkout@"):
-                assert step.get("with", {}).get("persist-credentials") is False
+    jobs = _yaml_block(_yaml_text(workflow), "jobs")
+    for step in re.split(r"^ *- ", jobs, flags=re.M):
+        if "actions/checkout@" in step:
+            assert "persist-credentials: false\n" in _yaml_block(step, "with")
 
 
 def test_trusted_publisher_contract_is_kept():
     build = ROOT / ".github" / "workflows" / "build.yml"
     if not build.is_file():
         pytest.skip("ワークフローが無い(sdist などリポジトリの外で実行している)")
-    data = yaml.safe_load(build.read_text(encoding="utf-8"))
-    publish = data["jobs"]["publish"]
-    assert publish["environment"]["name"] == "pypi"
-    assert publish["permissions"] == {"id-token": "write"}
-    assert any(
-        str(step.get("uses", "")).startswith("pypa/gh-action-pypi-publish@")
-        for step in publish["steps"]
-    )
-    dependabot = yaml.safe_load(
-        (ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8")
-    )
+    publish = _yaml_block(_yaml_text(build), "publish")
+    assert "name: pypi\n" in _yaml_block(publish, "environment")
+    assert _yaml_block(publish, "permissions").strip() == "id-token: write"
+    assert "uses: pypa/gh-action-pypi-publish@" in publish
     # アクションの SHA 固定を Dependabot が更新し、Python の依存(uv.lock)も見張る。
-    assert {u["package-ecosystem"] for u in dependabot["updates"]} == {
-        "github-actions",
-        "uv",
-    }
+    updates = _yaml_block(_yaml_text(ROOT / ".github" / "dependabot.yml"), "updates")
+    ecosystems = set(re.findall(r"package-ecosystem: *(\S+)", updates))
+    assert ecosystems == {"github-actions", "uv"}
