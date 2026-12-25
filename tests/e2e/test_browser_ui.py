@@ -276,7 +276,7 @@ def server(tmp_path_factory):
     project = tmp / "proj"
     config = project / "config.py"
     text = config.read_text(encoding="utf-8")
-    # critical のアラートが出ているとキオスクはローテーションを止めるため warning にする
+    # critical のアラートが出ている間はキオスクがそのビューに留まるため warning にする
     text = text.replace('level="critical",', 'level="warning",')
     text = text.replace("KioskConfig(rotate_seconds=15", "KioskConfig(rotate_seconds=2")
     # 主キーを自動で採番しない(文字列の主キーの)表とそのフォーム
@@ -521,6 +521,27 @@ def test_kiosk_rotates_through_the_views(server, tab):
         tab.cdp.pump(0.25)
     assert len(set(seen)) >= 3, seen
     assert tab.errors() == []
+
+
+def test_kiosk_goes_to_the_view_with_a_critical_alert_and_stays(server, tab):
+    """3 つ目のビューに重大なアラートが出ている間は、そこを映し続ける(切り替えは 2 秒ごと)。"""
+    title = 'document.getElementById("kiosk-title").textContent'
+    try:
+        _change_alert(server, level="critical")
+        tab.goto(_url(server, "/kiosk"))
+        tab.wait_for(
+            f'{title} === "注文サマリー"'
+            ' && document.body.classList.contains("alert-critical")'
+        )
+        shown = set()
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            shown.add(tab.eval(title))
+            tab.cdp.pump(0.25)
+        assert shown == {"注文サマリー"}
+        assert tab.errors() == []
+    finally:
+        _reset_settings(server)
 
 
 def test_kiosk_uses_the_full_screen_width(server, tab):

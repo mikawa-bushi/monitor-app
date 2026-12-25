@@ -39,8 +39,9 @@ Open http://127.0.0.1:9990. What to look at:
   their best-before date (重大, critical) and an item below safety stock (注意, warning).
   The link in a row opens its table. About 90 seconds later a delivery arrives and the
   safety-stock row clears.
-- **Other screens**: `/kiosk` (wallboard) and `/form/movements` (entry form). When the
-  demo runs on your own PC, `/settings` (edit settings in the browser) works too.
+- **Other screens**: `/kiosk` (wallboard; it stays on the view with the critical alert)
+  and `/form/movements` (entry form). When the demo runs on your own PC, `/settings`
+  (edit settings in the browser) works too.
 
 The data lives in a temporary database that is deleted on exit. At start the demo
 prints where its `config.py` is.
@@ -87,7 +88,7 @@ Coming from 2.3? Read **Upgrading from 2.3.x** below.
 | One declarative config file | Tables, views (any SQL `SELECT`), cell styles, alerts, KPIs, forms; validated at startup, typos reported with the line number | `config.py` + `monitor-app check` |
 | Live updates | Server-Sent Events push changes to the browser; polling fallback | default (`refresh_mode="sse"` or `"polling"`) |
 | Dashboard | Home page with mini charts (1–4 columns), KPI cards and a grouped view list; light and dark theme | `dashboard=DashboardConfig(...)` |
-| Andon wallboard | Full-screen rotating views with a green/amber/red status light | `/kiosk`, `kiosk=KioskConfig(...)` |
+| Andon wallboard | Full-screen rotating views with a green/amber/red status light; a critical alert brings up its view and keeps it there | `/kiosk`, `kiosk=KioskConfig(...)` |
 | Trend / SPC charts | Line and bar charts with UCL / LCL / target lines | `ViewDef(chart=ChartDef(...))` |
 | Threshold alerts | Rows at the top of the pages (most severe first, each with a link to its table), browser notification, webhook (Slack, Teams), e-mail; notified once per change, retried on failure | `alerts=[AlertRule(...)]` |
 | Operator entry forms | Touch-friendly forms generated from the table definition | `TableDef(form=FormDef(...))`, `/form/{table}` |
@@ -532,7 +533,7 @@ config = MonitorConfig(
 
 | Key | Default | Description |
 |---|---|---|
-| `views` | `[]` | Views to rotate. Empty: all views |
+| `views` | `[]` | Views to rotate. Empty: all views. While a `"critical"` alert is active, only the views with such an alert are shown (in turn; if none of them is in this list, the rotation goes on as usual) |
 | `rotate_seconds` | `15` | Seconds per view |
 | `theme` | `"dark"` | `"dark"` or `"light"` |
 
