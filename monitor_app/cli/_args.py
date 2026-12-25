@@ -84,6 +84,7 @@ def parse_args(parser: argparse.ArgumentParser, args: list[str]) -> dict[str, An
     ``parse_intermixed_args`` は使わない。``--`` の扱いが Python の版で違い、3.11 では
     ``startproject -- -p`` が「name が無い」という誤りになる。
     """
+    # オプション名 → 定義。argparse に公開の取り出し方が無いため、非公開の表を読む
     known = parser._option_string_actions
     options: list[str] = []
     positionals: list[str] = []
