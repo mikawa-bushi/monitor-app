@@ -820,13 +820,25 @@ def test_empty_alert_banner_stays_in_the_accessibility_tree(server, tab):
 ALERT_MESSAGE = "注文数量が上限を超えました"
 
 
+def _settings(server: int) -> dict:
+    """設定ページが読む内容(GET /api/settings)。"""
+    status, body = _request(server, "GET", ROOT + "/api/settings", headers=ADMIN)
+    assert status == 200
+    return json.loads(body)
+
+
+def _save(server: int, **changes) -> None:
+    """渡した項目だけを変えて保存する。後で _reset_settings を呼んで戻す。"""
+    body = {"settings": changes, "revision": _settings(server)["revision"]}
+    status, _ = _request(server, "PATCH", ROOT + "/api/settings", body, headers=ADMIN)
+    assert status == 200
+
+
 def _change_alert(server: int, **changes) -> None:
     """注文サマリーのアラートのルールを変える。後で _reset_settings を呼んで戻す。"""
-    _, body = _request(server, "GET", ROOT + "/api/settings", headers=ADMIN)
-    loaded = json.loads(body)
-    loaded["settings"]["alerts"][0].update(changes)
-    status, _ = _request(server, "PUT", ROOT + "/api/settings", loaded, headers=ADMIN)
-    assert status == 200
+    alerts = _settings(server)["settings"]["alerts"]
+    alerts[0].update(changes)
+    _save(server, alerts=alerts)
 
 
 def test_dashboard_shows_an_alert_with_its_severity_and_a_link(server, tab):
@@ -945,9 +957,7 @@ def _login_as_admin(tab: Tab, server: int, page: str) -> None:
 
 
 def _reset_settings(server: int) -> None:
-    status, body = _request(server, "GET", ROOT + "/api/settings", headers=ADMIN)
-    assert status == 200
-    revision = json.loads(body)["revision"]
+    revision = _settings(server)["revision"]
     status, _ = _request(
         server, "DELETE", f"{ROOT}/api/settings?revision={revision}", headers=ADMIN
     )
@@ -969,6 +979,10 @@ def _type(tab: Tab, selector: str, value: str) -> None:
 
 def test_settings_page_edits_a_view_and_saves_it(server, tab):
     try:
+        _save(
+            server, dashboard={"cards": [{"view": "orders_summary", "width": "wide"}]}
+        )
+        layout = _settings(server)["settings"]["dashboard"]
         _login_as_admin(tab, server, "/settings")
         _settings_loaded(tab)
         tab.eval('document.querySelector("[data-tab=views]").click(); 1')
@@ -985,6 +999,8 @@ def test_settings_page_edits_a_view_and_saves_it(server, tab):
         )
         status, body = _request(server, "GET", ROOT + "/api/views/users_view")
         assert status == 200 and json.loads(body)["title"] == "利用者の一覧"
+        # この画面に出していない項目は、保存しても変わらない
+        assert _settings(server)["settings"]["dashboard"] == layout
         assert "views" in tab.eval("location.hash")  # 保存の後も同じタブのまま
         assert tab.errors() == []
     finally:
@@ -1039,9 +1055,7 @@ def test_settings_page_adds_an_alert_from_the_alert_tab(server, tab):
         tab.wait_for(
             'document.getElementById("settings-status").className.includes("ok")'
         )
-        status, body = _request(server, "GET", ROOT + "/api/settings", headers=ADMIN)
-        assert status == 200
-        alerts = json.loads(body)["settings"]["alerts"]
+        alerts = _settings(server)["settings"]["alerts"]
         assert alerts[-1]["view"] == "products_view"
         assert (alerts[-1]["column"], alerts[-1]["value"]) == ("price", 999999)
         assert tab.errors() == []
@@ -1054,19 +1068,8 @@ def test_open_pages_reload_when_the_settings_are_saved(server, tab, page):
     tab.goto(_url(server, page))
     tab.cdp.pump(1.5)  # SSE の接続・最初のポーリングを待つ
     tab.eval("window.__beforeReload = true; 1")
-    status, body = _request(server, "GET", ROOT + "/api/settings", headers=ADMIN)
-    loaded = json.loads(body)
-    settings = loaded["settings"]
-    settings["views"]["users_view"]["title"] = "読み直しの確認"
     try:
-        status, _ = _request(
-            server,
-            "PUT",
-            ROOT + "/api/settings",
-            {"settings": settings, "revision": loaded["revision"]},
-            headers=ADMIN,
-        )
-        assert status == 200
+        _save(server, views={"users_view": {"title": "読み直しの確認"}})
         tab.wait_for("window.__beforeReload !== true", timeout=15)
         tab.wait_for("document.readyState === 'complete'")
         assert "読み直しの確認" in tab.eval("document.body.textContent")

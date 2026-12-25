@@ -337,10 +337,7 @@
         rotate_seconds: kiosk ? kiosk.rotate_seconds : 15,
         theme: kiosk ? kiosk.theme : "dark",
       },
-      dashboard: {
-        views: (settings.dashboard.views || []).slice(),
-        columns: settings.dashboard.columns,
-      },
+      dashboard: Object.assign({}, settings.dashboard, { views: settings.dashboard.views.slice() }),
     };
   }
 
@@ -421,7 +418,7 @@
       kiosk: m.kiosk.enabled
         ? { views: m.kiosk.views, rotate_seconds: m.kiosk.rotate_seconds, theme: m.kiosk.theme }
         : null,
-      dashboard: { views: m.dashboard.views, columns: m.dashboard.columns },
+      dashboard: m.dashboard, // この画面に出していない項目(カードの並び)も、そのまま返す
     });
   }
 
