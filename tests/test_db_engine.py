@@ -569,33 +569,17 @@ def test_wait_until_ready_returns_at_once_when_ready(clock):
 
 
 def _auth_errors():
+    import pg8000.dbapi
     import pymysql
 
-    errors = [
+    denied = {"C": "28P01", "M": "password authentication failed"}
+    return [
         OperationalError("SELECT 1", {}, pymysql.err.OperationalError(1045, "denied")),
-    ]
-    try:
-        import pg8000.dbapi
-
-        errors.append(
-            OperationalError(
-                "SELECT 1",
-                {},
-                pg8000.dbapi.ProgrammingError(
-                    {"C": "28P01", "M": "password authentication failed"}
-                ),
-            )
-        )
-    except ImportError:  # pragma: no cover - pg8000 は必須依存
-        pass
-    errors.append(
+        OperationalError("SELECT 1", {}, pg8000.dbapi.ProgrammingError(denied)),
         OperationalError(
-            "SELECT 1",
-            {},
-            Exception('FATAL:  database "nodb" does not exist'),
-        )
-    )
-    return errors
+            "SELECT 1", {}, Exception('FATAL:  database "nodb" does not exist')
+        ),
+    ]
 
 
 @pytest.mark.parametrize("error", _auth_errors())

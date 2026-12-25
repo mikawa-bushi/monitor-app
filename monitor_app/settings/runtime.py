@@ -104,7 +104,7 @@ class AppSettings(BaseModel):
     #: SQLAlchemy 接続 URL。例:
     #:   sqlite:///instances/database.db
     #:   mysql+pymysql://user:pass@localhost:3306/monitor_app
-    #:   postgresql+pg8000://user:pass@localhost:5432/monitor_app
+    #:   postgresql+psycopg://user:pass@localhost:5432/monitor_app
     database_url: str = "sqlite:///instances/database.db"
 
     # --- SQLite のチューニング(ファイル DB のみ。MySQL/PostgreSQL には効かない)---
@@ -543,49 +543,38 @@ _DB_DRIVER_MODULES = frozenset(
         "cx_Oracle",
     }
 )
-#: 接続 URL の例(psycopg があるときの案内に表示する)。
-_DB_URL_EXAMPLES = (
-    "sqlite:///instances/database.db、"
-    "postgresql+psycopg://ユーザー:パスワード@ホスト:5432/DB名、"
-    "mysql+pymysql://ユーザー:パスワード@ホスト:3306/DB名"
-)
-#: 接続 URL の書き方の案内(psycopg(monitor-app[postgres])があるとき)。
+#: 追加機能(extra)で入るドライバと、その追加機能の名前。
+_DB_DRIVER_EXTRAS = {"psycopg": "postgres", "pymysql": "mysql", "pg8000": "pg8000"}
+#: 接続 URL の書き方の案内。
 _DB_URL_HINT = (
-    f"MONITOR_DATABASE_URL は {_DB_URL_EXAMPLES} の形で指定してください"
+    "MONITOR_DATABASE_URL は sqlite:///instances/database.db、"
+    "postgresql+psycopg://ユーザー:パスワード@ホスト:5432/DB名"
+    '(pip install "monitor-app[postgres]" が必要)、'
+    "mysql+pymysql://ユーザー:パスワード@ホスト:3306/DB名"
+    '(pip install "monitor-app[mysql]" が必要)の形で指定してください'
     "(postgres:// で始まる接続文字列は postgresql+psycopg:// に書き換えます。"
     "パスワードの @ : / などの記号は @ → %40 のように URL エンコードします)"
-)
-#: psycopg(monitor-app[postgres])が無いときの接続 URL の案内(同梱の pg8000 を使う)。
-_DB_URL_HINT_PG8000 = (
-    "MONITOR_DATABASE_URL は sqlite:///instances/database.db、"
-    "postgresql+pg8000://ユーザー:パスワード@ホスト:5432/DB名、"
-    "mysql+pymysql://ユーザー:パスワード@ホスト:3306/DB名 の形で指定してください"
-    "(postgres:// で始まる接続文字列は postgresql+pg8000://(同梱のドライバ)に"
-    "書き換えます。postgresql+psycopg:// を使うには "
-    'pip install "monitor-app[postgres]" が必要です。'
-    "パスワードの @ : / などの記号は @ → %40 のように URL エンコードします)"
-)
-
-
-def _db_url_hint() -> str:
-    """接続 URL の書き方の案内。PostgreSQL の例は、使えるドライバに合わせる。"""
-    import importlib.util
-
-    if importlib.util.find_spec("psycopg") is not None:
-        return _DB_URL_HINT
-    return _DB_URL_HINT_PG8000
-
-
-#: URL に書いたドライバが入っていないときの案内(同梱のドライバを勧める)。
-_DB_DRIVER_HINT = (
-    "同梱のドライバを URL に書いてください: MySQL は mysql+pymysql://、"
-    "PostgreSQL は postgresql+pg8000:// か postgresql+psycopg://"
-    '(pip install "monitor-app[postgres]" が必要)'
 )
 
 
 def _is_db_driver_module(name: str | None) -> bool:
     return bool(name) and name.split(".")[0] in _DB_DRIVER_MODULES
+
+
+def _db_driver_hint(module: str) -> str:
+    """URL に書いたドライバが入っていないときの案内。"""
+    extra = _DB_DRIVER_EXTRAS.get(module)
+    if extra is None:
+        return (
+            "monitor-app の追加機能で入るドライバを URL に書いてください: "
+            'PostgreSQL は postgresql+psycopg://(pip install "monitor-app[postgres]")、'
+            'MySQL は mysql+pymysql://(pip install "monitor-app[mysql]")'
+        )
+    package = f'"monitor-app[{extra}]"'
+    return (
+        f"pip install {package} で入れてください"
+        f"(pipx なら pipx install --force {package}、uv なら uv tool install {package})"
+    )
 
 
 def database_url_error(exc: BaseException) -> tuple[str, str] | None:
@@ -596,10 +585,9 @@ def database_url_error(exc: BaseException) -> tuple[str, str] | None:
     (パスワードを含み得る)は入れない。対象外の例外なら None。
     """
     if isinstance(exc, ModuleNotFoundError) and _is_db_driver_module(exc.name):
-        # 例: mysql:// は同梱していない mysqlclient(MySQLdb)を使う。
         return (
             f"データベースのドライバ {exc.name} がインストールされていません",
-            _DB_DRIVER_HINT,
+            _db_driver_hint(exc.name),
         )
     from sqlalchemy.exc import ArgumentError, NoSuchModuleError
 
@@ -607,9 +595,9 @@ def database_url_error(exc: BaseException) -> tuple[str, str] | None:
         # 例: postgres://(Heroku などの接続文字列)は SQLAlchemy の名前ではない。
         return (
             f"MONITOR_DATABASE_URL のデータベースの種類を読み取れません: {exc}",
-            _db_url_hint(),
+            _DB_URL_HINT,
         )
     if isinstance(exc, ArgumentError) and "URL" in str(exc):
         # SQLAlchemy 2.0 の文言は URL(パスワードを含む)をそのまま含むため表示しない。
-        return "MONITOR_DATABASE_URL の形式が正しくありません", _db_url_hint()
+        return "MONITOR_DATABASE_URL の形式が正しくありません", _DB_URL_HINT
     return None

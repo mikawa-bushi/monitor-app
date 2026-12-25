@@ -124,14 +124,18 @@ pipx install monitor-app
 
 または `curl -LsSf https://astral.sh/uv/install.sh | sh` で uv を入れて `uv tool install monitor-app`。
 
-**64 ビット版の Raspberry Pi OS** はふつうの Linux PC と同じです。**32 ビット版の Raspberry Pi OS** でも、Raspberry Pi 2 以降(Zero 2 W を含む)なら依存パッケージのビルド済みファイルがすべて PyPI にあり、`pipx install monitor-app` で入ります。ARMv6 の機種(Pi 1、初代の Pi Zero と Zero W)では、pydantic-core と MarkupSafe のビルド済みファイルが PyPI にありません。Raspberry Pi OS の pip は最初から [piwheels](https://www.piwheels.org/) も使う設定になっていて、piwheels はこの 2 つを ARMv6 向けにビルドしています。ただし piwheels に pydantic-core の最新版がまだ無いことがあり、手元でビルドするには Rust のコンパイラが要ります。uv は pip の設定を読まないため、uv を使うなら `UV_EXTRA_INDEX_URL=https://www.piwheels.org/simple` を設定します。32 ビットの ARM では `[postgres]` は使えないため、同梱の pg8000 ドライバ(`postgresql+pg8000://...`)を使います。
+**64 ビット版の Raspberry Pi OS** はふつうの Linux PC と同じです。**32 ビット版の Raspberry Pi OS** でも、Raspberry Pi 2 以降(Zero 2 W を含む)なら依存パッケージのビルド済みファイルがすべて PyPI にあり、`pipx install monitor-app` で入ります。ARMv6 の機種(Pi 1、初代の Pi Zero と Zero W)では、pydantic-core と MarkupSafe のビルド済みファイルが PyPI にありません。Raspberry Pi OS の pip は最初から [piwheels](https://www.piwheels.org/) も使う設定になっていて、piwheels はこの 2 つを ARMv6 向けにビルドしています。ただし piwheels に pydantic-core の最新版がまだ無いことがあり、手元でビルドするには Rust のコンパイラが要ります。uv は pip の設定を読まないため、uv を使うなら `UV_EXTRA_INDEX_URL=https://www.piwheels.org/simple` を設定します。32 ビットの ARM では `[postgres]` は使えないため、`[pg8000]` を入れ、接続 URL を `postgresql+pg8000://...` と書きます。
 
 ### 追加機能(extras)
 
 | extra | 追加されるもの | 用途 |
 |---|---|---|
 | `xlsx` | openpyxl | Excel へのエクスポート: `/api/views/{view}/export?format=xlsx`(表の画面には CSV のボタンしかないため、この URL を開く) |
-| `postgres` | psycopg(バイナリ版) | 高速な PostgreSQL ドライバ `postgresql+psycopg://`(pg8000 と PyMySQL は常に入っている) |
+| `postgres` | psycopg(バイナリ版) | PostgreSQL: `postgresql+psycopg://` |
+| `mysql` | PyMySQL | MySQL: `mysql+pymysql://` |
+| `pg8000` | pg8000 | psycopg のビルド済みファイルが無い 32 ビットの ARM での PostgreSQL: `postgresql+pg8000://`(取り込みは十数倍遅い) |
+
+既定のデータベースの SQLite には、追加機能は要りません。
 
 ```sh
 pipx install "monitor-app[xlsx,postgres]"       # pipx: 入れたあとに足すときは --force を付ける
@@ -499,7 +503,7 @@ PC ごとに変わる設定(DB の接続先・ポート・パスワード)は `c
 | 変数 | 既定値 | 説明 |
 |---|---|---|
 | **データベース** | | |
-| `MONITOR_DATABASE_URL` | `sqlite:///instances/database.db` | DB の接続 URL(SQLAlchemy 形式)。PostgreSQL は `postgresql+psycopg://…`(`[postgres]` が必要)か `postgresql+pg8000://…`、MySQL は `mysql+pymysql://…`。パスワードの `@ : /` は URL エンコードする(`@` → `%40`) |
+| `MONITOR_DATABASE_URL` | `sqlite:///instances/database.db` | DB の接続 URL(SQLAlchemy 形式)。PostgreSQL は `postgresql+psycopg://…`(`[postgres]` が必要)、MySQL は `mysql+pymysql://…`(`[mysql]` が必要)。パスワードの `@ : /` は URL エンコードする(`@` → `%40`) |
 | `MONITOR_SQLITE_JOURNAL_MODE` | `wal` | SQLite のジャーナルモード。`wal`(読み書きが互いを待たない)/ `delete` / `truncate` / `persist` / `memory` / `off`。ネットワーク共有上の DB は自動で `delete` |
 | `MONITOR_SQLITE_SYNCHRONOUS` | `normal` | `off` / `normal` / `full` / `extra`。`normal` は WAL のときだけ使う(停電で直近のコミットが失われ得るが DB は壊れない)。WAL 以外は SQLite 既定の `full` |
 | `MONITOR_SQLITE_BUSY_TIMEOUT_MS` | `5000` | SQLite のロック待ちの上限(ミリ秒) |
@@ -654,17 +658,20 @@ Caddy:
 ### PostgreSQL・MySQL
 
 ```sh
-pipx install "monitor-app[postgres]"   # 高速な PostgreSQL ドライバ psycopg
+pipx install "monitor-app[postgres]"   # PostgreSQL
+pipx install "monitor-app[mysql]"      # MySQL
 ```
+
+monitor-app をもう入れてあるときは `--force` を付けます。uv なら `uv tool install` を使います。
 
 ```sh
 # .env
 MONITOR_DATABASE_URL=postgresql+psycopg://monitor:change-me@db-server:5432/monitor
-# MONITOR_DATABASE_URL=postgresql+pg8000://monitor:change-me@db-server:5432/monitor   # extra 不要
 # MONITOR_DATABASE_URL=mysql+pymysql://monitor:change-me@db-server:3306/monitor
 ```
 
-- パスワードの記号は URL エンコードして書きます: `@` → `%40`、`:` → `%3A`、`/` → `%2F`。エンコードしていない `@` があると、どのコマンドも短いメッセージで止まります(パスワードは表示しません)。`postgres://...` の URL(一部のクラウドサービスが示す形式)は、`postgresql+psycopg://...`(psycopg が無ければ `postgresql+pg8000://...`)に書き換えるよう案内して止まります。
+- パスワードの記号は URL エンコードして書きます: `@` → `%40`、`:` → `%3A`、`/` → `%2F`。エンコードしていない `@` があると、どのコマンドも短いメッセージで止まります(パスワードは表示しません)。`postgres://...` の URL(一部のクラウドサービスが示す形式)は、`postgresql+psycopg://...` に書き換えるよう案内して止まります。
+- URL に書いたドライバが入っていないと、どのコマンドも、入れるためのコマンドを表示して止まります。
 - 起動時に最大 `MONITOR_DB_WAIT_TIMEOUT`(15 秒)まで DB サーバーを待つため、PC の起動時などに DB サーバーと同時に起動しても動きます。応答しないホストでも、1 回の接続の確立は 10 秒で諦めます(接続を受け付けたあと何も返さない MySQL のポートには、この 10 秒も 15 秒も効きません)。
 - 表は初回の起動で作ります。`monitor-app check` が `config.py` と既存の表を比べ、`monitor-app migrate` が新しい列を追加します。
 - **2.4 で作る表** は、主キー・外部キー以外の整数の列を `BIGINT` にし(Unix 時刻のミリ秒も入る)、MySQL では日時の 1 秒未満も保ちます(`DATETIME(6)`)。以前に作った表で列に入らない値の行は、ファイル・行・列を示す警告を出して読み飛ばします。

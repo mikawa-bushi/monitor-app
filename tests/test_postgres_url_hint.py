@@ -1,8 +1,8 @@
-"""``postgres://`` の接続 URL の案内が、インストール済みのドライバで動く書き方を示すこと。
+"""接続 URL の誤りの案内が、URL の書き方と、ドライバを入れるコマンドの両方を示すこと。
 
-psycopg は追加のインストール(monitor-app[postgres])が要る。入っていないのに
-``postgresql+psycopg://`` を勧めると、書き換えた後に「ドライバ psycopg が
-インストールされていません」でもう一度止まる。
+PostgreSQL と MySQL のドライバは追加機能(monitor-app[postgres] など)で入れる。URL の
+書き方だけを勧めると、書き換えた後に「ドライバ psycopg がインストールされていません」で
+もう一度止まる。
 
 ``monitor-app check`` も、ほかのコマンドが止まる接続 URL を同じ文と案内のエラーにする
 (以前は「表定義を読めない」という警告だけで OK、終了コード 0 だった)。
@@ -10,7 +10,6 @@ psycopg は追加のインストール(monitor-app[postgres])が要る。入っ�
 
 from __future__ import annotations
 
-import importlib.util
 import sys
 
 import pytest
@@ -29,51 +28,44 @@ REFUSED_URLS = {
     "postgres-scheme": f"postgres://monitor:{SECRET}@127.0.0.1:5432/monitor",
     # ドライバ名の綴りの誤り(DB のファイルがまだ無くても止まる)
     "driver-typo": "sqlite+pysqllite:///instances/database.db",
-    # 同梱していない mysqlclient(MySQLdb)を使う
+    # 追加機能に無い mysqlclient(MySQLdb)を使う
     "missing-driver": f"mysql://monitor:{SECRET}@127.0.0.1:3306/monitor",
+    # 追加機能(monitor-app[mysql])を入れていない
+    "missing-extra": f"mysql+pymysql://monitor:{SECRET}@127.0.0.1:3306/monitor",
     # パスワードの @ をエンコードしていない
     "unencoded-at": f"postgresql+pg8000://monitor:Top@{SECRET}@127.0.0.1/monitor",
 }
 
 
-def _hint() -> str:
-    explained = explain_error(
-        NoSuchModuleError("Can't load plugin: sqlalchemy.dialects:postgres")
-    )
+def _hint(exc: Exception) -> str:
+    explained = explain_error(exc)
     assert explained is not None
     return explained[1] or ""
 
 
-def test_without_psycopg_the_bundled_pg8000_is_suggested(monkeypatch):
-    real = importlib.util.find_spec
-
-    def find_spec(name, *args, **kwargs):
-        return None if name == "psycopg" else real(name, *args, **kwargs)
-
-    monkeypatch.setattr(importlib.util, "find_spec", find_spec)
-    hint = _hint()
-    assert "postgresql+pg8000://(同梱のドライバ)に書き換えます" in hint
+def test_a_postgres_url_is_answered_with_the_new_url_and_the_extra():
+    hint = _hint(NoSuchModuleError("Can't load plugin: sqlalchemy.dialects:postgres"))
+    assert "postgresql+psycopg:// に書き換えます" in hint
     assert 'pip install "monitor-app[postgres]"' in hint
 
 
-def test_with_psycopg_it_is_suggested(monkeypatch):
-    real = importlib.util.find_spec
-
-    def find_spec(name, *args, **kwargs):
-        if name == "psycopg":
-            return object()
-        return real(name, *args, **kwargs)
-
-    monkeypatch.setattr(importlib.util, "find_spec", find_spec)
-    assert "postgresql+psycopg:// に書き換えます" in _hint()
+@pytest.mark.parametrize(
+    ("module", "extra"),
+    [("psycopg", "postgres"), ("pymysql", "mysql"), ("pg8000", "pg8000")],
+)
+def test_a_missing_driver_is_answered_with_its_extra(module, extra):
+    hint = _hint(ModuleNotFoundError(f"No module named '{module}'", name=module))
+    for command in ("pip install", "pipx install --force", "uv tool install"):
+        assert f'{command} "monitor-app[{extra}]"' in hint
 
 
 @pytest.fixture
 def project(tmp_path, monkeypatch) -> None:
     helpers.isolate_from_host(monkeypatch, tmp_path)
     monkeypatch.chdir(helpers.start_project(tmp_path))
-    # mysqlclient が入っている PC でも、同梱していない環境と同じにする
+    # MySQL のドライバが入っている PC でも、入っていない環境と同じにする
     monkeypatch.setitem(sys.modules, "MySQLdb", None)
+    monkeypatch.setitem(sys.modules, "pymysql", None)
 
 
 @pytest.mark.parametrize("url", REFUSED_URLS.values(), ids=REFUSED_URLS.keys())

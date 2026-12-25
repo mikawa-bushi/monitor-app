@@ -171,15 +171,19 @@ pydantic-core or MarkupSafe. Raspberry Pi OS configures pip to also use
 behind the newest pydantic-core release, and building pydantic-core yourself needs a
 Rust compiler. uv does not read pip's settings, so set
 `UV_EXTRA_INDEX_URL=https://www.piwheels.org/simple` when you use uv.
-The `[postgres]` extra is not available on 32-bit ARM. Use the built-in pg8000 driver
-(`postgresql+pg8000://...`).
+The `[postgres]` extra is not available on 32-bit ARM. Install `[pg8000]` there and write
+the database URL as `postgresql+pg8000://...`.
 
 ### Optional extras
 
 | Extra | Adds | Needed for |
 |---|---|---|
 | `xlsx` | openpyxl | Excel export: `/api/views/{view}/export?format=xlsx` (the view page has a CSV button only, so open this URL) |
-| `postgres` | psycopg (binary) | the fast PostgreSQL driver `postgresql+psycopg://` (pg8000 and PyMySQL are always included) |
+| `postgres` | psycopg (binary) | PostgreSQL: `postgresql+psycopg://` |
+| `mysql` | PyMySQL | MySQL: `mysql+pymysql://` |
+| `pg8000` | pg8000 | PostgreSQL on 32-bit ARM, where psycopg has no prebuilt package: `postgresql+pg8000://` (imports are more than ten times slower) |
+
+SQLite, the default database, needs no extra.
 
 ```sh
 pipx install "monitor-app[xlsx,postgres]"       # pipx: add --force if already installed
@@ -649,7 +653,7 @@ setting) or set them as environment variables, which win over `.env`.
 | Variable | Default | Description |
 |---|---|---|
 | **Database** | | |
-| `MONITOR_DATABASE_URL` | `sqlite:///instances/database.db` | Database URL (SQLAlchemy form). PostgreSQL: `postgresql+psycopg://…` (with `[postgres]`) or `postgresql+pg8000://…`; MySQL: `mysql+pymysql://…`. URL-encode `@ : /` in passwords (`@` → `%40`). |
+| `MONITOR_DATABASE_URL` | `sqlite:///instances/database.db` | Database URL (SQLAlchemy form). PostgreSQL: `postgresql+psycopg://…` (with `[postgres]`); MySQL: `mysql+pymysql://…` (with `[mysql]`). URL-encode `@ : /` in passwords (`@` → `%40`). |
 | `MONITOR_SQLITE_JOURNAL_MODE` | `wal` | SQLite journal mode: `wal` (readers and writers don't wait for each other), `delete`, `truncate`, `persist`, `memory` or `off`. Databases on network shares use `delete` automatically. |
 | `MONITOR_SQLITE_SYNCHRONOUS` | `normal` | `off`, `normal`, `full` or `extra`. `normal` applies only in WAL mode: a power cut can lose the last commits but never corrupts the file. Otherwise SQLite's `full` is used. |
 | `MONITOR_SQLITE_BUSY_TIMEOUT_MS` | `5000` | How long SQLite waits for a lock, in milliseconds. |
@@ -920,21 +924,24 @@ Caddy:
 ### PostgreSQL and MySQL
 
 ```sh
-pipx install "monitor-app[postgres]"   # psycopg, the fast PostgreSQL driver
+pipx install "monitor-app[postgres]"   # PostgreSQL
+pipx install "monitor-app[mysql]"      # MySQL
 ```
+
+If monitor-app is already installed, add `--force`. With uv, use `uv tool install`.
 
 ```sh
 # .env
 MONITOR_DATABASE_URL=postgresql+psycopg://monitor:change-me@db-server:5432/monitor
-# MONITOR_DATABASE_URL=postgresql+pg8000://monitor:change-me@db-server:5432/monitor   # no extra needed
 # MONITOR_DATABASE_URL=mysql+pymysql://monitor:change-me@db-server:3306/monitor
 ```
 
 - Write special characters in the password URL-encoded: `@` → `%40`, `:` → `%3A`,
   `/` → `%2F`. An unencoded `@` makes every command stop with a short message (the
   password is never printed). `postgres://...` URLs (as handed out by some cloud
-  services) are rejected with a hint to write `postgresql+psycopg://...` (or
-  `postgresql+pg8000://...` when psycopg is not installed).
+  services) are rejected with a hint to write `postgresql+psycopg://...`.
+- When the driver in the URL is not installed, every command stops and prints the command
+  that installs it.
 - At startup Monitor App waits up to `MONITOR_DB_WAIT_TIMEOUT` (15 s) for the database
   server, so it can start together with it (at boot, for example). Establishing a
   connection gives up after 10 s, also for a host that does not answer. Neither limit
