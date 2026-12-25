@@ -23,8 +23,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn
 
-import typer
-
 from .. import logging_conf
 from ..settings.loader import ConfigError, load_config, resolve_config_path
 from ..settings.runtime import AppSettings, load_app_settings, same_path
@@ -59,7 +57,7 @@ _MAX_LISTED = 12
 def fail(message: str, hint: str | None = None) -> NoReturn:
     """エラーを表示し、終了コード 1 で終える。"""
     _echo_error(message, hint)
-    raise typer.Exit(1)
+    raise SystemExit(1)
 
 
 # ---------------------------------------------------------------------------

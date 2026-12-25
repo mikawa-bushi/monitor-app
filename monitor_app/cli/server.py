@@ -28,7 +28,7 @@ from ._common import (
     plan_csv_import,
     same_dir,
 )
-from ._errors import is_address_in_use
+from ._errors import echo, is_address_in_use
 from ._signals import StopRequested, stop_signals
 from .data import run_csv_import
 
@@ -343,7 +343,7 @@ def runserver(
         # 無視する設定で起動されたときは無視されるため、そのまま終了コード 0 で終わる
         # (uvicorn の停止と同じ)。
         signal.raise_signal(signal.SIGTERM)
-        raise typer.Exit(0) from None
+        raise SystemExit(0) from None
 
     # app_factory が読む環境変数に設定パスを渡す(config.py のフォルダの .env もそこで読む)。
     os.environ["MONITOR_CONFIG_PATH"] = str(path)
@@ -404,18 +404,18 @@ class _ServingSession(ExitStack):
         open_browser: bool,
     ) -> None:
         if not is_loopback(host) and not settings.api_key:
-            typer.secho(
+            echo(
                 f"警告: {host} で公開していますが API キーが未設定です。同じ"
                 "ネットワークの誰でもデータを変更・削除できます"
                 "(MONITOR_API_KEY を設定してください)",
-                fg=typer.colors.RED,
+                color="red",
                 err=True,
             )
         hint = access_hint(host, port)
         if hint:
-            typer.echo(f"  {hint}")
+            echo(f"  {hint}")
         url = _browser_url(host, port)
-        typer.secho(f"✅ 起動します: {url} (Ctrl+C で終了)", fg=typer.colors.GREEN)
+        echo(f"✅ 起動します: {url} (Ctrl+C で終了)", color="green")
         # uvicorn は停止の処理のあと、受けたシグナルを送り直す(SIGINT は KeyboardInterrupt、
         # SIGTERM はこのブロックでは StopRequested。既定の動作のままだと後片付けの前に
         # プロセスが終わる)。どちらも正常な終了として扱う。
@@ -433,4 +433,4 @@ def serving_session() -> Iterator[_ServingSession]:
         with _ServingSession() as session, stop_signals():
             yield session
     except StopRequested:
-        raise typer.Exit(143) from None
+        raise SystemExit(143) from None

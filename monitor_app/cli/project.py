@@ -19,6 +19,7 @@ import typer
 
 from ..deploy import DeployError, parse_targets
 from ._common import fail
+from ._errors import echo
 from .deploy import generate, next_steps
 
 if TYPE_CHECKING:
@@ -146,22 +147,22 @@ def startproject(
             for item in inferred.files:
                 shutil.copy2(item.path, dest / "csv" / item.path.name)
 
-    typer.secho(f"✅ プロジェクトを作成しました: {dest}", fg=typer.colors.GREEN)
+    echo(f"✅ プロジェクトを作成しました: {dest}", color="green")
     if template is Template.warehouse:
-        typer.echo(
+        echo(
             "  物流センターの在庫画面(マスタと今日までの 7 日分の架空の入出庫。"
             "README.md に自分のデータへの替え方)"
         )
     if inferred is not None:
-        typer.echo(
+        echo(
             f"  config.py: CSV {len(inferred.files)} ファイルから推論した設定"
             f"(CSV は {dest / 'csv'} にコピーしました)"
         )
     if targets:
         generate(dest, targets)
-    typer.echo("次のステップ:")
-    typer.echo(f"  cd {name}")
-    typer.echo("  monitor-app runserver --import-csv-if-empty")
+    echo("次のステップ:")
+    echo(f"  cd {name}")
+    echo("  monitor-app runserver --import-csv-if-empty")
     if targets:
         for line in next_steps(dest, targets):
-            typer.echo(line)
+            echo(line)

@@ -23,6 +23,7 @@ from ._common import (
     open_database,
     resolve_config,
 )
+from ._errors import echo
 from ._signals import StopRequested, stop_signals
 
 if TYPE_CHECKING:
@@ -179,12 +180,12 @@ def apply_missing_columns(
     statements = _additive_statements(report)
     if not statements:
         return []
-    typer.echo(f"足りない列を追加します({len(statements)} 件):")
+    echo(f"足りない列を追加します({len(statements)} 件):")
     for sql in statements:
-        typer.echo(f"  {sql}")
+        echo(f"  {sql}")
     with open_database(settings, cfg) as (db, registry):
         applied = apply_additive_migrations(db, registry, report)
-    typer.secho(f"✅ {len(applied)} 列を追加しました", fg=typer.colors.GREEN)
+    echo(f"✅ {len(applied)} 列を追加しました", color="green")
     return applied
 
 
@@ -193,9 +194,9 @@ def _print_problems(
 ) -> None:
     if not problems:
         return
-    typer.secho(f"{title}({len(problems)} 件):", fg=color, bold=True)
+    echo(f"{title}({len(problems)} 件):", color=color, bold=True)
     for problem in problems:
-        typer.secho(f"  - {problem.message}", fg=color)
+        echo(f"  - {problem.message}", color=color)
 
 
 # ---------------------------------------------------------------------------
@@ -218,26 +219,26 @@ def migrate(
 
     _path, settings, cfg = load_project(config, csv=False)
     url = parse_url(settings.database_url)  # 形式の誤りは CLI のエラー層が短く表示する
-    typer.echo(f"データベース: {describe_url(settings.database_url)}")
+    echo(f"データベース: {describe_url(settings.database_url)}")
     if _schema_url(settings) is None:
         if _is_memory(url):
-            typer.echo(
+            echo(
                 "メモリ上のデータベースは移行の対象外です(起動のたびに config.py の"
                 "とおりに作られます)"
             )
         else:
-            typer.secho(
+            echo(
                 "✅ データベースはまだありません。サーバーの起動時・CSV の取り込み時に"
                 " config.py のとおりに作成されるため、移行は不要です",
-                fg=typer.colors.GREEN,
+                color="green",
             )
         return
 
     def show(statements: list[str]) -> None:
         if statements:
-            typer.echo(f"追加する列({len(statements)} 件):")
+            echo(f"追加する列({len(statements)} 件):")
             for sql in statements:
-                typer.echo(f"  {sql}")
+                echo(f"  {sql}")
 
     if dry_run:
         # 読み取りだけ(SQLite は読み取り専用で開き、WAL への切り替えもしない)
@@ -252,7 +253,7 @@ def migrate(
             # PostgreSQL で表の最大値より遅れた id の連番(以前の版の取り込み)も進める
             # (起動時・取り込み時と同じ処理。遅れていなければ何もしない — #D5-01)
             for name, (behind, top) in registry.repair_sequences(db).items():
-                typer.echo(
+                echo(
                     f"テーブル '{name}' の連番を表の最大値に合わせました({behind} → {top})"
                 )
             report = inspect_schema(db, registry)
@@ -264,22 +265,22 @@ def migrate(
     manual = [
         p for p in report.problems if p.level == "warning" and p.kind != MISSING_COLUMN
     ]
-    _print_problems("手動での対応が必要なもの", manual, typer.colors.YELLOW)
+    _print_problems("手動での対応が必要なもの", manual, "yellow")
     _print_problems("情報", [p for p in report.problems if p.level == "info"], None)
     if statements and dry_run:
-        typer.secho(
+        echo(
             "--dry-run のため変更していません(追加するには --dry-run を外して実行)",
-            fg=typer.colors.YELLOW,
+            color="yellow",
         )
     elif statements:
-        typer.secho(f"✅ {len(statements)} 列を追加しました", fg=typer.colors.GREEN)
+        echo(f"✅ {len(statements)} 列を追加しました", color="green")
     elif not manual:
-        typer.secho(
+        echo(
             "✅ データベースの表定義は config.py と一致しています",
-            fg=typer.colors.GREEN,
+            color="green",
         )
     else:
-        typer.echo("追加する列はありません")
+        echo("追加する列はありません")
 
 
 # ---------------------------------------------------------------------------
@@ -397,11 +398,11 @@ def backup(
     policy = (
         f"新しい {generations} 件を残します" if generations > 0 else "すべて残します"
     )
-    typer.secho(
+    echo(
         f"✅ バックアップを作成しました: {target}({_size_label(target.stat().st_size)})",
-        fg=typer.colors.GREEN,
+        color="green",
     )
-    typer.echo(f"  {target.parent} のバックアップ: {count} 件({policy})")
+    echo(f"  {target.parent} のバックアップ: {count} 件({policy})")
 
 
 def _server_seems_running(settings: AppSettings) -> bool:
@@ -451,7 +452,7 @@ def restore(
     if db_file.is_file() and source.samefile(db_file):
         fail("復元元と復元先が同じファイルです")
     if not yes:
-        typer.echo(
+        echo(
             f"復元すると、データベース {db_file} の内容が {source} の内容に"
             "置き換わります(今のデータは失われます)"
         )
@@ -461,11 +462,11 @@ def restore(
             "(今のデータベースは置き換える前に退避します)",
         )
     if _server_seems_running(settings):
-        typer.secho(
+        echo(
             f"⚠️  {settings.host}:{settings.port} で動いているサーバーがあるようです。"
             "動作中に復元すると、復元中の書き込みが失われ、画面に古い内容が残ることが"
             "あります(停止してから復元してください)",
-            fg=typer.colors.YELLOW,
+            color="yellow",
             err=True,
         )
     folder = settings.backup_dir or DEFAULT_BACKUP_DIR
@@ -479,14 +480,14 @@ def restore(
         fail(exc.message, "サーバー(runserver)を停止してから、もう一度実行してください")
     finally:
         db.dispose()
-    typer.secho(f"✅ 復元しました: {source} → {db_file}", fg=typer.colors.GREEN)
-    typer.echo("  サーバーを起動してください: monitor-app runserver")
+    echo(f"✅ 復元しました: {source} → {db_file}", color="green")
+    echo("  サーバーを起動してください: monitor-app runserver")
 
 
 def _stopped(action: str) -> NoReturn:
     """停止の指示(SIGTERM など)で中止したことを示して終える(終了コード 143)。"""
-    typer.secho(f"停止の指示(SIGTERM)を受けたため、{action}を中止しました", err=True)
-    raise typer.Exit(143)
+    echo(f"停止の指示(SIGTERM)を受けたため、{action}を中止しました", err=True)
+    raise SystemExit(143)
 
 
 def _save_and_restore(db: Database, db_file: Path, folder: Path, source: Path) -> None:
@@ -515,20 +516,20 @@ def _save_and_restore(db: Database, db_file: Path, folder: Path, source: Path) -
 
     if db_file.is_file() and is_damaged(db_file):
         raw = save_raw()
-        typer.secho(
+        echo(
             "⚠️  今のデータベースは壊れていて開けません。"
             + (
                 f"ファイルをそのまま退避しました: {raw}"
                 if raw
                 else "退避できなかったため、そのまま復元します"
             ),
-            fg=typer.colors.YELLOW,
+            color="yellow",
             err=True,
         )
     elif db_file.is_file():
         try:
             saved = backup_database(db, folder, keep=0)
-            typer.echo(f"  今のデータベースを退避しました: {saved.resolve()}")
+            echo(f"  今のデータベースを退避しました: {saved.resolve()}")
         except (BackupError, sqlite3.Error, OSError) as exc:
             raw = save_raw() if is_corrupt_error(exc) else None
             outcome = (
@@ -536,9 +537,9 @@ def _save_and_restore(db: Database, db_file: Path, folder: Path, source: Path) -
                 if raw
                 else "そのまま復元します"
             )
-            typer.secho(
+            echo(
                 f"⚠️  今のデータベースを退避できませんでした({exc})。{outcome}",
-                fg=typer.colors.YELLOW,
+                color="yellow",
                 err=True,
             )
     restore_database(source, db)

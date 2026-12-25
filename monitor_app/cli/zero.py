@@ -24,6 +24,7 @@ import typer
 
 from . import server as _server
 from ._common import fail, load_settings, sqlite_url
+from ._errors import echo
 from .data import run_csv_import
 
 if TYPE_CHECKING:
@@ -108,29 +109,27 @@ def _encoding_label(encoding: str) -> str:
 
 def print_inferred_project(project: InferredProject) -> None:
     """推論した設定(ファイル → テーブル・列の型・主キー・グラフ・注意)を表示する。"""
-    typer.secho(
+    echo(
         f"CSV {len(project.files)} ファイルから設定を推論しました: {project.csv_dir}",
         bold=True,
     )
     for item in project.files:
-        typer.echo(
+        echo(
             f"  {item.path.name} → テーブル {item.table}"
             f"({_encoding_label(item.encoding)}・{item.rows_label})"
         )
         columns = ", ".join(
             f"{name}:{logical}" for name, logical in item.columns.items()
         )
-        typer.echo(f"    列: {columns}")
+        echo(f"    列: {columns}")
         auto = "(自動採番)" if item.synthetic_pk else ""
-        typer.echo(f"    主キー: {item.primary_key}{auto}")
+        echo(f"    主キー: {item.primary_key}{auto}")
         if item.chart_y:
-            typer.echo(
-                f"    グラフ: 折れ線 x={item.chart_x} / y={', '.join(item.chart_y)}"
-            )
+            echo(f"    グラフ: 折れ線 x={item.chart_x} / y={', '.join(item.chart_y)}")
         for note in item.notes:
-            typer.secho(f"    注意: {note}", fg=typer.colors.YELLOW)
+            echo(f"    注意: {note}", color="yellow")
     for note in project.notes:
-        typer.secho(f"  注意: {note}", fg=typer.colors.YELLOW)
+        echo(f"  注意: {note}", color="yellow")
 
 
 def _write_config(path: Path, project: InferredProject) -> None:
@@ -152,8 +151,8 @@ def _write_config(path: Path, project: InferredProject) -> None:
             f"{path} に書き出せません: {exc.strerror or exc}",
             "書き込みできる場所のファイル名を --write-config に指定してください",
         )
-    typer.secho(f"✅ 設定を書き出しました: {path}", fg=typer.colors.GREEN)
-    typer.echo(
+    echo(f"✅ 設定を書き出しました: {path}", color="green")
+    echo(
         f"   この設定で運用するには、.env に MONITOR_CSV_DIR={project.csv_dir} を書き、"
         f"monitor-app runserver --config {path} --import-csv-if-empty で起動します"
     )
@@ -199,11 +198,11 @@ def _print_appended(counts: dict[str, int | None]) -> None:
     """``--append`` の起動前の取り込み(:meth:`IngestWatcher.import_existing`)の結果。"""
     for table, inserted in counts.items():
         if inserted is None:
-            typer.echo(
+            echo(
                 f"  取り込み {table}: 既存の行を残し、CSV の末尾から追記を取り込みます"
             )
         else:
-            typer.echo(f"  取り込み {table}: {inserted:,} 行")
+            echo(f"  取り込み {table}: {inserted:,} 行")
 
 
 def _shown_warnings(report: ImportReport) -> set[str]:
@@ -217,14 +216,14 @@ def _shown_warnings(report: ImportReport) -> set[str]:
 
 def _print_import(report: ImportReport) -> None:
     for result in report.results:
-        typer.echo(
+        echo(
             f"  取り込み {result.table}: {result.inserted:,} 行 (skip {result.skipped})"
         )
         for warning in result.warnings[:MAX_IMPORT_WARNINGS]:
-            typer.secho(f"    ⚠️  {warning}", fg=typer.colors.YELLOW)
+            echo(f"    ⚠️  {warning}", color="yellow")
         rest = len(result.warnings) - MAX_IMPORT_WARNINGS
         if rest > 0:
-            typer.secho(f"    ⚠️  ほか {rest} 件の警告", fg=typer.colors.YELLOW)
+            echo(f"    ⚠️  ほか {rest} 件の警告", color="yellow")
 
 
 class _HoldRecords(logging.Filter):
@@ -383,8 +382,8 @@ def serve(
             where = "一時ファイル(終了時に削除。残すには --db FILE)"
         else:
             where = str(db_path)
-        typer.echo(f"  データ: {where}")
+        echo(f"  データ: {where}")
         if not no_watch:
             mode = "追記された行だけ" if append else "変更されたファイルを置き換えて"
-            typer.echo(f"  CSV の変更を監視し、{mode}取り込みます")
+            echo(f"  CSV の変更を監視し、{mode}取り込みます")
         session.serve(app, settings, host, port, open_browser=open_browser)

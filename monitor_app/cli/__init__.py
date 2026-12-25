@@ -21,7 +21,7 @@ from __future__ import annotations
 import typer
 
 from .. import __version__
-from ._errors import MonitorGroup
+from ._errors import MonitorGroup, echo
 from .data import check, import_csv, sync_sources
 from .demo import demo_command
 from .deploy import deploy_command
@@ -41,7 +41,7 @@ app = typer.Typer(
 
 def _print_version(value: bool) -> None:
     if value:
-        typer.echo(f"monitor-app {__version__}")
+        echo(f"monitor-app {__version__}")
         raise typer.Exit()
 
 

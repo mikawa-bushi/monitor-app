@@ -22,6 +22,7 @@ import typer
 from .. import logging_conf
 from . import server as _server
 from ._common import sqlite_url
+from ._errors import echo
 from .data import run_csv_import
 
 if TYPE_CHECKING:
@@ -101,17 +102,17 @@ def demo_command(
             f"{_TABLE_LABELS.get(r.table, r.table)} {r.inserted:,}"
             for r in report.results
         )
-        typer.secho(
+        echo(
             "📦 デモ: 物流センターの在庫画面(データは架空。終了すると消えます)",
             bold=True,
         )
-        typer.echo(f"  データ: {counts} 行(今日までの 7 日分)")
-        typer.echo(
+        echo(f"  データ: {counts} 行(今日までの 7 日分)")
+        echo(
             f"  入出庫を {simulator.interval:g} 秒ごとに発生させます"
             "(画面は自動で更新)"
         )
-        typer.echo(f"  この画面の設定: {SOURCE / 'config.py'}")
-        typer.echo(
+        echo(f"  この画面の設定: {SOURCE / 'config.py'}")
+        echo(
             "  自分のプロジェクトにする: "
             "monitor-app startproject my-warehouse --template warehouse"
         )

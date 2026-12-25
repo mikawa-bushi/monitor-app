@@ -55,11 +55,52 @@ _ADDR_IN_USE_ERRNOS = frozenset(
 )
 
 
+#: 文字の色を変えるコード(ANSI エスケープ)。
+_COLORS = {None: "", "red": "\x1b[31m", "green": "\x1b[32m", "yellow": "\x1b[33m"}
+
+
+def _shows_colors(stream: Any) -> bool:
+    """``stream`` が、色のコードを解釈する端末か。"""
+    if not stream.isatty():
+        return False
+    if sys.platform != "win32":
+        return True
+    # Windows のコンソールは ENABLE_VIRTUAL_TERMINAL_PROCESSING(4)を立てた間だけ解釈する
+    import ctypes
+    import msvcrt
+
+    kernel32 = ctypes.windll.kernel32
+    console = ctypes.c_void_p(msvcrt.get_osfhandle(stream.fileno()))
+    mode = ctypes.c_ulong()
+    return bool(
+        kernel32.GetConsoleMode(console, ctypes.byref(mode))
+        and kernel32.SetConsoleMode(console, mode.value | 4)
+    )
+
+
+def echo(
+    text: str = "", *, color: str | None = None, bold: bool = False, err: bool = False
+) -> None:
+    """1 行を表示する(``err=True`` は標準エラーへ)。色と太字は端末にだけ付ける。
+
+    1 行ごとに flush する。標準出力と標準エラーを同じファイルへ書くときに、行の順が
+    入れ替わらないようにするため。
+    """
+    stream = sys.stderr if err else sys.stdout
+    if stream is None:  # 出力先の無いプロセス(Windows の pythonw など)
+        return
+    if (color or bold) and _shows_colors(stream):
+        weight = "\x1b[1m" if bold else ""
+        text = f"{_COLORS[color]}{weight}{text}\x1b[0m"
+    stream.write(f"{text}\n")
+    stream.flush()
+
+
 def _echo_error(message: str, hint: str | None = None) -> None:
     """エラーを赤字(ヒントは黄字)で標準エラーへ表示する。"""
-    typer.secho(message, fg=typer.colors.RED, err=True)
+    echo(message, color="red", err=True)
     if hint:
-        typer.secho(f"ヒント: {hint}", fg=typer.colors.YELLOW, err=True)
+        echo(f"ヒント: {hint}", color="yellow", err=True)
 
 
 def _is_utf8(encoding: str) -> bool:
@@ -76,8 +117,9 @@ def make_streams_safe(*streams: Any) -> None:
 
     リダイレクトやパイプ先の標準出力は、Windows では cp932 などのロケール文字コードかつ
     ``errors="strict"`` になる。そのままだと処理が成功しても ✅ などの出力で
-    UnicodeEncodeError になり、終了コード 1 で終わってしまう。引数を省略すると
-    ``sys.stdout`` と ``sys.stderr`` を対象にする。
+    UnicodeEncodeError になり、終了コード 1 で終わってしまう。ASCII の出力先は日本語を
+    1 文字も表せないため、UTF-8 で書く。引数を省略すると ``sys.stdout`` と
+    ``sys.stderr`` を対象にする。
     """
     for stream in streams or (sys.stdout, sys.stderr):
         encoding = getattr(stream, "encoding", None)
@@ -86,7 +128,9 @@ def make_streams_safe(*streams: Any) -> None:
             continue
         # 出力設定を変えられなくても CLI は続ける
         with contextlib.suppress(Exception):
-            reconfigure(errors="backslashreplace")
+            if codecs.lookup(encoding).name == "ascii":
+                encoding = "utf-8"
+            reconfigure(encoding=encoding, errors="backslashreplace")
 
 
 def is_address_in_use(exc: OSError) -> bool:
@@ -312,14 +356,12 @@ class MonitorGroup(TyperGroup):
             raise
         except StopRequested:
             name = ctx.meta.get(_COMMAND_KEY) or "処理"
-            typer.secho(
-                f"停止の指示(SIGTERM)を受けたため、{name} を中止しました", err=True
-            )
-            raise typer.Exit(143) from None
+            echo(f"停止の指示(SIGTERM)を受けたため、{name} を中止しました", err=True)
+            raise SystemExit(143) from None
         except Exception as exc:
             explained = None if debug_enabled(ctx) else explain_error(exc)
             if explained is None:
                 raise
             _echo_error(*explained)
-            typer.echo(DEBUG_HINT, err=True)
-            raise typer.Exit(1) from None
+            echo(DEBUG_HINT, err=True)
+            raise SystemExit(1) from None
