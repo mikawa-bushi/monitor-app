@@ -9,14 +9,13 @@ from __future__ import annotations
 
 import os
 import socket
+from argparse import ArgumentParser
 from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn
 
-import typer
-
 from ._common import (
-    CONFIG_HELP,
     check_relative_paths,
+    config_argument,
     fail,
     load_project,
     load_settings,
@@ -202,12 +201,16 @@ def _print_problems(
 # ---------------------------------------------------------------------------
 # migrate
 # ---------------------------------------------------------------------------
-def migrate(
-    config: str = typer.Option("config.py", help=CONFIG_HELP),
-    dry_run: bool = typer.Option(
-        False, "--dry-run", help="実行する SQL を表示するだけで、データベースは変えない"
-    ),
-) -> None:
+def migrate_arguments(parser: ArgumentParser) -> None:
+    config_argument(parser)
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="実行する SQL を表示するだけで、データベースは変えない",
+    )
+
+
+def migrate(config: str, dry_run: bool) -> None:
     """config.py に足した列をデータベースの表に追加する(型の変更などは手順を表示)。
 
     作成済みの表は起動時に変わらないため、config.py に列を足したら実行する。
@@ -319,23 +322,23 @@ def _size_label(size: int) -> str:
     return f"{value:.1f} GB"
 
 
-def backup(
-    config: str = typer.Option("config.py", help=CONFIG_HELP),
-    dest: Path | None = typer.Option(
-        None,
+def backup_arguments(parser: ArgumentParser) -> None:
+    config_argument(parser)
+    parser.add_argument(
         "--dest",
+        type=Path,
         metavar="DIR",
         help="保存先のフォルダ(既定: MONITOR_BACKUP_DIR、未設定なら backups)",
-        show_default=False,
-    ),
-    keep: int | None = typer.Option(
-        None,
+    )
+    parser.add_argument(
         "--keep",
+        type=int,
         metavar="N",
         help="新しい順に残す世代数(既定: MONITOR_BACKUP_KEEP。0 ですべて残す)",
-        show_default=False,
-    ),
-) -> None:
+    )
+
+
+def backup(config: str, dest: Path | None, keep: int | None) -> None:
     """SQLite のデータベースをバックアップする(サーバーの稼働中でもよい)。
 
     書き込み中のデータも含めて一貫したコピーを 1 ファイル
@@ -416,21 +419,23 @@ def _server_seems_running(settings: AppSettings) -> bool:
         return False
 
 
-def restore(
-    file: Path = typer.Argument(
-        ...,
+def restore_arguments(parser: ArgumentParser) -> None:
+    parser.add_argument(
+        "file",
+        type=Path,
         metavar="FILE",
         help="復元するバックアップファイル(monitor-app backup で作ったもの)",
-        show_default=False,
-    ),
-    config: str = typer.Option("config.py", help=CONFIG_HELP),
-    yes: bool = typer.Option(
-        False,
+    )
+    config_argument(parser)
+    parser.add_argument(
         "--yes",
         "-y",
+        action="store_true",
         help="復元を実行する(付けなければ内容を表示して止まる。サーバーは先に停止する)",
-    ),
-) -> None:
+    )
+
+
+def restore(file: Path, config: str, yes: bool) -> None:
     """バックアップからデータベースを復元する(サーバーを停止してから実行)。
 
     今のデータベースの内容はバックアップの内容に置き換わる。置き換える前に、今の

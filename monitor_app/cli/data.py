@@ -4,16 +4,15 @@ from __future__ import annotations
 
 import logging
 import os
+from argparse import ArgumentParser
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import typer
-
 from ..settings.loader import ConfigError
 from ._common import (
-    CONFIG_HELP,
+    config_argument,
     fail,
     load_project,
     load_settings,
@@ -107,20 +106,26 @@ def _print_issues(issues: list[Issue]) -> None:
                 echo(f"    ヒント: {issue.hint}")
 
 
-def check(
-    config: str = typer.Option("config.py", help=CONFIG_HELP),
-    data: bool = typer.Option(
-        False, "--data", help="CSV の中身(見出し・型・文字コード)・sources も点検する"
-    ),
-    strict: bool = typer.Option(
-        False, "--strict", help="警告があっても終了コード 1 にする(CI 向け)"
-    ),
-    fix_schema: bool = typer.Option(
-        False,
+def check_arguments(parser: ArgumentParser) -> None:
+    config_argument(parser)
+    parser.add_argument(
+        "--data",
+        action="store_true",
+        help="CSV の中身(見出し・型・文字コード)・sources も点検する",
+    )
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="警告があっても終了コード 1 にする(CI 向け)",
+    )
+    parser.add_argument(
         "--fix-schema",
+        action="store_true",
         help="データベースの表に足りない列を追加してから点検する(migrate と同じ)",
-    ),
-) -> None:
+    )
+
+
+def check(config: str, data: bool, strict: bool, fix_schema: bool) -> None:
     """config.py・SQL・実行時設定・DB の表定義を点検する(起動前の lint)。
 
     エラーがあれば終了コード 1(--strict なら警告でも 1)。
@@ -276,23 +281,23 @@ def _print_result(result: TableImportResult, cfg: MonitorConfig) -> None:
         echo(f"    ⚠️  {warning}", color="yellow")
 
 
-def import_csv(
-    config: str = typer.Option("config.py", help=CONFIG_HELP),
-    keep: bool = typer.Option(False, "--keep", help="既存行を消さずに追記する"),
-    if_empty: bool = typer.Option(
-        False,
+def import_csv_arguments(parser: ArgumentParser) -> None:
+    config_argument(parser)
+    parser.add_argument("--keep", action="store_true", help="既存行を消さずに追記する")
+    parser.add_argument(
         "--if-empty",
-        help=(
-            "行が 1 件も無いテーブルにだけ取り込む"
-            "(runserver --import-csv-if-empty と同じ。入力済みの行を残す)"
-        ),
-    ),
-    force: bool = typer.Option(
-        False,
+        action="store_true",
+        help="行が 1 件も無いテーブルにだけ取り込む"
+        "(runserver --import-csv-if-empty と同じ。入力済みの行を残す)",
+    )
+    parser.add_argument(
         "--force",
+        action="store_true",
         help="config.py の列が CSV の見出しに無くても置き換える(無い列は空になる)",
-    ),
-) -> None:
+    )
+
+
+def import_csv(config: str, keep: bool, if_empty: bool, force: bool) -> None:
     """csv/ フォルダの CSV をデータベースへ取り込む。
 
     既定は置き換え(テーブルの行を CSV の内容にする)。CSV の見出しに config.py の
@@ -339,9 +344,11 @@ def import_csv(
     )
 
 
-def sync_sources(
-    config: str = typer.Option("config.py", help=CONFIG_HELP),
-) -> None:
+def sync_sources_arguments(parser: ArgumentParser) -> None:
+    config_argument(parser)
+
+
+def sync_sources(config: str) -> None:
     """全ソースを 1 回同期する(sources が定義されていない場合は何もしない)。
 
     取り込めないソースがあっても残りのソースは取り込み、終了コード 1 にする

@@ -30,7 +30,8 @@ MODULES = [
         [
             ("__main__.py", "python -m monitor_app"),
             ("cli/__main__.py", "python -m monitor_app.cli"),
-            ("cli/_errors.py", "エラーの短い表示・コマンド群"),
+            ("cli/_args.py", "引数の読み取り・--help の表示"),
+            ("cli/_errors.py", "コマンドの実行・表示・エラーの説明"),
             ("cli/_common.py", "コマンド共通の確認(接続 URL・パス)"),
             ("cli/_signals.py", "停止のシグナル(SIGTERM など)"),
             ("cli/server.py", "runserver"),
@@ -60,7 +61,7 @@ MODULES = [
         "HTTP(API と画面)",
         "#d5e8d4",
         0,
-        400,
+        460,
         1160,
         4,
         [
@@ -85,7 +86,7 @@ MODULES = [
         "サービス: 取り込み",
         "#fff2cc",
         0,
-        700,
+        760,
         560,
         2,
         [
@@ -105,7 +106,7 @@ MODULES = [
         "サービス: 表示・アラート・管理",
         "#fff2cc",
         600,
-        700,
+        760,
         560,
         2,
         [
@@ -129,7 +130,7 @@ MODULES = [
         "データベース",
         "#f8cecc",
         0,
-        1160,
+        1220,
         1160,
         4,
         [
@@ -171,7 +172,7 @@ MODULES = [
         "利用者向けの同梱物",
         "#f5f5f5",
         1200,
-        700,
+        760,
         300,
         1,
         [

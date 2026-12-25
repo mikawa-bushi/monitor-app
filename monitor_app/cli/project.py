@@ -11,11 +11,9 @@ from __future__ import annotations
 import dataclasses
 import importlib.resources as resources
 import shutil
-from enum import StrEnum
+from argparse import ArgumentParser
 from pathlib import Path
 from typing import TYPE_CHECKING
-
-import typer
 
 from ..deploy import DeployError, parse_targets
 from ._common import fail
@@ -34,13 +32,6 @@ backups/
 logs/
 __pycache__/
 """
-
-
-class Template(StrEnum):
-    """``--template`` の値。"""
-
-    basic = "basic"
-    warehouse = "warehouse"
 
 
 def _scaffold_dir() -> Path:
@@ -72,35 +63,32 @@ def _infer_from_csv(source: Path, dest: Path) -> InferredProject:
     return dataclasses.replace(project, config=config, csv_dir=dest / "csv")
 
 
-def startproject(
-    name: str = typer.Argument(..., help="作成するプロジェクト名"),
-    deploy: str | None = typer.Option(
-        None,
+def startproject_arguments(parser: ArgumentParser) -> None:
+    parser.add_argument("name", help="作成するプロジェクト名")
+    parser.add_argument(
         "--deploy",
         metavar="TARGETS",
-        help=(
-            "デプロイ用のファイルも生成する(systemd,windows,all を"
-            "カンマ区切りで指定。例: --deploy systemd)"
-        ),
-    ),
-    from_csv: Path | None = typer.Option(
-        None,
+        help="デプロイ用のファイルも生成する(systemd,windows,all を"
+        "カンマ区切りで指定。例: --deploy systemd)",
+    )
+    parser.add_argument(
         "--from-csv",
+        type=Path,
         metavar="DIR",
-        help=(
-            "手元の CSV のフォルダ(またはファイル)から列の型・ビュー・グラフを推論して"
-            " config.py を作り、CSV を csv/ にコピーする(サンプルの CSV は入れない)"
-        ),
-        show_default=False,
-    ),
-    template: Template = typer.Option(
-        Template.basic,
+        help="手元の CSV のフォルダ(またはファイル)から列の型・ビュー・グラフを推論して"
+        " config.py を作り、CSV を csv/ にコピーする(サンプルの CSV は入れない)",
+    )
+    parser.add_argument(
         "--template",
-        help=(
-            "雛形の種類(basic: 利用者・商品・注文のサンプル、warehouse: monitor-app demo"
-            " と同じ物流センターの在庫画面)"
-        ),
-    ),
+        choices=["basic", "warehouse"],
+        default="basic",
+        help="雛形の種類(basic: 利用者・商品・注文のサンプル、warehouse: monitor-app demo"
+        " と同じ物流センターの在庫画面)。既定: %(default)s",
+    )
+
+
+def startproject(
+    name: str, deploy: str | None, from_csv: Path | None, template: str
 ) -> None:
     """新規プロジェクトの雛形(config.py・サンプル CSV)を生成する。
 
@@ -114,7 +102,7 @@ def startproject(
         targets = parse_targets([deploy]) if deploy is not None else []
     except DeployError as exc:
         fail(str(exc))
-    if template is Template.warehouse and from_csv is not None:
+    if template == "warehouse" and from_csv is not None:
         fail("--template warehouse と --from-csv は同時に指定できません")
     if dest.exists():
         fail(f"⚠️  '{dest}' は既に存在します")
@@ -128,7 +116,7 @@ def startproject(
 
     shutil.copy(scaffold / "env.example", dest / ".env.example")
     (dest / ".gitignore").write_text(GITIGNORE, encoding="utf-8")
-    if template is Template.warehouse:
+    if template == "warehouse":
         from ..demo import write_project
 
         write_project(dest)
@@ -148,7 +136,7 @@ def startproject(
                 shutil.copy2(item.path, dest / "csv" / item.path.name)
 
     echo(f"✅ プロジェクトを作成しました: {dest}", color="green")
-    if template is Template.warehouse:
+    if template == "warehouse":
         echo(
             "  物流センターの在庫画面(マスタと今日までの 7 日分の架空の入出庫。"
             "README.md に自分のデータへの替え方)"

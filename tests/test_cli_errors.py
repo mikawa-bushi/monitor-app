@@ -137,7 +137,7 @@ def test_python_m_monitor_app_cli_keeps_its_usage_line(tmp_path):
         timeout=60,
     )
     assert result.returncode == 0, result.stderr
-    assert "Usage: python -m monitor_app.cli [OPTIONS] COMMAND" in result.stdout
+    assert result.stdout.startswith("usage: python -m monitor_app.cli [-h] ")
 
 
 def test_cli_configures_logging_through_logging_conf(project, runner, monkeypatch):

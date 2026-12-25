@@ -13,11 +13,10 @@ DB も一時フォルダの中(終了時に削除)で、作業フォルダには
 from __future__ import annotations
 
 import tempfile
+from argparse import ArgumentParser
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
-
-import typer
 
 from .. import logging_conf
 from . import server as _server
@@ -57,15 +56,17 @@ def demo_settings(workdir: Path, host: str, port: int) -> AppSettings:
     )
 
 
-def demo_command(
-    host: str | None = typer.Option(
-        None, help="ホスト(既定: MONITOR_HOST または 127.0.0.1)"
-    ),
-    port: int | None = typer.Option(
-        None, help="ポート(既定: MONITOR_PORT または 9990)"
-    ),
-    open_browser: bool = typer.Option(False, "--open", help="起動したらブラウザで開く"),
-) -> None:
+def demo_arguments(parser: ArgumentParser) -> None:
+    _server.address_arguments(parser)
+    parser.add_argument(
+        "--open",
+        dest="open_browser",
+        action="store_true",
+        help="起動したらブラウザで開く",
+    )
+
+
+def demo_command(host: str | None, port: int | None, open_browser: bool) -> None:
     """物流センターの在庫画面のデモを起動する(準備不要。データは架空で、終了すると消える)。"""
     from ..demo import SOURCE, WarehouseSimulator, write_project
     from ..main import create_app, warn_about_unknown_env_keys

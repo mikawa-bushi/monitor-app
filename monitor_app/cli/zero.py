@@ -15,12 +15,11 @@ from __future__ import annotations
 
 import logging
 import tempfile
+from argparse import ArgumentParser
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
-
-import typer
 
 from . import server as _server
 from ._common import fail, load_settings, sqlite_url
@@ -261,38 +260,54 @@ def _summary_replaces_import_logs() -> Iterator[set[str]]:
                 logger.handle(record)
 
 
-def serve(
-    paths: list[Path] | None = typer.Argument(
-        None,
+def serve_arguments(parser: ArgumentParser) -> None:
+    parser.add_argument(
+        "paths",
+        nargs="*",
+        type=Path,
         help="CSV ファイル(同じフォルダのもの)かフォルダ。"
         "既定: ./csv があればそこ、なければ現在のフォルダ",
-        show_default=False,
-    ),
-    host: str | None = typer.Option(
-        None, help="ホスト(既定: MONITOR_HOST または 127.0.0.1)"
-    ),
-    port: int | None = typer.Option(
-        None, help="ポート(既定: MONITOR_PORT または 9990)"
-    ),
-    db: Path | None = typer.Option(
-        None,
+    )
+    _server.address_arguments(parser)
+    parser.add_argument(
         "--db",
+        type=Path,
+        metavar="FILE",
         help="データを保存する SQLite ファイル(既定: 一時ファイル。終了時に削除)",
-    ),
-    append: bool = typer.Option(
-        False,
+    )
+    parser.add_argument(
         "--append",
+        action="store_true",
         help="CSV に追記された行だけを取り込む(ログ・計測値など追記される CSV 向け)",
-    ),
-    no_watch: bool = typer.Option(
-        False, "--no-watch", help="CSV の変更を監視しない(起動時に 1 回だけ取り込む)"
-    ),
-    write_config: Path | None = typer.Option(
-        None,
+    )
+    parser.add_argument(
+        "--no-watch",
+        action="store_true",
+        help="CSV の変更を監視しない(起動時に 1 回だけ取り込む)",
+    )
+    parser.add_argument(
         "--write-config",
+        type=Path,
+        metavar="FILE",
         help="推論した設定を config.py として書き出す(既存のファイルは上書きしない)",
-    ),
-    open_browser: bool = typer.Option(False, "--open", help="起動したらブラウザで開く"),
+    )
+    parser.add_argument(
+        "--open",
+        dest="open_browser",
+        action="store_true",
+        help="起動したらブラウザで開く",
+    )
+
+
+def serve(
+    paths: list[Path],
+    host: str | None,
+    port: int | None,
+    db: Path | None,
+    append: bool,
+    no_watch: bool,
+    write_config: Path | None,
+    open_browser: bool,
 ) -> None:
     """設定ファイルなしで、CSV からダッシュボードを起動する(型・グラフを自動推論)。"""
     from ..main import create_app, warn_about_unknown_env_keys
@@ -300,7 +315,7 @@ def serve(
 
     base = load_settings()
     warn_about_unknown_env_keys(base)
-    targets = list(paths) if paths else [_default_path()]
+    targets = paths or [_default_path()]
     try:
         project = infer_project(
             targets, encodings=inference_encodings(base), bound_all_views=append

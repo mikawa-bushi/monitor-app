@@ -11,18 +11,17 @@ import socket
 import threading
 import time
 import webbrowser
+from argparse import ArgumentParser
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager, suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import typer
-
 from .. import __version__, logging_conf
 from ..security import is_loopback_host as is_loopback  # 点検・Host の確認と同じ判定
 from ._common import (
-    CONFIG_HELP,
     check_relative_paths,
+    config_argument,
     fail,
     load_project,
     plan_csv_import,
@@ -270,36 +269,47 @@ def run_uvicorn(
     )
 
 
-def runserver(
-    config: str = typer.Option("config.py", help=CONFIG_HELP),
-    host: str | None = typer.Option(
-        None, help="ホスト(既定: MONITOR_HOST または 127.0.0.1)"
-    ),
-    port: int | None = typer.Option(
-        None, help="ポート(既定: MONITOR_PORT または 9990)"
-    ),
-    reload: bool = typer.Option(False, "--reload", help="コード変更時に自動リロード"),
-    import_csv: bool = typer.Option(
-        False,
+def address_arguments(parser: ArgumentParser) -> None:
+    """``--host`` と ``--port``(demo・serve・runserver で共通)。"""
+    parser.add_argument("--host", help="ホスト(既定: MONITOR_HOST または 127.0.0.1)")
+    parser.add_argument(
+        "--port", type=int, help="ポート(既定: MONITOR_PORT または 9990)"
+    )
+
+
+def runserver_arguments(parser: ArgumentParser) -> None:
+    config_argument(parser)
+    address_arguments(parser)
+    parser.add_argument(
+        "--reload", action="store_true", help="コード変更時に自動リロード"
+    )
+    parser.add_argument(
         "--import-csv",
+        action="store_true",
         help="起動前に CSV を取り込む(既存行を CSV の内容で置き換える)",
-    ),
-    import_csv_if_empty: bool = typer.Option(
-        False,
+    )
+    parser.add_argument(
         "--import-csv-if-empty",
-        help=(
-            "起動前に、行が 1 件も無いテーブルにだけ CSV を取り込む"
-            "(初回だけ取り込み、画面やフォームで入力した行は再起動しても残す)"
-        ),
-    ),
-    force: bool = typer.Option(
-        False,
+        action="store_true",
+        help="起動前に、行が 1 件も無いテーブルにだけ CSV を取り込む"
+        "(初回だけ取り込み、画面やフォームで入力した行は再起動しても残す)",
+    )
+    parser.add_argument(
         "--force",
-        help=(
-            "--import-csv で、config.py の列が CSV の見出しに無くても置き換える"
-            "(無い列は空になる)"
-        ),
-    ),
+        action="store_true",
+        help="--import-csv で、config.py の列が CSV の見出しに無くても置き換える"
+        "(無い列は空になる)",
+    )
+
+
+def runserver(
+    config: str,
+    host: str | None,
+    port: int | None,
+    reload: bool,
+    import_csv: bool,
+    import_csv_if_empty: bool,
+    force: bool,
 ) -> None:
     """Web サーバー(uvicorn)を起動する。"""
     try:

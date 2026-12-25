@@ -1,6 +1,6 @@
 """実行時設定(MONITOR_*)の値の誤りを、トレースバックではなく短いメッセージで知らせる。
 
-``MONITOR_PORT=abc`` や ``MONITOR_LOG_FORMAT=xml`` で、pydantic の長いエラーや rich の
+``MONITOR_PORT=abc`` や ``MONITOR_LOG_FORMAT=xml`` で、pydantic の長いエラーや
 トレースバックの代わりに、変数名と指定できる値を 3 行以内で示す(CLI)。
 ``main.app_factory`` は 1 行のログを出して終了コード 1 で終える。
 """

@@ -14,10 +14,9 @@ from typing import Any
 
 import pydantic
 import pytest
-import typer.main
+from contract import snapshot
 
 from monitor_app.api.routers import pages
-from monitor_app.cli import app as cli_app
 from monitor_app.settings import declarative
 from monitor_app.settings.runtime import AppSettings, known_env_keys
 
@@ -69,15 +68,17 @@ def _as_shown(default: Any) -> str | None:
 
 def _commands() -> dict[str, set[str]]:
     """コマンド名 → 長いオプション(共通のオプションは "monitor-app" の下)。"""
-    group = typer.main.get_command(cli_app)
+    contract = snapshot.cli_contract()
+    params = {name: command["params"] for name, command in contract["commands"].items()}
+    params["monitor-app"] = contract["group_params"]
     return {
         name: {
             opt
-            for param in command.params
-            for opt in [*param.opts, *param.secondary_opts]
+            for param in params[name]
+            for opt in param["opts"]
             if opt.startswith("--")
         }
-        for name, command in {"monitor-app": group, **group.commands}.items()
+        for name in params
     }
 
 

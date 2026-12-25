@@ -8,15 +8,16 @@
   空の DB を作らない)と、CSV のフォルダのどのファイルをどのテーブルへ取り込むかの要約
 - データベースとテーブル定義を開く
 
-エラーの短い表示と :class:`MonitorGroup` は :mod:`._errors`、停止のシグナルの扱い
-(:func:`stop_signals`)は :mod:`._signals` にある。SQLAlchemy などの重いモジュールは
-必要になった時点で import し、``--help`` や ``check`` の起動を軽く保つ。
+エラーの短い表示は :mod:`._errors`、停止のシグナルの扱い(:func:`stop_signals`)は
+:mod:`._signals` にある。SQLAlchemy などの重いモジュールは必要になった時点で import し、
+``--help`` や ``check`` の起動を軽く保つ。
 """
 
 from __future__ import annotations
 
 import logging
 import os
+from argparse import ArgumentParser
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -40,18 +41,22 @@ MISSING_CONFIG_HINT = (
     "monitor-app startproject <name> で雛形を作成するか、"
     "--config で config.py の場所を指定してください"
 )
-#: ``--config`` の説明(config.py を使うコマンドで共通)。
-CONFIG_HELP = (
-    "設定ファイル(config.py)のパス。プロジェクトのフォルダも指定できる"
-    " (そのフォルダの config.py と .env を読む。DB・CSV の相対パスは今のフォルダが基準)"
-)
 #: 要約に並べるファイル名・テーブル名の最大数。
 _MAX_LISTED = 12
 
 
 # ---------------------------------------------------------------------------
-# 終了
+# 引数・終了
 # ---------------------------------------------------------------------------
+def config_argument(parser: ArgumentParser) -> None:
+    """``--config``(config.py を使うコマンドで共通)。"""
+    parser.add_argument(
+        "--config",
+        default="config.py",
+        help="設定ファイル(config.py)のパス。プロジェクトのフォルダも指定できる"
+        " (そのフォルダの config.py と .env を読む。DB・CSV の相対パスは今のフォルダが基準)。"
+        "既定: %(default)s",
+    )
 
 
 def fail(message: str, hint: str | None = None) -> NoReturn:

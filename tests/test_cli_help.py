@@ -10,13 +10,12 @@ from __future__ import annotations
 import re
 
 import pytest
-import typer.main
 from cli_runner import CliRunner
 from contract import helpers
 
-from monitor_app.cli import app
+from monitor_app.cli import COMMANDS, app, command_parser
 
-#: ``--help`` のコマンドの並び(この順に登録する)。
+#: ``--help`` のコマンドの並び。
 ORDER = [
     "demo",
     "startproject",
@@ -30,7 +29,6 @@ ORDER = [
     "restore",
     "deploy",
 ]
-GROUP = typer.main.get_command(app)
 #: 日本語(ひらがな・カタカナ・漢字)を含むか。
 _JAPANESE = re.compile(r"[぀-ヿ一-鿿]")
 
@@ -41,7 +39,7 @@ def _isolated(monkeypatch, tmp_path):
 
 
 def test_commands_are_listed_in_the_documented_order():
-    assert list(GROUP.commands) == ORDER
+    assert list(COMMANDS) == ORDER
     result = CliRunner().invoke(app, ["--help"], env={"COLUMNS": "200"})
     assert result.exit_code == 0, result.output
     positions = [result.output.index(f" {name} ") for name in ORDER]
@@ -50,10 +48,10 @@ def test_commands_are_listed_in_the_documented_order():
 
 @pytest.mark.parametrize("name", ORDER)
 def test_every_command_and_option_has_a_japanese_help(name):
-    command = GROUP.commands[name]
-    assert command.help and _JAPANESE.search(command.help), name
-    for param in command.params:
-        assert param.help and _JAPANESE.search(param.help), f"{name} {param.name}"
+    parser = command_parser("monitor-app", name)
+    assert parser.description and _JAPANESE.search(parser.description), name
+    for action in parser._actions:
+        assert action.help and _JAPANESE.search(action.help), f"{name} {action.dest}"
 
 
 @pytest.mark.parametrize(
@@ -79,11 +77,11 @@ def test_new_options_are_shown_in_the_command_help(name, options):
 def test_restore_requires_a_file_argument():
     result = CliRunner().invoke(app, ["restore"])
     assert result.exit_code == 2
-    assert "Usage" in result.output and "Traceback" not in result.output
+    assert "usage" in result.output and "Traceback" not in result.output
 
 
 @pytest.mark.parametrize("name", ORDER)
 def test_help_via_python_m(tmp_path, name):
     proc = helpers.run_cli(name, "--help", cwd=tmp_path)
     assert proc.returncode == 0, proc.stderr.decode("utf-8", "replace")
-    assert "Usage" in proc.stdout.decode("utf-8")
+    assert "usage" in proc.stdout.decode("utf-8")

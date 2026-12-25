@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import shlex
+from argparse import ArgumentParser
 from pathlib import Path
-
-import typer
 
 from ..deploy import (
     DeployError,
@@ -172,35 +171,43 @@ def _check_config(
     echo(f"⚠️  {message}", color="yellow")
 
 
-def deploy_command(
-    targets: list[str] | None = typer.Argument(
-        None,
-        metavar="[TARGET]...",
-        help=(
-            "生成する対象: systemd / windows / all"
-            "(既定: この OS 向けのもの。Linux なら systemd、Windows なら windows)。"
-            "複数指定やカンマ区切りもできる"
-        ),
-        show_default=False,
-    ),
-    project: Path = typer.Option(
-        Path("."), "--project", help="プロジェクトのフォルダ(config.py のある場所)"
-    ),
-    force: bool = typer.Option(False, "--force", help="既にあるファイルも上書きする"),
-    port: int | None = typer.Option(
-        None,
+def deploy_arguments(parser: ArgumentParser) -> None:
+    parser.add_argument(
+        "targets",
+        nargs="*",
+        metavar="TARGET",
+        help="生成する対象: systemd / windows / all"
+        "(既定: この OS 向けのもの。Linux なら systemd、Windows なら windows)。"
+        "複数指定やカンマ区切りもできる",
+    )
+    parser.add_argument(
+        "--project",
+        type=Path,
+        default=Path("."),
+        metavar="DIR",
+        help="プロジェクトのフォルダ(config.py のある場所)。既定: %(default)s",
+    )
+    parser.add_argument(
+        "--force", action="store_true", help="既にあるファイルも上書きする"
+    )
+    parser.add_argument(
         "--port",
+        type=int,
         help="待ち受けるポート(既定: .env の MONITOR_PORT または 9990)",
-    ),
-    config: str | None = typer.Option(
-        None,
+    )
+    parser.add_argument(
         "--config",
-        help=(
-            "設定ファイル(プロジェクトのフォルダからの相対パスか絶対パス。"
-            "既定: config.py)。起動ファイルの runserver に --config として渡す"
-        ),
-        show_default=False,
-    ),
+        help="設定ファイル(プロジェクトのフォルダからの相対パスか絶対パス。"
+        "既定: config.py)。起動ファイルの runserver に --config として渡す",
+    )
+
+
+def deploy_command(
+    targets: list[str],
+    project: Path,
+    force: bool,
+    port: int | None,
+    config: str | None,
 ) -> None:
     """systemd・Windows 向けの起動ファイルを生成する。
 
@@ -209,7 +216,7 @@ def deploy_command(
     キーを生成して書く。
     """
     try:
-        names = parse_targets(targets or [])
+        names = parse_targets(targets)
     except DeployError as exc:
         fail(str(exc))
     root = project.expanduser()
