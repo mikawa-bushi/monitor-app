@@ -61,7 +61,7 @@
     card.className = "kiosk-chart-card";
     card.id = "kiosk-chart-card-" + i;
     chartsEl.appendChild(card);
-    return window.MonitorChart.create(card, v.chart);
+    return window.MonitorChart.create(card, v.chart, { fixed: true });
   });
 
   // --- ローテーションのビュー名ピル(クリックでそのビューへジャンプ) -------
@@ -104,21 +104,40 @@
     });
   }
 
-  // 画面に入りきらない行の数を、表の下に書く(壁の画面には、スクロールできる人がいない)。
-  // 途中で切れる行は、書いた帯で覆う
-  function countHiddenRows() {
+  // 左から count 列だけを出す
+  function showColumns(count) {
+    [theadRow, ...tbody.children].forEach(function (row) {
+      Array.from(row.children).forEach(function (cell, i) { cell.hidden = i >= count; });
+    });
+  }
+
+  // 画面に入りきらない行と列の数を、表の下に書く(壁の画面には、スクロールできる人がいない)。
+  // 途中で切れる列は隠し(切れた数字は、別の数に見える)、途中で切れる行は、書いた帯で覆う
+  function fitTable() {
+    const columns = theadRow.children.length;
+    showColumns(columns);
+    const left = tableEl.getBoundingClientRect().left;
+    const wide = Array.from(theadRow.children).filter(function (th) {
+      return th.getBoundingClientRect().right - left > mainEl.clientWidth + 1; // 1 は、端数の丸めの分
+    }).length;
+    if (wide) showColumns(Math.max(columns - wide, 1));
+
     const room = mainEl.clientHeight;
-    moreEl.hidden = tableEl.offsetHeight <= room;
+    // 「データがありません」の文は、行に数えない
+    const rows = tbody.querySelector(".empty") ? [] : Array.from(tbody.children);
+    moreEl.hidden = !wide && (!rows.length || tableEl.offsetHeight <= room);
+    moreEl.textContent = "ほか"; // 1 行分の高さを測るため
     moreEl.style.height = "";
-    const bottoms = Array.from(tbody.children, function (row) {
-      return row.offsetTop + row.offsetHeight;
-    });
-    const shown = bottoms.filter(function (bottom) {
-      return bottom <= room - moreEl.offsetHeight;
-    });
-    moreEl.textContent =
-      "ほか " + (bottoms.length - shown.length) + " 行(全 " + bottoms.length + " 行)";
-    moreEl.style.height = room - Math.max(...shown) + "px";
+    const edge = room - moreEl.offsetHeight;
+    const shown = rows.filter(function (row) { return row.offsetTop + row.offsetHeight <= edge; });
+    const parts = [];
+    if (shown.length < rows.length) {
+      parts.push(rows.length - shown.length + " 行(全 " + rows.length + " 行)");
+      const last = shown[shown.length - 1] || theadRow;
+      moreEl.style.height = room - last.offsetTop - last.offsetHeight + "px";
+    }
+    if (wide) parts.push(wide + " 列(全 " + columns + " 列)");
+    moreEl.textContent = "ほか " + parts.join("、");
   }
 
   // 取得か描画に失敗した(#E9)。前の内容を残すので、古いことをランプの色と言葉で示す
@@ -162,7 +181,7 @@
     }
     const alerts = payload.alerts || [];
     alertUi.update(alerts);
-    countHiddenRows();
+    fitTable();
     setLight(alerts);
     staleEl.hidden = true;
     markDot();
@@ -178,7 +197,7 @@
   // 表示するビューを切り替え、すぐに取得する(実行中の取得があれば終わった直後)
   function show(index) {
     current = index;
-    mainEl.scrollTop = 0; // 誰かが動かしたままにしても、先頭の行から映す
+    mainEl.scrollTo(0, 0); // 誰かが動かしたままにしても、先頭の行から映す
     viewTracker.reset(); // 切り替え後の最初の応答は必ず描く
     if (refresher) refresher.now();
   }
@@ -201,8 +220,9 @@
     if (changed && !ring.includes(current)) {
       show(ring[0]);
       restartRotation();
+    } else {
+      updateProgress();
     }
-    updateProgress();
   }
 
   // いまの番の残り時間で満ちるバー
@@ -231,6 +251,7 @@
     clearInterval(rotateTimer);
     rotateTimer = setInterval(rotate, rotateMs);
     turnEnds = performance.now() + rotateMs;
+    updateProgress();
   }
 
   function tickClock() {
@@ -245,7 +266,9 @@
 
   tickClock();
   setInterval(tickClock, 1000);
-  new ResizeObserver(countHiddenRows).observe(mainEl); // 数字のカードが後から出たときなど
+  new ResizeObserver(fitTable).observe(mainEl); // 数字のカードが後から出たときなど
   refresher = Core.poll(loadCurrent, refreshMs); // 現在ビューのデータ更新
   restartRotation(); // ビュー切替
+  // 誰かが表を動かしている間は、切り替えたり先頭へ戻したりしない
+  mainEl.addEventListener("scroll", restartRotation);
 })();

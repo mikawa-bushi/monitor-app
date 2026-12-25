@@ -692,9 +692,9 @@ a.alert-source::after { content: " →"; }
   background: none;
   border: none;
   border-radius: 6px;
-  cursor: pointer;
 }
-.chart-key:hover { background: var(--hover); }
+button.chart-key { cursor: pointer; }
+button.chart-key:hover { background: var(--hover); }
 .chart-key[aria-pressed="false"] { color: var(--muted); text-decoration: line-through; }
 .chart-key[aria-pressed="false"] .chart-mark { opacity: 0.35; }
 

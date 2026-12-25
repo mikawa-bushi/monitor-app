@@ -118,6 +118,13 @@ export class FakeElement {
   click() {
     this.listeners.click();
   }
+  getBoundingClientRect() {
+    return { left: 0, right: 0 }; // 大きさは無い
+  }
+  scrollTo(left, top) {
+    this.scrollLeft = left;
+    this.scrollTop = top;
+  }
   // 「tag」「.class」「tag[prop]」だけに対応する
   querySelectorAll(selector) {
     const [, tag, cls, prop] = selector.match(/^(\w*)(?:\.([\w-]+))?(?:\[(\w+)\])?$/);

@@ -89,7 +89,7 @@ Coming from 2.3? Read **Upgrading from 2.3.x** below.
 | Live updates | Server-Sent Events push changes to the browser; polling fallback | default (`refresh_mode="sse"` or `"polling"`) |
 | Dashboard | Home page with alerts, KPI cards that say whether the target is met, chart and table cards (1–4 columns) and grouped links to the other pages; drag the cards on the screen to change their order and width; light and dark theme | 「レイアウトを編集」 (Edit layout, `/?edit=1`) or `dashboard=DashboardConfig(...)` |
 | Andon wallboard | Full-screen rotating views with a green/amber/red status light; a critical alert brings up its view and keeps it there | `/kiosk`, `kiosk=KioskConfig(...)` |
-| Trend / SPC charts | Line and bar charts with upper limit, lower limit and target lines; click a name in the legend to hide or show its line | `ViewDef(chart=ChartDef(...))` |
+| Trend / SPC charts | Line and bar charts with upper limit, lower limit and target lines; click a name in the legend to hide or show its line (not on the wallboard) | `ViewDef(chart=ChartDef(...))` |
 | Threshold alerts | Rows at the top of the pages (most severe first, each with a link to its table), browser notification, webhook (Slack, Teams), e-mail; notified once per change, retried on failure | `alerts=[AlertRule(...)]` |
 | Operator entry forms | Touch-friendly forms generated from the table definition | `TableDef(form=FormDef(...))`, `/form/{table}` |
 | Settings and CSV upload in the browser | Edit display options, views (SQL), cell styles, charts, KPIs, alerts and the wallboard in the browser; applied without a restart, and open pages reload themselves. Upload CSV files into tables | `/settings`, `/upload` |
@@ -551,9 +551,12 @@ config = MonitorConfig(
 | `rotate_seconds` | `15` | Seconds per view |
 | `theme` | `"dark"` | `"dark"` or `"light"` |
 
-When a table has more rows than fit the screen, a line below it says so: `ほか 8 行(全 17 行)`
-("8 more of 17 rows"). Nobody scrolls a wallboard, so sort the view with `ORDER BY` to put
-the rows that matter first.
+When a table does not fit the screen, a line below it says so:
+`ほか 8 行(全 17 行)、3 列(全 10 列)` ("8 more of 17 rows, 3 more of 10 columns"). Nobody
+scrolls a wallboard, so write the view's SQL with the rows that matter at the top
+(`ORDER BY`) and the columns that matter on the left (the order in `SELECT`).
+
+The screen may also hang upright. The text size follows the shorter side of the screen.
 
 **`DashboardConfig`** (`dashboard=...`; every key can also be changed on the screen with 「レイアウトを編集」, Edit layout)
 
