@@ -72,8 +72,11 @@ class AppSettings(BaseModel):
     後ろのファイルが優先。None なら読まない)。
     """
 
-    # 値にはパスワードを含む URL もあるので、エラーの文に入れない。
-    model_config = ConfigDict(hide_input_in_errors=True)
+    # 値にはパスワードを含む URL もあるので、エラーの文に入れない。残りの 2 つは、継承した
+    # クラスのため(書き直した既定値も確かめる。どの型の欄も足せる)。
+    model_config = ConfigDict(
+        hide_input_in_errors=True, validate_default=True, arbitrary_types_allowed=True
+    )
 
     def __init__(
         self,
@@ -84,12 +87,20 @@ class AppSettings(BaseModel):
         for name in values:
             if name.startswith("_"):
                 raise TypeError(f"AppSettings に {name} という引数はありません")
-        # 継承したクラスに書いた env_file(pydantic-settings の設定)など
-        unused = self.model_config.keys() - ConfigDict.__annotations__.keys()
+        # 継承したクラスに書いてあっても効かないもの(どれも、pydantic-settings では使えた)。
+        # 黙って読み飛ばすと、API キーが無いまま動く
+        options = self.model_config.keys() - ConfigDict.__annotations__.keys()
+        unused = [f"model_config の {option}" for option in sorted(options)]
+        fields = type(self).model_fields.values()
+        if any(field.alias or field.validation_alias for field in fields):
+            unused.append("項目の別名(alias)")
+        if hasattr(type(self), "settings_customise_sources"):
+            unused.append("settings_customise_sources")
         if unused:
             raise TypeError(
-                f"AppSettings の model_config に {', '.join(sorted(unused))} は使えません。"
-                ".env の場所は、引数の _env_file で渡します"
+                f"AppSettings を継承したクラスで、{'、'.join(unused)} は使えません。"
+                "MONITOR_ で始まる環境変数と .env のほかから読む値は、引数で渡します"
+                "(.env の場所は _env_file)"
             )
         if _env_file is None:
             _env_file = ()
