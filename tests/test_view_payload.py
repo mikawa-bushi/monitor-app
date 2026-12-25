@@ -402,6 +402,41 @@ def test_batch_head_does_not_evaluate_alerts(long_client):
     assert body["views"]["log"]["alerts"] == [alert]
 
 
+@pytest.mark.parametrize(
+    "view",
+    [
+        ViewDef(query="SELECT id, temp FROM t ORDER BY id DESC; -- 新しい順"),
+        ViewDef(query="SELECT a.id, b.id FROM t a JOIN t b ON b.id = 13 - a.id"),
+        ViewDef(query="SELECT id FROM t ORDER BY id DESC", max_rows=11),
+        ViewDef(query="SELECT id FROM t ORDER BY id DESC", max_rows=3),
+    ],
+    ids=["ends-in-a-comment", "same-name-twice", "max_rows-11", "max_rows-3"],
+)
+def test_batch_head_is_the_start_of_the_whole_view(view):
+    config = MonitorConfig(
+        tables={"t": TableDef(columns={"id": "int", "temp": "float"})},
+        views={"v": view},
+    )
+    client = TestClient(create_app(config, _settings()))
+    client.post("/api/ingest/t", json=[{"id": i, "temp": 20} for i in range(1, 13)])
+    whole = client.get("/api/views/v").json()
+    batch = client.get("/api/views/batch", params={"names": "v", "head": "v"}).json()
+    assert batch["views"] == {"v": {**whole, "data": whole["data"][:10]}}
+
+
+def test_batch_head_does_not_read_the_other_rows():
+    # 100 行目から後は、読もうとすると失敗する
+    query = """
+        WITH RECURSIVE n(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM n WHERE id < 200)
+        SELECT CASE WHEN id < 100 THEN id ELSE json(id || ':') END AS id FROM n
+    """
+    config = MonitorConfig(views={"v": ViewDef(query=query)})
+    client = TestClient(create_app(config, _settings()), raise_server_exceptions=False)
+    assert client.get("/api/views/v").status_code == 500
+    batch = client.get("/api/views/batch", params={"names": "v", "head": "v"}).json()
+    assert [row["id"] for row in batch["views"]["v"]["data"]] == list(range(1, 11))
+
+
 def test_openapi_keeps_the_response_model_of_get_view(app):
     op = app.openapi()["paths"]["/api/views/{view_name}"]["get"]
     schema = op["responses"]["200"]["content"]["application/json"]["schema"]

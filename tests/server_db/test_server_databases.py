@@ -126,6 +126,42 @@ def test_every_scaffold_view_and_kpi_runs(project, server_url):
     assert all(k["value"] is not None for k in kpis), kpis
 
 
+def test_rows_of_a_view_can_be_limited_whatever_its_sql(server_url):
+    """先頭の行・ページ・``max_rows`` が、``%`` のある SQL でも使える。"""
+    odd = "SELECT id, name FROM m WHERE id % 2 = 1 AND name LIKE 'A%' ORDER BY id DESC"
+    config = MonitorConfig(
+        tables={"m": TableDef(columns={"id": "int", "name": "str"}, primary_key="id")},
+        views={
+            "v": ViewDef(query=odd),
+            "capped": ViewDef(query=odd, max_rows=3),
+            "same_names": ViewDef(
+                query="SELECT a.id, b.id FROM m a JOIN m b ON b.id = 21 - a.id"
+                " WHERE a.id % 2 = 1 ORDER BY a.id; -- 列の名前が同じ"
+            ),
+        },
+    )
+    client = TestClient(create_app(config, _settings(server_url)))
+    rows = [{"id": i, "name": f"A-{i}"} for i in range(1, 41)]
+    assert client.post("/api/ingest/m", json=rows).status_code == 200
+
+    def ids(path: str, **params) -> list[int]:
+        res = client.get(f"/api/views/{path}", params=params)
+        assert res.status_code == 200, res.text[:300]
+        return [row["id"] for row in res.json()["data"]]
+
+    assert ids("v", limit=2, offset=1) == [37, 35]
+    assert ids("capped") == [39, 37, 35]
+    names = {"names": "v,capped,same_names", "head": "v,capped,same_names"}
+    batch = client.get("/api/views/batch", params=names).json()
+    assert batch["failed"] == []
+    heads = {name: [r["id"] for r in v["data"]] for name, v in batch["views"].items()}
+    assert heads == {
+        "v": list(range(39, 19, -2)),
+        "capped": [39, 37, 35],
+        "same_names": list(range(20, 0, -2)),
+    }
+
+
 def test_float_round_trip_is_exact(server_url):
     """float 列は倍精度(MySQL の単精度 FLOAT で値が丸められない)。"""
     config = MonitorConfig(
