@@ -17,6 +17,9 @@ async function openWall({ names = ["a", "b", "c", "d"], alerts = [] } = {}) {
     "status-light",
     "thead-row",
     "tbody",
+    "kiosk-main",
+    "kiosk-table",
+    "kiosk-more",
     "kiosk-dots",
     "alert-banner",
     "kiosk-charts",
@@ -37,6 +40,7 @@ async function openWall({ names = ["a", "b", "c", "d"], alerts = [] } = {}) {
     bar: () => ids["kiosk-progress-fill"].style.width,
     light: () => ids["status-light"].className,
     press: (name) => ids["kiosk-dots"].children[names.indexOf(name)].click(),
+    area: ids["kiosk-main"],
     // seconds 秒のあいだに映したビュー(同じビューが続く間は 1 つに数える)
     async watch(seconds) {
       const shown = [wall.title()];
@@ -51,6 +55,7 @@ async function openWall({ names = ["a", "b", "c", "d"], alerts = [] } = {}) {
     window: {},
     document: fakeDocument(ids),
     MonitorTable: { render() {} },
+    ResizeObserver: class { observe() {} },
     fetch: async (url) => ({
       ok: true,
       headers: { get: () => null },
@@ -123,4 +128,13 @@ test("ビューが 1 つなら切り替えず、進行バーは重大なアラ�
   wall.alerts = [alert("critical", "a")];
   await wall.clock.advance(1000);
   assert.equal(wall.bar(), "100%");
+});
+
+test("表を動かしたままにされても、切り替えの時刻に先頭の行へ戻る(同じビューに留まる間も)", async () => {
+  const wall = await openWall({ names: ["a"] });
+  wall.area.scrollTop = 300;
+  await wall.watch(9);
+  assert.equal(wall.area.scrollTop, 300);
+  await wall.watch(1);
+  assert.equal(wall.area.scrollTop, 0);
 });

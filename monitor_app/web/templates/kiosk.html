@@ -52,15 +52,16 @@
         <div id="kpi-grid" class="kpi-grid" data-refresh-interval="{{ refresh_interval_ms }}"></div>
         {% endif %}
 
-        <main class="kiosk-main">
+        <main id="kiosk-main" class="kiosk-main">
             {# chart 付きビュー用。kiosk.js がビューごとのグラフを作って切り替える #}
             <div id="kiosk-charts" class="kiosk-charts" hidden></div>
 
             <div id="kiosk-table-wrap" class="kiosk-table-wrap">
-                <table class="data kiosk-table">
+                <table id="kiosk-table" class="data kiosk-table">
                     <thead><tr id="thead-row"></tr></thead>
                     <tbody id="tbody"></tbody>
                 </table>
+                <p id="kiosk-more" class="kiosk-more" hidden></p>
             </div>
         </main>
 

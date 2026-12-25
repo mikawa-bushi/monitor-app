@@ -116,7 +116,19 @@ body.kiosk .alert-more > summary { padding: 0.4em 1em; }
 }
 
 /* --- テーブル(大きく)--- */
-.kiosk-main { flex: 1; overflow: auto; }
+.kiosk-main { flex: 1; overflow: auto; scrollbar-width: none; }
+.kiosk-main::-webkit-scrollbar { display: none; } /* Chromium 121 より前 */
+/* 入りきらない行の数。表の下の端に重ねる(高さは kiosk.js が決める) */
+.kiosk-more {
+  position: sticky;
+  bottom: 0;
+  margin: 0;
+  padding: 1vh 1.5vw;
+  font-size: 2vh;
+  line-height: 1.4;
+  color: var(--muted);
+  background: var(--bg);
+}
 table.kiosk-table { width: 100%; border-collapse: collapse; }
 table.kiosk-table thead th {
   position: sticky;

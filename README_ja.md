@@ -432,6 +432,8 @@ config = MonitorConfig(
 | `rotate_seconds` | `15` | 切り替えの間隔(秒) |
 | `theme` | `"dark"` | `"dark"` か `"light"` |
 
+表の行が画面に入りきらないときは、下に「ほか 8 行(全 17 行)」と出ます。壁の画面では表を動かす人がいないので、先に見せたい行が上に来るように、ビューの SQL を `ORDER BY` で並べます。
+
 **`DashboardConfig`**(`dashboard=...`)
 
 | キー | 既定値 | 説明 |
