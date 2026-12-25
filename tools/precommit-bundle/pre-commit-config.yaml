@@ -14,7 +14,7 @@ default_stages: [pre-commit]
 repos:
   # --- 秘密情報スキャン（PyPI/AWS/GCP トークン・GitHub PAT・秘密鍵 等を検出） ---
   - repo: https://github.com/gitleaks/gitleaks
-    rev: v8.30.0
+    rev: v8.30.1
     hooks:
       - id: gitleaks
 
@@ -29,12 +29,12 @@ repos:
 
   # --- フォーマッタ / リンタ（導入先の CI と同一バージョンに合わせる） ---
   - repo: https://github.com/psf/black-pre-commit-mirror
-    rev: 26.10.1
+    rev: 26.12.0
     hooks:
       - id: black
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.17.1
+    rev: v0.17.8
     hooks:
       - id: ruff-check
         args: ["--fix"]

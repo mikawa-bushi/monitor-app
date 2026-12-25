@@ -25,7 +25,7 @@ We are committed to providing a welcoming and inspiring community for all.
 ### Prerequisites
 
 - Git
-- [uv](https://docs.astral.sh/uv/) 0.12.9 or newer (the version CI uses).
+- [uv](https://docs.astral.sh/uv/) 0.14.0 or newer (the version CI uses).
   uv installs the Python versions it needs; Monitor App supports Python 3.11–3.14.
 - Optional: Docker (PostgreSQL/MySQL tests), Node.js 18+ (JavaScript unit
   tests), Chrome or Chromium (browser tests).
