@@ -553,7 +553,7 @@ config = MonitorConfig(
 | `query` | (unset) | `sqlite`: your own `SELECT` (`:wm` receives the last read position) |
 | `watermark_column` | (unset) | `sqlite`: column used to read only new rows (only with `mode="append"`) |
 | `record_path` | (unset) | `json`: dotted path to the list of records |
-| `mapping` | `{}` | Source key → column name |
+| `mapping` | `{}` | Column name → source key. Dots reach into nested values: `{"machine": "meta.machine_id"}`. With a mapping, only the columns it names are filled |
 | `mode` | `"append"` | `"append"` or `"replace"` (`jsonl`: `"append"` only) |
 
 </details>
