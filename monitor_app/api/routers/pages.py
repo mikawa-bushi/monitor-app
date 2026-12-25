@@ -5,12 +5,13 @@ from __future__ import annotations
 import json
 from collections.abc import Collection
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse
 
 from ...exceptions import TableNotFoundError, ViewNotFoundError
 from ...settings.declarative import MonitorConfig
-from ...settings.layout import dashboard_layout
+from ...settings.layout import dashboard_layout, full_layout
+from ...settings.overrides import config_revision
 from ...web import static_asset_path
 from ..deps import (
     RedirectToLogin,
@@ -90,28 +91,50 @@ def _ctx(config: MonitorConfig, **extra) -> dict:
     }
 
 
+def _view_to_draw(config: MonitorConfig, name: str) -> dict:
+    """カードや大型表示に描くビュー 1 つを、JS に渡す形にする。"""
+    view = config.views[name]
+    return {
+        "name": name,
+        "title": view.title or name,
+        "chart": view.chart.model_dump() if view.chart else None,
+    }
+
+
+#: ダッシュボードの並びを編集する画面。
+_EDIT_PAGE = "/?edit=1"
+
+
+def _edit_mode(request: Request, edit: str = "") -> bool:
+    """ダッシュボードを編集の画面として開くか。ログインが要れば /login へ送る。
+
+    管理の機能を使えないサーバーでは、いつものダッシュボードを出す。
+    """
+    return edit == "1" and _admin_page_problem(request, _EDIT_PAGE) is None
+
+
 @router.get("/", response_class=HTMLResponse)
 def index(
     request: Request,
     config: MonitorConfig = Depends(get_config),
+    # 閲覧のガードより先に確かめる(ログインの後、編集の画面へ戻れるように)
+    editing: bool = Depends(_edit_mode),
     _: None = Depends(page_auth_guard),
 ):
-    """ダッシュボード(トップページ)。"""
+    """ダッシュボード(トップページ)。``/?edit=1`` は、その並びを編集する画面。"""
+    if editing:
+        return _edit_page(request, config)
     templates = request.app.state.templates
 
     layout = dashboard_layout(config)
-    dash_views = []
-    for card in layout.cards:
-        view = config.views[card.view]
-        dash_views.append(
-            {
-                "name": card.view,
-                "title": view.title or card.view,
-                "chart": view.chart.model_dump() if view.chart else None,
-                "table": card.table,
-                "width": card.width,
-            }
-        )
+    dash_views = [
+        {
+            **_view_to_draw(config, card.view),
+            "table": card.table,
+            "width": card.width,
+        }
+        for card in layout.cards
+    ]
     dashboard_json = _escape_json_for_script(
         json.dumps(
             {"columns": layout.columns, "views": dash_views, "kpis": layout.kpis},
@@ -122,6 +145,9 @@ def index(
     # カードになっていないビューへのリンク一覧(隠したカードのビューも開けるように)
     list_views = _nav_groups(config, skip={card.view for card in layout.cards})
 
+    problem = _admin_problem(request)
+    may_edit = problem is None or problem.status_code == 401
+
     return templates.TemplateResponse(
         request,
         "index.html",
@@ -130,6 +156,7 @@ def index(
             views=list(config.views.keys()),
             current_page="dashboard",
             layout=layout,
+            can_edit=may_edit and bool(config.views or config.kpis),
             has_charts=any(not card.table for card in layout.cards),
             has_tables=any(card.table for card in layout.cards),
             has_alert_rules=any(rule.enabled for rule in config.alerts),
@@ -141,6 +168,41 @@ def index(
             ],
             dashboard_json=dashboard_json,
             list_views=list_views,
+        ),
+    )
+
+
+def _edit_page(request: Request, config: MonitorConfig) -> HTMLResponse:
+    """ダッシュボードの並びを編集する画面。描画と保存は dashboard-edit.js が行う。"""
+    first = request.app.state.services.settings_editor.base.dashboard
+    # 設定ページで消したビューやグラフは外す(残っていると、最初の配置に戻して保存できない)
+    charts = {name for name, view in config.views.items() if view.chart}
+    first = first.model_copy(update={"views": [v for v in first.views if v in charts]})
+    first_config = config.model_copy(update={"dashboard": first})
+
+    layout = dashboard_layout(config)
+    edit = {
+        "revision": config_revision(config),
+        "views": [
+            {**_view_to_draw(config, card.view), "default": card.default}
+            for card in [*layout.cards, *layout.spare_cards]
+        ],
+        "kpis": {name: card.title for name, card in config.kpis.items()},
+        "layout": full_layout(config).model_dump(),
+        "dashboard": config.dashboard.model_dump(),
+        "first": {
+            "layout": full_layout(first_config).model_dump(),
+            "dashboard": first.model_dump(),
+        },
+    }
+    return request.app.state.templates.TemplateResponse(
+        request,
+        "dashboard_edit.html",
+        _ctx(
+            config,
+            current_page="dashboard",
+            edit_json=_escape_json_for_script(json.dumps(edit, ensure_ascii=False)),
+            refresh_interval_ms=config.refresh_interval_ms,
         ),
     )
 
@@ -183,15 +245,7 @@ def kiosk(
     templates = request.app.state.templates
     kiosk_cfg = config.kiosk
     kiosk_views = [
-        {
-            "name": name,
-            "title": config.views[name].title or name,
-            "chart": (
-                config.views[name].chart.model_dump()
-                if config.views[name].chart
-                else None
-            ),
-        }
+        _view_to_draw(config, name)
         for name in config.kiosk_views()
         if name in config.views
     ]
@@ -239,8 +293,14 @@ def login_page(
     )
 
 
-#: 管理の画面(設定の編集・CSV のアップロード)のパス。
-_ADMIN_PAGES = ("/settings", "/upload")
+#: 管理の画面(設定の編集・CSV のアップロード・ダッシュボードの編集)のパス。
+_ADMIN_PAGES = ("/settings", "/upload", _EDIT_PAGE)
+
+
+def _admin_problem(request: Request) -> HTTPException | None:
+    """管理の機能を使えない理由(使えるなら None)。"""
+    settings = request.app.state.settings
+    return admin_access_problem(settings, request, request.headers.get("x-api-key"))
 
 
 def _admin_page_problem(request: Request, path: str) -> str | None:
@@ -249,8 +309,7 @@ def _admin_page_problem(request: Request, path: str) -> str | None:
     ページを開くだけ(GET)なので、ほかのサイトのリンクから開いてもよい(保存などの要求は
     API の require_admin が CSRF を確かめる)。
     """
-    settings = request.app.state.settings
-    problem = admin_access_problem(settings, request, request.headers.get("x-api-key"))
+    problem = _admin_problem(request)
     if problem is None:
         return None
     if problem.status_code == 401:

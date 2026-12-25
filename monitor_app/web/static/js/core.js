@@ -35,6 +35,9 @@
 //       応答の X-Monitor-Config(使う設定の版)が、ページの <meta name="monitor-config"> と
 //       違えば(設定ページで保存した)ページを読み直す。getJson は自動で呼ぶ。meta の無い
 //       ページ(設定ページなど)では何もしない。
+//   MonitorCore.holdReload(onChange)
+//       設定が変わっても読み直さず、変わるたびに onChange() を呼ぶようにする(編集の途中の
+//       画面が、ほかの人の保存で消えないように)。
 
 (function () {
   "use strict";
@@ -44,15 +47,25 @@
   var revisionMeta = document.querySelector('meta[name="monitor-config"]');
   var REVISION = (revisionMeta && revisionMeta.getAttribute("content")) || "";
   var reloading = false;
+  var onChange = null; // holdReload で渡された関数
 
   // 設定ページで保存すると、応答の版が変わる。タイトル・グラフの管理限界線などは
   // ページを描いたときの設定なので、読み直して新しい設定にする(大型表示も自動で追従)。
   function checkRevision(res) {
     var current = res && res.headers ? res.headers.get("X-Monitor-Config") : null;
     if (!REVISION || !current || current === REVISION || reloading) return false;
+    if (onChange) {
+      REVISION = current; // 次に変わるまで呼ばない
+      onChange();
+      return false;
+    }
     reloading = true;
     window.location.reload();
     return true;
+  }
+
+  function holdReload(callback) {
+    onChange = callback;
   }
 
   function url(path) {
@@ -297,6 +310,7 @@
     make: make,
     icon: icon,
     checkRevision: checkRevision,
+    holdReload: holdReload,
   };
   window.MonitorCore = api;
 })();

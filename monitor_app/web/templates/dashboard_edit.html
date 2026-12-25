@@ -1,0 +1,68 @@
+{#
+  dashboard_edit.html — ダッシュボードの並びを編集する画面(/?edit=1。管理の機能)。
+
+  base.html を継承する。共通コンテキストに加えて受け取る変数(pages.py の _edit_page()):
+    edit_json           : str — JSON 文字列。中身は dashboard-edit.js の先頭に書いてある
+    refresh_interval_ms : int
+
+  カードと、それを動かす道具は dashboard-edit.js が描く。
+#}
+{% extends "base.html" %}
+
+{% block title %}ダッシュボードの編集 - {{ app_title }}{% endblock %}
+
+{% block content %}
+<div id="edit-area">
+    <div class="page-head">
+        <div class="page-head__main">
+            <h1>ダッシュボードの編集</h1>
+            <p class="page-subtitle">カードを<svg class="icon edit-sample" role="img" aria-label="点の印"><use href="#i-grip"/></svg>でつかんで動かすか、矢印で並べ替えます。保存すると、全員の画面に反映されます。</p>
+        </div>
+        <div class="edit-columns">
+            <span>グラフを横に並べる数</span>
+            <div id="edit-columns"></div>
+            <small>狭い画面では、いつも 1 列です</small>
+        </div>
+    </div>
+
+    <div class="card edit-alerts">
+        <p>アラートは、条件に当てはまったときにここへ出ます。</p>
+        <a href="{{ url_for('settings_page') }}#alerts">アラートの条件と見せ方を変える →</a>
+    </div>
+
+    <div id="edit-kpis" class="kpi-grid" data-refresh-interval="{{ refresh_interval_ms }}"></div>
+    <div id="edit-cards" class="dashboard-grid"></div>
+
+    <section class="card edit-tray" aria-labelledby="edit-tray-title">
+        <h2 id="edit-tray-title">出していないカード</h2>
+        <p id="edit-tray-text"></p>
+        <div id="edit-tray" class="edit-chips"></div>
+    </section>
+</div>
+
+{# 動かした・隠した・加えたことを読み上げる(画面では、カードが動くので見れば分かる) #}
+<p id="edit-live" class="edit-live" role="status"></p>
+
+<div id="edit-bar" class="settings-bar edit-bar">
+    <div id="edit-status" class="settings-status" role="status"></div>
+    <div class="settings-bar__actions">
+        <button type="button" id="edit-first" class="settings-btn settings-btn--quiet">最初の配置に戻す</button>
+        <button type="button" id="edit-quit" class="settings-btn">やめる</button>
+        <button type="button" id="edit-save" class="settings-btn settings-btn--primary">保存</button>
+    </div>
+</div>
+
+<script id="edit-data" type="application/json">{{ edit_json | safe }}</script>
+{% endblock %}
+
+{% block scripts %}
+<link href="{{ static_url('css/dashboard.css') }}" rel="stylesheet">
+<link href="{{ static_url('css/settings.css') }}" rel="stylesheet">
+<link href="{{ static_url('css/dashboard-edit.css') }}" rel="stylesheet">
+<script src="{{ static_url('js/chart.umd.min.js') }}"></script>
+<script src="{{ static_url('js/chart-view.js') }}"></script>
+<script src="{{ static_url('js/table-render.js') }}"></script>
+<script src="{{ static_url('js/kpis.js') }}"></script>
+<script src="{{ static_url('js/dashboard-cards.js') }}"></script>
+<script src="{{ static_url('js/dashboard-edit.js') }}"></script>
+{% endblock %}

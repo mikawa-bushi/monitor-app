@@ -13,6 +13,10 @@
 }
 /* 取得に失敗している間(#E9) */
 .status-bar.stale { font-weight: 600; color: var(--warning-text); }
+/* スマホの幅では、ボタン 2 つを並べて次の行に置く */
+@media (max-width: 599px) {
+  .status-bar { flex-basis: 100%; }
+}
 
 .no-alerts {
   display: flex;

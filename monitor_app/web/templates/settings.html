@@ -28,7 +28,12 @@
         <h1>設定</h1>
         <p class="page-subtitle">表示・ビュー・KPI・アラートを画面で変えられます。保存すると、サーバーを止めずにすぐ反映され、開いている画面も読み直されます。</p>
     </div>
-    <a class="back-link" href="{{ url_for('upload_page') }}">CSV の取り込み</a>
+    <div class="page-head__actions">
+        {% if not admin_disabled %}
+        <a class="back-link" href="{{ url_for('index') }}?edit=1">ダッシュボードのレイアウトを編集</a>
+        {% endif %}
+        <a class="back-link" href="{{ url_for('upload_page') }}">CSV の取り込み</a>
+    </div>
 </div>
 
 {% if admin_disabled %}
@@ -45,14 +50,14 @@
         <button type="button" role="tab" data-tab="views" aria-selected="false">ビュー</button>
         <button type="button" role="tab" data-tab="kpis" aria-selected="false">KPI</button>
         <button type="button" role="tab" data-tab="alerts" aria-selected="false">アラート</button>
-        <button type="button" role="tab" data-tab="display" aria-selected="false">大型表示・ダッシュボード</button>
+        <button type="button" role="tab" data-tab="display" aria-selected="false">大型表示</button>
     </div>
 
     <section class="settings-panel" role="tabpanel" data-panel="general" aria-label="全般"></section>
     <section class="settings-panel" role="tabpanel" data-panel="views" aria-label="ビュー" hidden></section>
     <section class="settings-panel" role="tabpanel" data-panel="kpis" aria-label="KPI" hidden></section>
     <section class="settings-panel" role="tabpanel" data-panel="alerts" aria-label="アラート" hidden></section>
-    <section class="settings-panel" role="tabpanel" data-panel="display" aria-label="大型表示・ダッシュボード" hidden></section>
+    <section class="settings-panel" role="tabpanel" data-panel="display" aria-label="大型表示" hidden></section>
 
     <div class="settings-bar">
         <span id="settings-status" class="settings-status" role="status">読み込み中…</span>

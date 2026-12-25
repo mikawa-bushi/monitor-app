@@ -24,7 +24,7 @@ from monitor_app import (
 )
 from monitor_app.checks import run_checks
 from monitor_app.main import create_app
-from monitor_app.settings.layout import LayoutCard, dashboard_layout
+from monitor_app.settings.layout import LayoutCard, dashboard_layout, full_layout
 from monitor_app.settings.runtime import AppSettings
 
 
@@ -57,7 +57,7 @@ ALL_HIDDEN = [
 ]
 
 
-@pytest.mark.parametrize(
+layouts = pytest.mark.parametrize(
     ("views", "dashboard", "cards", "spare"),
     [
         pytest.param(VIEWS, {}, [_card("a"), _card("b")], [LOG], id="何も書かない"),
@@ -141,6 +141,9 @@ ALL_HIDDEN = [
         ),
     ],
 )
+
+
+@layouts
 def test_cards_and_spare_cards(views, dashboard, cards, spare):
     config = _config(views, dashboard=DashboardConfig(**dashboard))
     layout = dashboard_layout(config)
@@ -148,7 +151,21 @@ def test_cards_and_spare_cards(views, dashboard, cards, spare):
     assert layout.spare_cards == spare
 
 
-@pytest.mark.parametrize(
+@layouts
+def test_full_layout_names_every_view_and_shows_the_same(
+    views, dashboard, cards, spare
+):
+    config = _config(views, dashboard=DashboardConfig(**dashboard))
+    config.dashboard = full_layout(config)
+    assert [card.view for card in config.dashboard.cards] == [
+        card.view for card in [*cards, *spare]
+    ]
+    layout = dashboard_layout(config)
+    assert layout.cards == cards
+    assert layout.spare_cards == spare
+
+
+kpi_layouts = pytest.mark.parametrize(
     ("names", "entries", "shown", "hidden"),
     [
         pytest.param("x y z", [], ["x", "y", "z"], [], id="何も書かない"),
@@ -175,11 +192,33 @@ def test_cards_and_spare_cards(views, dashboard, cards, spare):
         ),
     ],
 )
+
+
+@kpi_layouts
 def test_kpis_and_hidden_kpis(names, entries, shown, hidden):
     config = _config({}, names, dashboard=DashboardConfig(kpis=entries))
     layout = dashboard_layout(config)
     assert layout.kpis == shown
     assert layout.hidden_kpis == hidden
+
+
+@kpi_layouts
+def test_full_layout_names_every_kpi_and_shows_the_same(names, entries, shown, hidden):
+    config = _config({}, names, dashboard=DashboardConfig(kpis=entries))
+    config.dashboard = full_layout(config)
+    assert [entry.kpi for entry in config.dashboard.kpis] == [*shown, *hidden]
+    layout = dashboard_layout(config)
+    assert layout.kpis == shown
+    assert layout.hidden_kpis == hidden
+
+
+def test_full_layout_does_not_call_a_view_without_a_chart_a_table_by_choice():
+    """後でグラフを付けたら、グラフで出る。"""
+    config = _config({"a": True, "log": False})
+    config.dashboard.cards = [DashboardCard(view="log")]
+    config.dashboard = full_layout(config)
+    config.views["log"].chart = config.views["a"].chart
+    assert [card.table for card in dashboard_layout(config).cards] == [False, False]
 
 
 # ---------------------------------------------------------------------------
