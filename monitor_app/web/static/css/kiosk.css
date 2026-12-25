@@ -52,7 +52,7 @@ body.kiosk .kpi-value { margin-top: 0; font-size: 2.2em; line-height: 1.2; }
 body.kiosk .kpi-unit { font-size: 0.45em; }
 body.kiosk .kpi-foot { padding-top: 0.2em; font-size: 1em; }
 
-/* --- チャート表示(ビューごとの canvas を切り替え) --- */
+/* --- チャート表示(ビューごとのカードを切り替え) --- */
 .kiosk-charts { height: 100%; padding: 1px; }
 .kiosk-chart-card {
   display: none;
@@ -63,8 +63,8 @@ body.kiosk .kpi-foot { padding-top: 0.2em; font-size: 1em; }
   padding: 2vh 1.5vw;
   position: relative;
 }
-.kiosk-chart-card.active { display: block; }
-.kiosk-chart-card canvas { width: 100% !important; height: 100% !important; }
+.kiosk-chart-card.active { display: flex; }
+.kiosk-chart-card .chart { font-size: min(2vh, 4vw); }
 
 /* --- アンドン動作: critical 中は画面全体を点滅枠で強調 --- */
 body.alert-critical #kiosk {

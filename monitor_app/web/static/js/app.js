@@ -63,13 +63,14 @@
   if (window.MonitorAlerts) window.MonitorAlerts.requestPermission();
 
   // グラフ表示(chart-view.js)。chart-config がある場合のみ。
-  let chart = { update: function () {} };
+  let chart = { update: function () {}, fail: function () {} };
   const chartCfgEl = document.getElementById("chart-config");
-  const canvasEl = document.getElementById("chart");
-  if (chartCfgEl && canvasEl && window.MonitorChart) {
-    chart = window.MonitorChart.create(canvasEl, JSON.parse(chartCfgEl.textContent));
+  const chartEl = document.getElementById("chart");
+  if (chartCfgEl && chartEl && window.MonitorChart) {
+    chart = window.MonitorChart.create(chartEl, JSON.parse(chartCfgEl.textContent));
   }
 
+  let loaded = false; // データを一度でも描いたか
   let pendingTable = null; // 折りたたみ中に届いた最新ペイロード(開いたときに描く)
   let transport = mode === "sse" && "EventSource" in window ? "sse" : "polling";
   let source = null; // EventSource
@@ -85,6 +86,7 @@
   function setStatus(state, text) {
     statusEl.className = "status" + (state ? " " + state : "");
     statusText.textContent = text;
+    if (state === "error" && !loaded) chart.fail(); // 「読み込み中」のまま残さない
   }
 
   function render(payload) {
@@ -100,6 +102,7 @@
     }
     alertUi.update(payload.alerts);
     chart.update(payload);
+    loaded = true;
     setStatus("live", "自動更新中");
   }
 

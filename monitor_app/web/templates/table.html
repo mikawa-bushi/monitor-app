@@ -23,7 +23,7 @@
     #thead-row       … 見出し行(<th> をここに追加)
     #tbody           … データ行(<tr> をここに追加)
     #row-count       … 「表で見る」に添える行数(chart 付き時のみ)
-    #chart           … Chart.js の canvas(chart 付き時のみ)
+    #chart           … グラフを作る場所(chart 付き時のみ)
     #chart-config    … ChartDef JSON(chart 付き時のみ)
     #app-data[data-view-name|data-refresh-interval|data-refresh-mode] … JS への設定受け渡し
 #}
@@ -56,9 +56,7 @@
 
 {% if has_chart %}
 {# chart 付きビュー: チャートを主役として最上部に表示し、テーブルは折りたたみ。 #}
-<div class="card chart-card">
-    <canvas id="chart"></canvas>
-</div>
+<div id="chart" class="card chart-card"></div>
 <script id="chart-config" type="application/json">{{ chart_json | safe }}</script>
 
 <details class="table-collapse">

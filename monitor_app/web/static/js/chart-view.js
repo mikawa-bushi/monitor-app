@@ -1,212 +1,253 @@
-// ビューのグラフ表示(フェーズ2・D)。Chart.js のラッパ。
-// window.MonitorChart.create(canvas, chartConfig, opts) を提供する。
+// ビューのグラフ(Chart.js のラッパ)。トップページ・表のページ・大型表示で共通に使う。
+// window.MonitorChart として公開する。
 //
-// chartConfig(config.py の ChartDef に対応):
+// 使い方:
+//   const chart = MonitorChart.create(parent, config, opts);  // parent の中に作って足す
+//   chart.update(payload);   // /api/views/<v> の応答で描く。値が無ければ「データがありません」
+//   chart.fail();            // グラフの代わりに「データを取得できません」を出す
+//
+// config(config.py の ChartDef):
 //   { type: "line"|"bar", x: string, y: string|string[],
 //     x_label: string|null, y_label: string|null,
 //     ucl: number|null, lcl: number|null, target: number|null }
+// opts.compact === true … 小さなカード用。軸の名前と折れ線の点を省き、目盛りを減らす
 //
-// opts(省略可):
-//   { compact: true } で凡例なし・軸タイトルなし・目盛り上限 x:6/y:5・pointRadius 0。
-//   省略時(または compact 未指定)は従来の描画結果を維持する。
+// 見分ける線が 2 つ以上あれば、上に凡例を出す。押すとその線を消し、もう一度押すと戻す。
 //
-// 使い方:
-//   const chart = MonitorChart.create(canvasEl, chartConfig);         // 通常
-//   const chart = MonitorChart.create(canvasEl, chartConfig, {compact: true}); // compact
-//   chart.update(payload);   // payload は /api/views/<v> のレスポンス
-//
-// テーマ追従:
-//   グリッド・目盛り・凡例の色は CSS 変数 --chart-grid / --chart-tick から読む。
-//   document の monitor:themechange イベントで色を再適用し chart.update("none")。
+// 見た目は app.css の「グラフ」で決める。軸の文字と線の太さは .chart の font-size に合わせ、
+// 色は CSS 変数(--series-1〜5・--critical など)から読む。
 
 (function () {
   "use strict";
 
-  var PALETTE = ["#2563eb", "#16a34a", "#db2777", "#d97706", "#7c3aed"];
-  // CSS 変数が取れない場合のフォールバック定数
-  var GRID_COLOR_DEFAULT = "rgba(100, 116, 139, 0.18)"; // 目盛り線(薄いスレート)
-  var TICK_COLOR_DEFAULT = "#475569"; // 目盛りテキスト
+  const SERIES_COLORS = 5; // --series-1〜5。系列がもっと多ければ、最初の色に戻る
 
-  Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;
-
-  // CSS 変数から色を読む。空なら定数にフォールバック。
-  function cssVar(name, fallback) {
-    var val = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-    return val || fallback;
+  function make(tag, className, parent) {
+    const node = document.createElement(tag);
+    node.className = className;
+    parent.append(node);
+    return node;
   }
 
-  function gridColor() {
-    return cssVar("--chart-grid", GRID_COLOR_DEFAULT);
+  function cssColor(name) {
+    return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   }
 
-  function tickColor() {
-    return cssVar("--chart-tick", TICK_COLOR_DEFAULT);
-  }
-
-  function asArray(y) {
-    return Array.isArray(y) ? y : [y];
-  }
-
-  // 横軸ラベルが "YYYY-MM-DD HH:MM:SS" 形式なら "HH:MM" に短縮する。
-  // 時系列ビューの軸が日時文字列で潰れて読めない問題への対処。日時でなければ原文のまま。
+  // 軸の日付と日時を短くする: "2026-12-19" は "12/19"、"2026-12-19 08:00:00" は "08:00"
   function shortenLabel(value) {
-    if (typeof value !== "string") return value;
-    const m = value.match(/^\d{4}-\d{2}-\d{2}[ T](\d{2}:\d{2})(?::\d{2})?/);
-    return m ? m[1] : value;
+    const m = /^\d{4}-(\d\d)-(\d\d)(?:$|[ T](\d\d:\d\d))/.exec(value);
+    return m ? m[3] || m[1] + "/" + m[2] : value;
   }
 
-  // 一定値の水平線(UCL/LCL/target)を点線データセットとして作る。
-  function constLine(label, value, color, length) {
-    return {
-      label: label,
-      data: new Array(length).fill(value),
-      borderColor: color,
-      borderDash: [6, 4],
-      borderWidth: 1,
-      pointRadius: 0,
-      fill: false,
-      type: "line",
-    };
-  }
+  function create(parent, cfg, opts) {
+    const compact = Boolean(opts && opts.compact);
+    const isBar = cfg.type === "bar";
+    const box = make("div", "chart", parent);
+    const legend = make("div", "chart-legend", box);
+    const plot = make("div", "chart-plot", box);
+    const canvas = make("canvas", "", plot);
+    const message = make("p", "chart-message", box);
 
-  function create(canvas, cfg, opts) {
-    var compact = opts && opts.compact === true;
-    var ycols = asArray(cfg.y);
-    var chart = null;
+    // 凡例に並べる線。shown は凡例を押すと変わる
+    const series = [].concat(cfg.y).map((column, i) => ({
+      column: column,
+      mark: cfg.type,
+      color: "--series-" + ((i % SERIES_COLORS) + 1),
+      shown: true,
+    }));
+    const limits = [
+      ["上限", cfg.ucl, "--critical"],
+      ["下限", cfg.lcl, "--critical"],
+      ["目標", cfg.target, "--muted"],
+    ]
+      .filter(([, value]) => value != null)
+      .map(([name, value, color]) => ({
+        label: name + " " + value.toLocaleString("ja-JP", { maximumFractionDigits: 10 }),
+        value: value,
+        mark: "limit",
+        color: color,
+        shown: true,
+      }));
+    const shownLimits = () => limits.filter((limit) => limit.shown);
 
-    function build(payload) {
-      var rows = payload.data || [];
-      var names = payload.column_labels || {};
-      var labels = rows.map(function (r) { return r[cfg.x]; });
-      // compact モードでは pointRadius を 0 に固定
-      var ptRadius = compact ? 0 : (cfg.type === "line" ? 3 : 0);
+    let chart = null; // Chart.js のグラフ。最初のデータが届いたときに作る
+    let payload = null; // 描いているデータ
 
-      var datasets = ycols.map(function (col, i) {
-        var color = PALETTE[i % PALETTE.length];
-        var values = rows.map(function (r) { return r[col]; });
-        return {
-          label: names[col] || col,
-          data: values,
-          borderColor: color,
-          backgroundColor: color,
-          tension: 0.2,
-          // 管理限界を外れた点を赤く強調(単一系列のときのみ)
-          pointBackgroundColor: values.map(function (v) {
-            var n = parseFloat(v);
-            if (cfg.ucl != null && n > cfg.ucl) return "#ef4444";
-            if (cfg.lcl != null && n < cfg.lcl) return "#ef4444";
-            return color;
-          }),
-          pointRadius: ptRadius,
-        };
+    // 列の見出し(無ければ列名)
+    function heading(column) {
+      return (payload.column_labels || {})[column] || column;
+    }
+
+    function font() {
+      const style = getComputedStyle(box);
+      return { family: style.fontFamily, size: parseFloat(style.fontSize) };
+    }
+
+    // text があれば、グラフの代わりにその文を出す
+    function say(text, failed) {
+      message.textContent = text;
+      message.hidden = !text;
+      message.classList.toggle("failed", Boolean(failed));
+      legend.hidden = plot.hidden = Boolean(text);
+    }
+
+    function buildLegend() {
+      const lines = series.concat(limits);
+      if (lines.length < 2) return;
+      lines.forEach((line) => {
+        const button = make("button", "chart-key", legend);
+        button.type = "button";
+        button.setAttribute("aria-pressed", "true");
+        make("span", "chart-mark " + line.mark, button).style.color = "var(" + line.color + ")";
+        button.append(line.label);
+        button.addEventListener("click", () => {
+          line.shown = !line.shown;
+          button.setAttribute("aria-pressed", String(line.shown));
+          draw();
+        });
       });
-
-      if (cfg.ucl != null) datasets.push(constLine("UCL", cfg.ucl, "#ef4444", labels.length));
-      if (cfg.lcl != null) datasets.push(constLine("LCL", cfg.lcl, "#ef4444", labels.length));
-      if (cfg.target != null)
-        datasets.push(constLine("目標", cfg.target, "#64748b", labels.length));
-
-      return { labels: labels, datasets: datasets };
     }
 
-    // グリッド・目盛り・凡例の色を現在の CSS 変数から読み直してチャートに適用する。
-    function applyThemeColors() {
-      if (!chart) return;
-      var gc = gridColor();
-      var tc = tickColor();
-      chart.options.plugins.legend.labels.color = tc;
-      chart.options.scales.x.ticks.color = tc;
-      chart.options.scales.x.title.color = tc;
-      chart.options.scales.y.grid.color = gc;
-      chart.options.scales.y.ticks.color = tc;
-      chart.options.scales.y.title.color = tc;
-      chart.update("none");
+    // 上限・下限・目標は、図の端から端まで点線で引く。系列として描くと、最初の棒の真ん中から
+    // 最後の棒の真ん中までになり、越えた棒の後ろに隠れ、行が 1 つだと見えない。
+    // (Chart.js は作っている途中にも描くので、chart ではなく渡された target を使う)
+    function drawLimits(target) {
+      const ctx = target.ctx;
+      const area = target.chartArea;
+      const size = font().size;
+      // grow は、点線の 1 つ 1 つを四方に広げる長さ
+      function dashes(y, color, grow) {
+        ctx.strokeStyle = cssColor(color);
+        ctx.lineWidth = size / 7 + 2 * grow;
+        ctx.setLineDash([size / 2 + 2 * grow, size / 3 - 2 * grow]);
+        ctx.lineDashOffset = grow;
+        ctx.beginPath();
+        ctx.moveTo(area.left, y);
+        ctx.lineTo(area.right, y);
+        ctx.stroke();
+      }
+      ctx.save();
+      shownLimits().forEach((limit) => {
+        const y = target.scales.y.getPixelForValue(limit.value);
+        dashes(y, "--surface", 1); // 縁取り。棒の上でも見える
+        dashes(y, limit.color, 0);
+      });
+      ctx.restore();
     }
 
-    function update(payload) {
-      var data = build(payload);
-      var gc = gridColor();
-      var tc = tickColor();
-      if (!chart) {
-        chart = new Chart(canvas.getContext("2d"), {
-          type: cfg.type === "bar" ? "bar" : "line",
-          data: data,
-          options: {
-            responsive: true,
-            maintainAspectRatio: false,
-            animation: false,
-            elements: {
-              bar: { borderRadius: 4 },
-              line: { borderWidth: 2 },
+    function makeChart() {
+      const color = () => cssColor("--chart-tick");
+      function title(text) {
+        return {
+          display: Boolean(text) && !compact,
+          text: text,
+          color: color,
+          font: () => ({ ...font(), weight: "600" }),
+        };
+      }
+      return new Chart(canvas, {
+        type: cfg.type,
+        options: {
+          maintainAspectRatio: false,
+          animation: false,
+          interaction: { mode: "index", intersect: false }, // 線や棒にぴったり合わせなくても値を出す
+          elements: {
+            bar: { borderRadius: 4 },
+            line: { borderWidth: () => font().size / 6 },
+          },
+          maxBarThickness: () => font().size * 5,
+          plugins: {
+            legend: { display: false },
+            tooltip: { titleFont: font, bodyFont: font, boxPadding: 4 },
+          },
+          scales: {
+            x: {
+              title: title(cfg.x_label || heading(cfg.x)),
+              grid: { display: false },
+              border: { display: false },
+              ticks: {
+                color: color,
+                font: font,
+                maxTicksLimit: compact && !isBar ? 6 : 12, // 棒の名前は、入るだけ出す
+                maxRotation: 0,
+                autoSkipPadding: 12,
+                callback: function (value) {
+                  return shortenLabel(this.getLabelForValue(value));
+                },
+              },
             },
-            plugins: {
-              legend: {
-                display: !compact,
-                labels: {
-                  color: tc,
-                  usePointStyle: true,
-                  pointStyle: "circle",
-                  boxWidth: 8,
-                  boxHeight: 8,
-                },
-              },
-              tooltip: {
-                callbacks: {
-                  // ツールチップの見出しは元の完全な日時を残す(短縮は軸目盛りのみ)
-                  title: function (items) {
-                    return items.length ? items[0].label : "";
-                  },
-                },
-              },
-            },
-            scales: {
-              x: {
-                title: {
-                  display: !compact,
-                  text: cfg.x_label || cfg.x,
-                  color: tc,
-                  font: { weight: "600" },
-                },
-                grid: { display: false },
-                border: { display: false },
-                ticks: {
-                  color: tc,
-                  autoSkip: true,
-                  maxTicksLimit: compact ? 6 : 12,
-                  maxRotation: 0,
-                  autoSkipPadding: 12,
-                  callback: function (value) {
-                    return shortenLabel(this.getLabelForValue(value));
-                  },
-                },
-              },
-              y: {
-                beginAtZero: false,
-                title: {
-                  display: !compact && cfg.y_label != null,
-                  text: cfg.y_label || "",
-                  color: tc,
-                  font: { weight: "600" },
-                },
-                grid: { color: gc },
-                border: { display: false },
-                ticks: {
-                  color: tc,
-                  maxTicksLimit: compact ? 5 : 8,
-                },
-              },
+            y: {
+              beginAtZero: isBar, // 棒は長さで比べるので、0 から始める
+              title: title(cfg.y_label),
+              grid: { color: () => cssColor("--chart-grid") },
+              border: { display: false },
+              ticks: { color: color, font: font, maxTicksLimit: compact ? 5 : 8 },
             },
           },
-        });
-        // テーマ変更を listen して色を再適用する
-        document.addEventListener("monitor:themechange", applyThemeColors);
-      } else {
-        chart.data = data;
-        chart.update("none");
-      }
+        },
+        // 棒の手前、折れ線の後ろに引く
+        plugins: [{ id: "limits", [isBar ? "afterDatasetsDraw" : "beforeDatasetsDraw"]: drawLimits }],
+      });
     }
 
-    return { update: update };
+    function isOutside(value) {
+      return (cfg.ucl != null && value > cfg.ucl) || (cfg.lcl != null && value < cfg.lcl);
+    }
+
+    function draw() {
+      const radius = font().size / 4;
+      chart.data = {
+        labels: payload.data.map((row) => row[cfg.x]),
+        datasets: series.map((line) => {
+          const color = cssColor(line.color);
+          const values = payload.data.map((row) => row[line.column]);
+          const points = values.map((v) => (isOutside(v) ? cssColor("--critical") : color));
+          return {
+            label: line.label,
+            data: values,
+            hidden: !line.shown,
+            borderColor: color,
+            backgroundColor: color,
+            pointBackgroundColor: points,
+            pointBorderColor: points,
+            // 前後に値の無い点は線にならないので、点を省くカードでも描く
+            pointRadius: values.map((v, i) =>
+              compact && (values[i - 1] != null || values[i + 1] != null) ? 0 : radius
+            ),
+          };
+        }),
+      };
+      // 出している上限・下限・目標は、縦軸の範囲に入れる(無ければ Infinity になり、使われない)
+      const values = shownLimits().map((limit) => limit.value);
+      chart.options.scales.y.suggestedMin = Math.min(...values);
+      chart.options.scales.y.suggestedMax = Math.max(...values);
+      chart.update();
+    }
+
+    function update(next) {
+      const empty = !next.data.some((row) => series.some((line) => row[line.column] != null));
+      say(empty ? "データがありません" : "");
+      if (empty) return;
+      payload = next;
+      if (!chart) {
+        series.forEach((line) => {
+          line.label = heading(line.column);
+        });
+        buildLegend();
+        chart = makeChart();
+      }
+      draw();
+    }
+
+    function fail() {
+      say("データを取得できません", true);
+    }
+
+    document.addEventListener("monitor:themechange", () => {
+      if (chart) draw();
+    });
+    say("読み込み中");
+    return { update: update, fail: fail };
   }
 
   window.MonitorChart = { create: create };

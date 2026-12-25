@@ -15,6 +15,7 @@ chrome-headless-shell の実行ファイルを指定すると走る。追加の�
 from __future__ import annotations
 
 import base64
+import contextlib
 import http.client
 import json
 import os
@@ -25,6 +26,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -264,6 +266,39 @@ def _request(
         conn.close()
 
 
+@contextlib.contextmanager
+def _running(project: Path, env: dict[str, str], *args: str) -> Iterator[int]:
+    """project のサーバーを動かし、ポートを渡す。"""
+    port = _free_port()
+    command = [sys.executable, "-m", "monitor_app", "runserver", "--port", str(port)]
+    log_path = project / "server.log"
+    with log_path.open("wb") as log:
+        proc = subprocess.Popen(
+            [*command, *args],
+            cwd=project,
+            env=env,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+        )
+        try:
+            deadline = time.monotonic() + 20
+            while time.monotonic() < deadline:
+                try:
+                    if _request(port, "GET", ROOT + "/api/health")[0] == 200:
+                        break
+                except OSError:
+                    time.sleep(0.1)
+            else:
+                pytest.fail(log_path.read_text(encoding="utf-8", errors="replace"))
+            yield port
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+
+
 @pytest.fixture(scope="module")
 def server(tmp_path_factory):
     tmp = tmp_path_factory.mktemp("browser-ui")
@@ -287,41 +322,8 @@ def server(tmp_path_factory):
         "        # 時系列データ(センサ・PLC の計測値)の例。",
     )
     config.write_text(text, encoding="utf-8")
-    port = _free_port()
-    log_path = tmp / "server.log"
-    with log_path.open("wb") as log:
-        proc = subprocess.Popen(
-            [
-                sys.executable,
-                "-m",
-                "monitor_app",
-                "runserver",
-                "--import-csv",
-                "--port",
-                str(port),
-            ],
-            cwd=project,
-            env=env,
-            stdout=log,
-            stderr=subprocess.STDOUT,
-        )
-        try:
-            deadline = time.monotonic() + 20
-            while time.monotonic() < deadline:
-                try:
-                    if _request(port, "GET", ROOT + "/api/health")[0] == 200:
-                        break
-                except OSError:
-                    time.sleep(0.1)
-            else:
-                pytest.fail(log_path.read_text(encoding="utf-8", errors="replace"))
-            yield port
-        finally:
-            proc.terminate()
-            try:
-                proc.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                proc.kill()
+    with _running(project, env, "--import-csv") as port:
+        yield port
 
 
 @pytest.fixture(scope="module")
@@ -1041,6 +1043,243 @@ def test_alert_rows_take_two_lines_on_a_narrow_screen(server, tab, page, width, 
     assert source["left"] > level["right"] and source["top"] < level["bottom"]
     assert text["top"] >= max(level["bottom"], source["bottom"])
     assert page_width <= width
+
+
+# ---------------------------------------------------------------------------
+# グラフ(ダッシュボード・表のページ・大型表示で共通)
+# ---------------------------------------------------------------------------
+#: デモに無い状態(下限・1 行だけ・日付の軸・壊れた SQL・0 行)を 1 つずつ持つ設定
+CHART_CONFIG = """
+from monitor_app import ChartDef, MonitorConfig, TableDef, ViewDef
+
+
+def rows(*values):
+    return " UNION ALL ".join(f"SELECT '{x}' AS x, {a} AS a" for x, a in values)
+
+
+usage = rows(*zip("ABCDEFGH", [70, 98, 60, 80, 75, 85, 66, 72]))
+days = rows(("2026-12-19", 90), ("2026-12-20", 90), ("2026-12-21", 50))
+bar = ChartDef(type="bar", x="x", y="a", ucl=90)
+config = MonitorConfig(
+    tables={"t": TableDef(columns={"id": "int"}, primary_key="id")},
+    views={
+        "usage": ViewDef(
+            query=usage, chart=ChartDef(type="bar", x="x", y="a", ucl=90, lcl=65)
+        ),
+        "days": ViewDef(
+            query=days, chart=ChartDef(type="line", x="x", y="a", ucl=95, lcl=20)
+        ),
+        "one": ViewDef(query=rows(("A", 40)), chart=bar),
+        "broken": ViewDef(query="SELECT nope AS x, 1 AS a FROM t", chart=bar),
+        "empty": ViewDef(query=rows(("A", 1)) + " LIMIT 0", chart=bar),
+    },
+)
+"""
+#: 画面の最初のグラフ(大型表示では、映しているグラフ)
+CHART = (
+    'Chart.getChart(document.querySelector(".kiosk-chart-card.active canvas")'
+    ' || document.querySelector(".chart canvas"))'
+)
+
+
+@pytest.fixture(scope="module")
+def charts(tmp_path_factory):
+    project = tmp_path_factory.mktemp("charts")
+    (project / "config.py").write_text(CHART_CONFIG, encoding="utf-8")
+    env = helpers.child_env()
+    env["MONITOR_ROOT_PATH"] = ROOT
+    with _running(project, env) as port:
+        yield port
+
+
+def _open_chart(tab: Tab, port: int, page: str) -> None:
+    tab.goto(_url(port, page))
+    tab.wait_for(f"!!{CHART}")
+
+
+def _gap(tab: Tab, color: str, value: float, points=None, near: int = 40) -> int:
+    """縦軸の value の高さを横に見て、色 color(CSS 変数)が途切れる長さの最大(px)。
+
+    見るのはグラフの端から端まで。points=(i, j) なら i 番目の点から j 番目の点まで。
+    near は、同じ色とみなす差(細い線は、にじんで薄くなる)。
+    """
+    return tab.eval(f"""(() => {{
+        const chart = {CHART}, {{ x, y }} = chart.scales;
+        const [from, to] = {json.dumps(points)}?.map((i) => x.getPixelForValue(i))
+            ?? [chart.chartArea.left, chart.chartArea.right];
+        const width = Math.max(1, to - from);
+        const css = getComputedStyle(document.documentElement).getPropertyValue("{color}");
+        const want = css.trim().match(/[0-9a-f]{{2}}/gi).map((hex) => parseInt(hex, 16));
+        const row = Math.floor(y.getPixelForValue({value}));
+        const {{ data }} = chart.ctx.getImageData(from, row, width, 1);
+        let gap = 0, longest = 0;
+        for (let i = 0; i < data.length; i += 4) {{
+            const same = want.every((v, k) => Math.abs(data[i + k] - v) <= {near});
+            gap = same ? 0 : gap + 1;
+            longest = Math.max(longest, gap);
+        }}
+        return longest; }})()""")
+
+
+def test_bars_are_as_long_as_their_values(charts, tab):
+    """棒は 0 から始まる(縦軸が最小値から始まると、最も低い棒が消える)。"""
+    _open_chart(tab, charts, "/table/usage")
+    values, lengths = tab.eval(f"""(() => {{
+        const chart = {CHART}, bottom = chart.chartArea.bottom;
+        return [chart.data.datasets[0].data,
+                chart.getDatasetMeta(0).data.map((bar) => bottom - bar.y)]; }})()""")
+    expected = [value / max(values) for value in values]
+    ratios = [length / max(lengths) for length in lengths]
+    assert ratios == pytest.approx(expected, abs=0.01)
+
+
+def test_cards_name_every_bar_that_has_room(charts, tab):
+    """上限を越えた棒が、どれなのか分かる。"""
+    _open_chart(tab, charts, "/")
+    names = tab.eval(f"{CHART}.scales.x.ticks.map((tick) => tick.label)")
+    assert names == list("ABCDEFGH")
+
+
+def test_single_bar_does_not_fill_the_chart(charts, tab):
+    _open_chart(tab, charts, "/table/one")
+    share = tab.eval(
+        f"{CHART}.getDatasetMeta(0).data[0].width / {CHART}.chartArea.width"
+    )
+    assert share < 0.25
+
+
+@pytest.mark.parametrize(
+    ("view", "limit"),
+    [("usage", 90), ("usage", 65), ("one", 90), ("days", 95), ("days", 20)],
+)
+def test_chart_limits_cross_the_whole_chart(charts, tab, view, limit):
+    """上限・下限の点線は、越えた棒の上でも、行が 1 つでも、端から端まで見える。"""
+    _open_chart(tab, charts, f"/table/{view}")
+    assert _gap(tab, "--critical", limit) <= 8
+
+
+def test_lines_go_straight_from_point_to_point(charts, tab):
+    """同じ値の 2 点のあいだで線がふくらむと、越えていない上限を越えて見える。"""
+    _open_chart(tab, charts, "/table/days")
+    assert _gap(tab, "--series-1", 90, points=(0, 1)) <= 2
+
+
+def test_legend_button_hides_and_shows_its_line_by_keyboard(charts, tab):
+    def press_space():
+        key = {"key": " ", "code": "Space", "windowsVirtualKeyCode": 32}
+        tab.send("Input.dispatchKeyEvent", {"type": "keyDown", "text": " ", **key})
+        tab.send("Input.dispatchKeyEvent", {"type": "keyUp", **key})
+
+    button = 'document.querySelectorAll(".chart-legend button")[1]'
+    for view, top_without_limit in (("usage", 100), ("one", 40)):
+        _open_chart(tab, charts, f"/table/{view}")
+        assert tab.eval(f"{button}.innerText.trim()") == "上限 90"
+        assert _gap(tab, "--critical", 90) <= 8
+        tab.eval(f"{button}.focus(); 1")
+        press_space()
+        assert tab.eval(f"{button}.getAttribute('aria-pressed')") == "false"
+        assert _gap(tab, "--critical", 90) > 200
+        # 消した上限のために、縦軸を広げておかない
+        assert tab.eval(f"{CHART}.scales.y.max") == top_without_limit
+        press_space()
+        assert tab.eval(f"{button}.getAttribute('aria-pressed')") == "true"
+        assert _gap(tab, "--critical", 90) <= 8
+
+
+def test_broken_view_does_not_stop_the_other_charts(charts, tab):
+    _open_chart(tab, charts, "/")
+    messages = tab.eval("""Object.fromEntries(
+        [...document.querySelectorAll(".dash-card")].map((card) => [
+            card.querySelector("a").textContent,
+            card.querySelector(".chart-message").innerText]))""")
+    assert messages == {
+        "usage": "",
+        "days": "",
+        "one": "",
+        "broken": "データを取得できません",
+        "empty": "データがありません",
+    }
+    assert tab.errors() == []
+
+
+@pytest.mark.parametrize("page", ["/", "/table/days"])
+def test_charts_say_when_the_first_request_fails(charts, tab, page):
+    """「読み込み中」のまま残さない。取得できるようになったら描く。"""
+    tab.send(
+        "Page.addScriptToEvaluateOnNewDocument",
+        {
+            "source": """
+            delete window.EventSource;  // 表のページも fetch で取得する
+            window.__fetch = window.fetch;
+            window.fetch = () => Promise.reject(new Error("offline"));
+            """
+        },
+    )
+    tab.goto(_url(charts, page))
+    message = 'document.querySelector(".chart-message").innerText'
+    tab.wait_for(f'{message} === "データを取得できません"')
+    tab.eval("window.fetch = window.__fetch; 1")
+    tab.wait_for(f'!!{CHART} && {message} === ""', timeout=15)
+
+
+def test_chart_follows_the_theme(charts, tab):
+    """テーマを切り替えると棒の色も替わり、凡例と文はどちらのテーマでも読める。"""
+    _open_chart(tab, charts, "/")
+    tab.eval('document.querySelectorAll(".chart-key")[1].click(); 1')  # 消した線の凡例
+    for theme in ("light", "dark"):
+        result = tab.eval(CONTRAST_JS)
+        assert result["theme"] == theme
+        assert result["failing"] == [], result["failing"]
+        assert _gap(tab, "--series-1", 30, points=(0, 0), near=2) == 0
+        tab.eval('document.getElementById("theme-toggle").click(); 1')
+
+
+def _open_wall(tab: Tab, port: int, width: int, height: int) -> None:
+    tab.send(
+        "Emulation.setDeviceMetricsOverride",
+        {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": False},
+    )
+    _open_chart(tab, port, "/kiosk")
+
+
+def test_wall_chart_text_grows_with_the_screen(charts, tab):
+    """大型表示では、軸の数字と凡例も画面の高さに合わせて大きくなる。"""
+    sizes = []
+    for scale in (1, 2):
+        _open_wall(tab, charts, 1920 * scale, 1080 * scale)
+        sizes.append(
+            tab.eval(f"""[{CHART}.scales.x.height,
+            document.querySelector(".active .chart-key").offsetHeight]""")
+        )
+    small, big = sizes  # 余白の長さは変わらないので、ちょうど 2 倍にはならない
+    assert big[0] > small[0] * 1.5 and big[1] > small[1] * 1.5, sizes
+
+
+@pytest.mark.parametrize(("width", "height"), [(1080, 1920), (390, 844)])
+def test_wall_chart_fits_a_portrait_screen(charts, tab, width, height):
+    """縦長の画面でも、グラフがはみ出してスクロールバーが出ることはない。"""
+    _open_wall(tab, charts, width, height)
+    hidden = tab.eval("""(() => { const area = document.querySelector(".kiosk-main");
+        return [area.scrollWidth - area.clientWidth,
+                area.scrollHeight - area.clientHeight]; })()""")
+    assert hidden == [0, 0]
+
+
+def test_tooltip_has_the_full_date_and_only_the_values(charts, tab):
+    """軸では短くした日付も、吹き出しには元のまま出る。上限は値として出さない。"""
+    _open_chart(tab, charts, "/table/days")
+    ticks = tab.eval(f"{CHART}.scales.x.ticks.map((tick) => tick.label)")
+    assert ticks == ["12/19", "12/20", "12/21"]
+    x, y = tab.eval("""(() => {
+        const box = document.querySelector(".chart canvas").getBoundingClientRect();
+        return [box.x + box.width / 2, box.y + box.height / 2]; })()""")
+    tab.send("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y})
+    tab.wait_for(f"{CHART}.tooltip.opacity > 0")
+    title, lines = tab.eval(
+        f"[{CHART}.tooltip.title, {CHART}.tooltip.body.map((item) => item.lines)]"
+    )
+    assert title == ["2026-12-20"]
+    assert lines == [["a: 90"]]
 
 
 # ---------------------------------------------------------------------------

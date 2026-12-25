@@ -63,13 +63,6 @@
 .dash-card-title .icon { color: var(--muted); }
 .dash-card-title a:hover { color: var(--accent); }
 
-/* canvas ラッパ */
-.dash-canvas {
-  width: 100% !important;
-  height: 210px !important;
-  display: block;
-}
-
 /* ---- 「そのほかの画面」のグループ見出し -------------------------------- */
 .view-group-heading {
   font-size: 12.5px;

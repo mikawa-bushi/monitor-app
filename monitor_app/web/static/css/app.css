@@ -64,6 +64,12 @@
   /* グラフ用変数(U00 §3 契約) */
   --chart-grid: rgb(113 113 122 / 0.16);
   --chart-tick: #63636b;
+  /* 線・棒の色。緑は「良い」、赤は上限・下限と「重大」だけに使うので、入れない */
+  --series-1: #2563eb;
+  --series-2: #ea580c;
+  --series-3: #0d9488;
+  --series-4: #7c3aed;
+  --series-5: #db2777;
   --sidebar-width: 232px;
   --header-height: 56px;
   --page-gutter: 32px;
@@ -92,6 +98,11 @@
   --shadow: 0 0 0 1px rgb(255 255 255 / 0.06);
   --chart-grid: rgb(161 161 170 / 0.14);
   --chart-tick: #a1a1aa;
+  --series-1: #3b82f6;
+  --series-2: #ea580c;
+  --series-3: #0d9488;
+  --series-4: #8b5cf6;
+  --series-5: #db2777;
 }
 
 @media (max-width: 599px) {
@@ -652,7 +663,51 @@ a.alert-source::after { content: " →"; }
 
 /* --- 11. グラフ(フェーズ2・D)------------------------------------------ */
 .chart-card { padding: 20px; height: 420px; margin-bottom: 16px; }
-.chart-card canvas { width: 100% !important; height: 100% !important; }
+
+/* chart-view.js が作る。font-size は、軸の文字と線の太さにも使う */
+.chart {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  min-height: 240px;
+  font-size: 12px;
+}
+.chart-plot { position: relative; flex: 1; min-height: 140px; }
+.chart-plot canvas { position: absolute; top: 0; left: 0; } /* 枠を押し広げず、枠と一緒に縮む */
+.chart-message { margin: auto; font-size: 1.2em; color: var(--muted); }
+.chart-message.failed { font-weight: 600; color: var(--warning-text); }
+
+/* 凡例。最初のボタンの余白の分だけ左へずらし、見本をグラフの左端にそろえる */
+.chart-legend { display: flex; flex-wrap: wrap; margin: -4px 0 0 -0.5em; }
+.chart-legend:empty { display: none; }
+.chart-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5em;
+  min-height: 24px;
+  padding: 0.1em 0.5em;
+  color: var(--text);
+  background: none;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.chart-key:hover { background: var(--hover); }
+.chart-key[aria-pressed="false"] { color: var(--muted); text-decoration: line-through; }
+.chart-key[aria-pressed="false"] .chart-mark { opacity: 0.35; }
+
+/* 線の見本(色は chart-view.js が付ける): 棒は四角、折れ線は線、上限・下限・目標は点線 */
+.chart-mark { width: 1em; height: 1em; background: currentColor; border-radius: 0.25em; }
+.chart-mark.line { width: 1.5em; height: 0.25em; }
+.chart-mark.limit {
+  width: 1.8em;
+  height: 0;
+  background: none;
+  border-top: 0.17em dashed;
+  border-radius: 0;
+}
 
 /* --- 12. 数字のカード(KPI。kpis.js が描く)------------------------------ */
 .kpi-grid {

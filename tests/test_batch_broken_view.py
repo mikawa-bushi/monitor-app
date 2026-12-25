@@ -79,8 +79,9 @@ def test_the_etag_changes_when_a_view_fails_and_when_it_recovers(client):
         again = _batch(client, "good,json", **{"If-None-Match": tags[-1]})
         assert again.status_code == 304
     # 返すビューが同じでも、failed が違えば本文が違う
-    assert _batch(client, "ghost").headers["etag"] != (
-        _batch(client, "no_column").headers["etag"]
+    assert (
+        _batch(client, "ghost").headers["etag"]
+        != (_batch(client, "no_column").headers["etag"])
     )
 
 

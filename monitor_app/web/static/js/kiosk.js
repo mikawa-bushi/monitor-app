@@ -48,18 +48,14 @@
   let refresher = null; // 現在ビューの定期取得(MonitorCore.poll)
   const viewTracker = Core.tracker(); // 表示中のビューの応答が変わったか
 
-  // --- チャート(ビューごとに canvas を先に作り、表示だけ切り替える) -------
-  // chart-view.js は破棄 API を持たないため、canvas の再利用ではなく
-  // ビューごとの canvas を作って visibility を切り替える方式にする。
+  // --- チャート(ビューごとに先に作り、表示だけ切り替える) ----------------
   const charts = views.map(function (v, i) {
     if (!v.chart || !window.MonitorChart) return null;
     const card = document.createElement("div");
     card.className = "kiosk-chart-card";
     card.id = "kiosk-chart-card-" + i;
-    const canvas = document.createElement("canvas");
-    card.appendChild(canvas);
     chartsEl.appendChild(card);
-    return window.MonitorChart.create(canvas, v.chart);
+    return window.MonitorChart.create(card, v.chart);
   });
 
   // --- ローテーションのビュー名ピル(クリックでそのビューへジャンプ) -------
