@@ -602,26 +602,17 @@ def _edit_data(client: TestClient) -> dict:
 
 
 def test_first_layout_of_the_editor_is_the_one_in_config_py():
-    """最初の配置に戻して保存すると、ダッシュボードについては何も残らない。"""
     first = DashboardConfig(columns=2, cards=[DashboardCard(view="hot", width="wide")])
-    app = _app(_config(dashboard=first))
-    client = TestClient(app)
+    client = TestClient(_app(_config(dashboard=first)))
     change = {"columns": 1, "cards": [{"view": "latest"}], "kpis": [{"kpi": "count"}]}
     assert _patch(client, {"app_title": "A", "dashboard": change}).status_code == 200
 
     edit = _edit_data(client)
     assert [card["view"] for card in edit["layout"]["cards"]] == ["latest", "hot"]
-    assert [card["view"] for card in edit["first"]["layout"]["cards"]] == [
-        "hot",
-        "latest",
-    ]
-    res = _patch(client, {"dashboard": edit["first"]["dashboard"]}, edit["revision"])
-    assert res.status_code == 200, res.text
-    assert app.state.config.dashboard == first
-    assert _stored(app) == {"app_title": "A"}
+    assert [card["view"] for card in edit["first"]["cards"]] == ["hot", "latest"]
 
 
-def test_first_layout_of_the_editor_works_without_a_view_deleted_on_the_screen():
+def test_first_layout_of_the_editor_leaves_out_a_view_deleted_on_the_screen():
     """config.py の dashboard.views に、設定ページで消したビューの名前が残っている。"""
     chart = ChartDef(x="line", y="temp")
     views = {
@@ -634,9 +625,7 @@ def test_first_layout_of_the_editor_works_without_a_view_deleted_on_the_screen()
     assert _patch(client, change).status_code == 200
 
     first = _edit_data(client)["first"]
-    assert [card["view"] for card in first["layout"]["cards"]] == ["latest"]
-    res = _patch(client, {"dashboard": first["dashboard"]})
-    assert res.status_code == 200, res.text
+    assert [card["view"] for card in first["cards"]] == ["latest"]
 
 
 def test_stale_revision_is_refused():

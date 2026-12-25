@@ -560,7 +560,7 @@ scrolls a wallboard, so write the view's SQL with the rows that matter at the to
 
 The screen may also hang upright. The text size follows the shorter side of the screen.
 
-**`DashboardConfig`** (`dashboard=...`; every key can also be changed on the screen with 「レイアウトを編集」, Edit layout)
+**`DashboardConfig`** (`dashboard=...`; every key except `views` can also be changed on the screen with 「レイアウトを編集」, Edit layout)
 
 | Key | Default | Description |
 |---|---|---|

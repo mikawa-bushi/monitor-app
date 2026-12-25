@@ -178,7 +178,7 @@ def index(
 def _edit_page(request: Request, config: MonitorConfig) -> HTMLResponse:
     """ダッシュボードの並びを編集する画面。描画と保存は dashboard-edit.js が行う。"""
     first = request.app.state.services.settings_editor.base.dashboard
-    # 設定ページで消したビューやグラフは外す(残っていると、最初の配置に戻して保存できない)
+    # 設定ページで消したビューやグラフは外す
     charts = {name for name, view in config.views.items() if view.chart}
     first = first.model_copy(update={"views": [v for v in first.views if v in charts]})
     first_config = config.model_copy(update={"dashboard": first})
@@ -193,10 +193,7 @@ def _edit_page(request: Request, config: MonitorConfig) -> HTMLResponse:
         "kpis": {name: card.title for name, card in config.kpis.items()},
         "layout": full_layout(config).model_dump(),
         "dashboard": config.dashboard.model_dump(),
-        "first": {
-            "layout": full_layout(first_config).model_dump(),
-            "dashboard": first.model_dump(),
-        },
+        "first": full_layout(first_config).model_dump(),
     }
     return request.app.state.templates.TemplateResponse(
         request,

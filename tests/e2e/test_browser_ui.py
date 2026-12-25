@@ -267,9 +267,11 @@ def _request(
 
 
 @contextlib.contextmanager
-def _running(project: Path, env: dict[str, str], *args: str) -> Iterator[int]:
+def _running(
+    project: Path, env: dict[str, str], *args: str, port: int | None = None
+) -> Iterator[int]:
     """project のサーバーを動かし、ポートを渡す。"""
-    port = _free_port()
+    port = port or _free_port()
     command = [sys.executable, "-m", "monitor_app", "runserver", "--port", str(port)]
     log_path = project / "server.log"
     with log_path.open("wb") as log:
@@ -1982,6 +1984,37 @@ def test_card_moves_by_its_grip(board, tab, touch, grid, name, onto, order):
     assert tab.errors() == []
 
 
+def test_wide_card_takes_a_row_of_its_own_without_a_gap_before_it(board, tab):
+    """横いっぱいのカードは、1 つ前の番号に置いても同じ場所になる。その前の段に空きを作らない。"""
+    full = {"view": "stock", "width": "full"}
+    views = [{"view": view} for view in ("hourly", "daily", "usage")]
+    _save(board, dashboard={"columns": 2, "cards": [*views, full]})
+    _screen(tab, 1440, 1400)
+    _open_editor(tab, board)
+    pointer = Pointer(tab)
+    x, y = _grip(tab, "在庫一覧")
+    up = _corner(tab, CHARTS[2])[1] - _corner(tab, "在庫一覧")[1]
+    pointer.press(x, y)
+    pointer.move(x, y + up)
+    held = [CHARTS[0], CHARTS[1], "枠", CHARTS[2]]
+    tab.wait_for(f"{ORDER_JS}('#edit-cards').join() === '{','.join(held)}'")
+
+
+def test_held_card_follows_only_the_finger_that_took_it(board, tab):
+    """つまみに 2 本の指が触れて、後から触れた指だけが下へ動く。"""
+    _screen(tab, 390, 844, mobile=True)
+    _open_editor(tab, board)
+    x, y = _grip(tab, CHARTS[0], at=0.2)
+    for kind, down in (("touchStart", []), ("touchStart", [0]), ("touchMove", [400])):
+        points = [{"x": x, "y": y + dy, "id": i} for i, dy in enumerate([0, *down])]
+        tab.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
+    tab.cdp.pump(0.3)
+    assert _order(tab) == ["枠", *CHARTS[1:]]
+    tab.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+    tab.wait_for(f"{ORDER_JS}('#edit-cards').join() === '{','.join(CHARTS)}'")
+    assert _status(tab) == "変更はありません"
+
+
 @pytest.mark.parametrize(
     ("width", "height", "touch"),
     [(1440, 2000, False), (390, 844, True)],
@@ -2311,6 +2344,45 @@ def test_first_layout_comes_back_and_nothing_stays_saved(board, tab):
     assert _settings(board)["customized"] is False
 
 
+def test_first_layout_is_the_one_that_config_py_has_now(tmp_path, tab):
+    """開いたままの画面から保存しても、書き換える前の config.py の並びを残さない。"""
+    config = tmp_path / "config.py"
+    first = """
+from monitor_app import DashboardConfig
+config = config.model_copy(update={
+    "dashboard": DashboardConfig(views=["hourly", "daily"], columns=%d)
+})
+"""
+    config.write_text(BOARD_CONFIG + first % 3, encoding="utf-8")
+    # 同じ秒のうちに同じ長さで書き換えると、Python は前の .pyc を使う。それを作らせない
+    env = helpers.child_env(
+        MONITOR_ROOT_PATH=ROOT, MONITOR_ADMIN_KEY=ADMIN_KEY, PYTHONDONTWRITEBYTECODE="1"
+    )
+    with _running(tmp_path, env) as port:
+        _save(port, dashboard={"columns": 1})
+        _open_editor(tab, port)
+    config.write_text(BOARD_CONFIG + first % 2, encoding="utf-8")
+    with _running(tmp_path, env, port=port):
+        _click(tab, "最初の配置に戻す")
+        _click(tab, "保存")
+        _wait_for_board(tab)
+        assert _dashboard(port)["columns"] == 2
+        assert _settings(port)["customized"] is False
+
+        # config.py にあるビューを設定ページで消してあっても、保存できる
+        _save(
+            port,
+            views={"hourly": None},
+            dashboard={"views": ["daily"], "columns": 1},
+        )
+        tab.goto(_url(port, "/?edit=1"))
+        _click(tab, "最初の配置に戻す")
+        _click(tab, "保存")
+        _wait_for_board(tab)
+        assert _texts(tab, ".dash-card-title") == ["日別の出荷"]
+        assert _dashboard(port)["columns"] == 2
+
+
 def _dialog(tab: Tab, action: str, *, accept: bool) -> dict:
     """action(JS)で開いた確認の窓に答え、その種類と文を返す。"""
     opened = "Page.javascriptDialogOpening"
@@ -2395,7 +2467,7 @@ def test_someone_elses_layout_is_not_overwritten(board, tab, noticed):
     if not noticed:
         _click(tab, "保存")
     tab.wait_for("""document.getElementById("edit-status").innerText
-        .includes("ほかの人が、先にダッシュボードの並びを変えました")""")
+        .includes("ほかの人が、先にダッシュボードの設定を変えました")""")
     assert _order(tab) == mine  # 変更は画面に残る
     _click(tab, "保存")  # もう一度押しても、上書きしない
     tab.cdp.pump(1)
@@ -2406,9 +2478,33 @@ def test_someone_elses_layout_is_not_overwritten(board, tab, noticed):
     assert _status(tab) == "変更はありません"
 
 
-def test_expired_login_keeps_the_draft(board, tab):
+@pytest.mark.parametrize("more", [False, True], ids=["same", "changed-further"])
+def test_my_own_save_is_not_taken_for_someone_elses(board, tab, more):
+    """保存は届いていて、その返事だけが届かなかった。"""
     _open_editor(tab, board)
     _click(tab, "前へ", "棚列別の保管率")
+    tab.eval("""window.real = fetch; window.fetch = async (url, init) => {
+        const reply = await real(url, init);
+        if (init.method === "PATCH") throw new Error("offline");
+        return reply; }; 1""")
+    _click(tab, "保存")
+    tab.wait_for("""document.getElementById("edit-status").innerText
+        .includes("もう一度「保存」を押してください")""")
+    assert [card["view"] for card in _dashboard(board)["cards"]][1] == "usage"
+    tab.eval("window.fetch = real; 1")
+    if more:
+        _click(tab, "前へ", "安全在庫割れ")
+    mine = [*_order(tab, "#edit-kpis"), *_order(tab)]
+    _click(tab, "保存")
+    _wait_for_board(tab)
+    assert _texts(tab, ".kpi-title, .dash-card-title") == mine
+
+
+@pytest.mark.parametrize("change", ["前へ", "最初の配置に戻す"])
+def test_expired_login_keeps_the_draft(board, tab, change):
+    _save(board, dashboard={"columns": 1})
+    _open_editor(tab, board)
+    _click(tab, change, *(["棚列別の保管率"] if change == "前へ" else []))
     mine = _order(tab)
     tab.send("Network.clearBrowserCookies")
     _click(tab, "保存")
@@ -2429,7 +2525,7 @@ def test_expired_login_keeps_the_draft(board, tab):
 @pytest.mark.parametrize(
     ("answer", "reason"),
     [
-        ("Promise.reject(new Error('offline'))", "サーバーにつながらないため"),
+        ("Promise.reject(new Error('offline'))", "サーバーにつながりません"),
         ("new Response('{}', { status: 500 })", "HTTP 500"),
     ],
 )
@@ -2482,6 +2578,8 @@ def test_edit_tools_fit_and_can_be_pressed_and_read(board, tab, width, height, m
                 || box.left < card.left || box.right > card.right; })
         .map((el) => el.outerHTML)""")
     assert problems == []
+    hide = "[...document.querySelectorAll('.edit-hide')].map((el) => el.innerText)"
+    assert set(tab.eval(hide)) == {"隠す"}  # 指では、絵だけのボタンの名前が分からない
     assert tab.eval("document.documentElement.scrollWidth") <= width
     for theme in ("light", "dark"):
         tab.eval(f'document.documentElement.setAttribute("data-theme", "{theme}")')
@@ -2628,6 +2726,24 @@ def test_deleted_views_and_charts_also_leave_the_lists_that_name_them(board, tab
     assert saved["kiosk"]["views"] == ["stock"]
     assert saved["dashboard"]["views"] == ["usage"]
     assert tab.errors() == []
+
+
+def test_deleting_the_last_view_of_a_list_says_that_all_views_follow(board, tab):
+    """空の一覧は「すべて」を表す。消す前に、ほかの画面が出始めることを知らせる。"""
+    _save(board, kiosk={"views": ["hourly", "stock"]}, dashboard={"views": ["hourly"]})
+    _login_as_admin(tab, board, "/settings")
+    _settings_loaded(tab)
+    delete = (
+        "document.querySelector("
+        "'[data-panel=views] .settings-item__footer button').click()"
+    )
+    asked = [_dialog(tab, delete, accept=True)["message"] for _ in range(2)]
+    assert asked == [
+        "画面「時間帯別の出荷」を削除します。"
+        "ダッシュボードには、残りのグラフをすべて出すようになります。よろしいですか?",
+        "画面「在庫一覧」を削除します。大型表示に映す画面がほかに無いので、"
+        "残りの画面をすべて順に映すようになります。よろしいですか?",
+    ]
 
 
 def test_settings_check_reports_sql_errors_without_saving(server, tab):

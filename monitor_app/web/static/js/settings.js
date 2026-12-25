@@ -478,6 +478,17 @@
     return model.views.map((v) => v.name.trim()).filter(Boolean);
   }
 
+  // 画面 name を消すと一覧が空になることの説明。空の一覧は「すべて」を表すので、消したつもりのない
+  // ほかの画面が出始める
+  function emptied(name) {
+    const left = viewNames().filter((other) => other !== name);
+    const isLast = (views) => views.includes(name) && !views.some((other) => left.includes(other));
+    return (
+      (isLast(model.kiosk.views) ? "大型表示に映す画面がほかに無いので、残りの画面をすべて順に映すようになります。" : "") +
+      (isLast(model.dashboard.views) ? "ダッシュボードには、残りのグラフをすべて出すようになります。" : "")
+    );
+  }
+
   function viewOf(name) {
     return model.views.find((v) => v.name.trim() === name);
   }
@@ -722,7 +733,7 @@
           renderChart(v, cols),
           h("div", { className: "settings-item__footer" }, [
             removeButton("この画面を削除", model.views, i, function () {
-              return "画面「" + (v.title || v.name) + "」を削除します。よろしいですか?";
+              return "画面「" + (v.title || v.name) + "」を削除します。" + emptied(v.name) + "よろしいですか?";
             }),
           ]),
         ])

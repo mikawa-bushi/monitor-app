@@ -12,7 +12,7 @@
 //   kpis      … {KPI のキー: 名前}
 //   layout    … 今の並び(draft の最初の値)
 //   dashboard … 今の設定の dashboard(ほかの人が変えたかを見分ける)
-//   first     … config.py に書いてある並び。layout と dashboard は上と同じ形
+//   first     … config.py に書いてある並び。layout と同じ形
 
 (function () {
   "use strict";
@@ -23,9 +23,12 @@
 
   const data = JSON.parse(byId("edit-data").textContent);
   const views = new Map(data.views.map((view) => [view.name, view]));
+  const copy = (value) => JSON.parse(JSON.stringify(value));
 
-  let draft = structuredClone(data.layout);
+  let draft = copy(data.layout);
   let revision = data.revision;
+  // 開いたときの設定と、自分が保存しようとしたもの(返事が届かず、保存されたか分からないこともある)
+  const known = [data.dashboard];
   let numbers = new Map(); // KPI のキー → /api/kpis の 1 件
   let lifted = false; // つかんで動かしている間は true
   let saving = false;
@@ -351,7 +354,7 @@
   // 画面に出るものだけを比べる(隠してあるカードの幅などは、違っても見た目が同じ)
   const look = (layout) => JSON.stringify([layout.columns, shown(layout.kpis), shown(layout.cards)]);
   const isChanged = () => look(draft) !== look(data.layout);
-  const isFirst = () => look(draft) === look(data.first.layout);
+  const isFirst = () => look(draft) === look(data.first);
 
   // 何も書かなければ出るカードを隠すときだけ、隠すことも書く
   const written = () => ({
@@ -360,16 +363,40 @@
     kpis: draft.kpis,
   });
 
+  // config.py の今の値をそのまま送ると、画面で変えた分が残らず、後で config.py を書き換えれば、その
+  // 並びになる。設定ページで消したビューやグラフは外す(名前が残っていると保存できない)
+  async function writtenFirst() {
+    const now = await Core.getJson("/api/settings");
+    const first = now.config_py.dashboard;
+    const hasChart = (name) => name in now.settings.views && now.settings.views[name].chart;
+    return { ...first, views: first.views.filter(hasChart) };
+  }
+
   function fail(text, action) {
     saving = false;
     problem = { text: text, action: action };
     renderBar();
   }
 
-  // ほかの人が設定を保存した。ダッシュボードの並びが変わっていなければ、版だけを合わせて true
+  // 保存できなかった。status は応答の状態コード(応答が無ければ undefined)
+  function refuse(status, message) {
+    if (status === 401) {
+      const login = make("a", "", "ログインする");
+      login.href = Core.url("/login?next=" + encodeURIComponent("/?edit=1"));
+      login.target = "_blank";
+      fail("ログインの期限が切れています。別のタブでログインしてから、もう一度「保存」を押してください。", login);
+      return;
+    }
+    const why = status ? "保存できませんでした(" + message + ")" : "サーバーにつながりません";
+    const next = status ? "" : "つながったら、もう一度「保存」を押してください。";
+    fail(why + "。変更はこの画面に残っています。" + next);
+  }
+
+  // 設定の版が変わっていた。ダッシュボードの設定が known のどれかなら、版だけを合わせて true
   async function catchUp() {
     const now = await Core.getJson("/api/settings");
-    if (JSON.stringify(now.settings.dashboard) === JSON.stringify(data.dashboard)) {
+    const { dashboard } = now.settings;
+    if (known.some((mine) => JSON.stringify({ ...dashboard, ...mine }) === JSON.stringify(dashboard))) {
       revision = now.revision;
       return true;
     }
@@ -381,7 +408,7 @@
       },
       "読み込み直す(今の変更は捨てる)"
     );
-    fail("ほかの人が、先にダッシュボードの並びを変えました。今の変更は保存できません。", reload);
+    fail("ほかの人が、先にダッシュボードの設定を変えました。今の変更は保存できません。", reload);
     return false;
   }
 
@@ -389,22 +416,15 @@
     saving = true;
     problem = null;
     renderBar();
-    // config.py と同じ並びなら、config.py の値をそのまま送る。画面で変えた分が残らず、後で
-    // config.py を書き換えれば、その並びになる
-    const dashboard = isFirst() ? data.first.dashboard : written();
     try {
+      const dashboard = copy(isFirst() ? await writtenFirst() : written());
+      known.push(dashboard);
       const reply = await Core.send("PATCH", "/api/settings", { settings: { dashboard: dashboard }, revision: revision });
       if (reply.status === 200) return leave();
       if (reply.status === 409) return (await catchUp()) && (await save());
-      if (reply.status === 401) {
-        const login = make("a", "", "ログインする");
-        login.href = Core.url("/login?next=" + encodeURIComponent("/?edit=1"));
-        login.target = "_blank";
-        return fail("ログインの期限が切れています。別のタブでログインしてから、もう一度「保存」を押してください。", login);
-      }
-      fail("保存できませんでした(" + Core.errorMessage(reply.data, reply.status) + ")。変更はこの画面に残っています。");
+      refuse(reply.status, Core.errorMessage(reply.data, reply.status));
     } catch (e) {
-      fail("サーバーにつながらないため、保存できませんでした。変更はこの画面に残っています。");
+      refuse(e.status, e.message);
     }
   }
 
@@ -435,7 +455,7 @@
     if (!isChanged() || window.confirm(question)) leave();
   });
   byId("edit-first").addEventListener("click", () => {
-    draft = structuredClone(data.first.layout);
+    draft = copy(data.first);
     render();
     feed.now();
     announce("最初の配置に戻しました。保存すると、全員の画面に反映されます");
