@@ -510,7 +510,7 @@ config = MonitorConfig(
 | `lcl` | (unset) | Lower control limit: a dashed line, named `下限` (lower limit) with its value |
 | `target` | (unset) | Target: a dashed line, named `目標` (target) with its value |
 
-**`AlertRule`** (items of `alerts`)
+**`AlertRule`** (items of `alerts`. Rules with the same condition are all shown, and all of them notify)
 
 | Key | Default | Description |
 |---|---|---|
@@ -528,7 +528,7 @@ config = MonitorConfig(
 | Key | Default | Description |
 |---|---|---|
 | `critical` | `"rows"` | How `"critical"` alerts are shown: `"rows"` (one by one) or `"summary"` (folded into one row that opens to the single alerts). They cannot be hidden: switch a rule off with `enabled=False` or lower its `level` instead |
-| `warning` | `"rows"` | How `"warning"` alerts are shown: `"rows"`, `"summary"` or `"off"` (no row and no browser notification; while such alerts are active, the home page only gives their number). The notice that some alerts cannot be checked, because their data cannot be read, is shown even with `"off"` |
+| `warning` | `"rows"` | How `"warning"` alerts are shown: `"rows"`, `"summary"` or `"off"` (no row and no browser notification; while such alerts are active, the home page and the wallboard only give their number, and the light of the wallboard is amber). The notice that some alerts cannot be checked, because their data cannot be read, is shown even with `"off"` |
 | `info` | `"rows"` | How `"info"` alerts are shown: `"rows"`, `"summary"` or `"off"` |
 | `blink` | `True` | The frame and the light of a `"critical"` alert blink. `False` keeps them steady |
 | `hold_kiosk` | `True` | While a `"critical"` alert is active, the wallboard stays on its view. `False` keeps the rotation going |

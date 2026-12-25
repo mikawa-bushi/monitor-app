@@ -997,11 +997,11 @@
   }
 
   function needLogin() {
-    setStatus("ログインが必要です", "error");
+    setStatus("ログインの期限が切れています", "error");
     issuesEl.hidden = false;
     issuesEl.replaceChildren(
-      h("p", { text: "このページを使うには、管理者から受け取ったキーでログインしてください。" }),
-      h("a", { href: Core.url("/login?next=/settings"), text: "ログインする" })
+      h("p", { text: "別のタブでログインしてから、もう一度ボタンを押してください。変更はこの画面に残っています。" }),
+      h("a", { href: Core.url("/login?next=/settings"), target: "_blank", text: "ログインする" })
     );
   }
 
@@ -1029,7 +1029,7 @@
       await task();
     } catch (e) {
       if (window.console) window.console.error(e);
-      setStatus("通信エラーが発生しました", "error");
+      setStatus("サーバーにつながりません", "error");
     } finally {
       busy = false;
       syncButtons();

@@ -164,7 +164,7 @@
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
   margin-bottom: 8px;
-  scroll-margin-bottom: 80px; /* 下に貼り付いた保存の帯に隠れないように */
+  scroll-margin-bottom: 80px; /* いまのデータでの結果が届くと、その分だけ下に伸びる */
 }
 .rule > .switch { margin-left: 16px; }
 .rule__head {
@@ -290,6 +290,9 @@
 .issue--warning strong { color: var(--warning-text); }
 .issue__hint { color: var(--muted); font-size: 0.85rem; }
 
+/* 足したカードやフォーカスした欄へ画面を送るとき、上のヘッダーと下の帯(スマホの幅では 2 行)に
+   隠れないようにする */
+:root { scroll-padding: calc(var(--header-height) + 12px) 0 130px; }
 .settings-bar {
   position: sticky;
   bottom: 0;
