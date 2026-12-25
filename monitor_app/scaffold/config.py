@@ -81,7 +81,7 @@ config = MonitorConfig(
         "products_view": ViewDef(
             query="SELECT id, name, price FROM products",
             title="商品一覧",
-            group="販売",  # サイドバーとビュー一覧を「販売」グループにまとめる例
+            group="販売",  # サイドバーと「そのほかの画面」で「販売」にまとめる例
             styles={
                 "price": CellStyle(
                     greater_than=Threshold(

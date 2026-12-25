@@ -7,7 +7,7 @@
 //   #view-title                         … 見出しの差し替え先
 //   #status / #status-text              … 接続状態インジケータ(class を live/error に変える)
 //   #thead-row / #tbody                 … テーブルの見出し行 / データ行の挿入先
-//   #row-count (任意)                   … データテーブル summary の行数バッジ
+//   #row-count (任意)                   … 「表で見る」に添える行数
 // 依存するスクリプト: core.js(MonitorCore)、table-render.js(MonitorTable)、
 //   alerts-ui.js(MonitorAlerts)、chart 付きなら chart-view.js(MonitorChart)。
 //
@@ -70,7 +70,6 @@
     chart = window.MonitorChart.create(canvasEl, JSON.parse(chartCfgEl.textContent));
   }
 
-  let columns = [];
   let pendingTable = null; // 折りたたみ中に届いた最新ペイロード(開いたときに描く)
   let transport = mode === "sse" && "EventSource" in window ? "sse" : "polling";
   let source = null; // EventSource
@@ -88,36 +87,20 @@
     statusText.textContent = text;
   }
 
-  // テーブル描画は MonitorTable(table-render.js)に集約(#20)。
-  const EMPTY_TEXT =
-    "データがありません — " +
-    "ソース同期(monitor-app sync-sources)またはツールの稼働状況を確認してください";
-
-  function renderTable(payload) {
-    const cols = payload.columns || [];
-    if (cols.join("|") !== columns.join("|")) {
-      columns = cols;
-      MonitorTable.renderHead(theadRow, cols, payload.column_labels);
-    }
-    MonitorTable.renderBody(tbody, payload.data || [], cols, payload.cell_styles || {}, {
-      emptyText: EMPTY_TEXT,
-    });
-  }
-
   function render(payload) {
     if (payload.title) titleEl.textContent = payload.title;
     const rows = payload.data || [];
-    // #row-count バッジを更新(chart 付きビューの <details> summary に表示)
-    if (rowCountEl) rowCountEl.textContent = "全 " + rows.length + " 行";
+    // chart 付きビューの、表をたたんだ見出しに出す
+    if (rowCountEl) rowCountEl.textContent = "(全 " + rows.length + " 行)";
     if (collapseEl && !collapseEl.open) {
       pendingTable = payload;
     } else {
       pendingTable = null;
-      renderTable(payload);
+      MonitorTable.render(theadRow, tbody, payload);
     }
     alertUi.update(payload.alerts);
     chart.update(payload);
-    setStatus("live", "更新中");
+    setStatus("live", "自動更新中");
   }
 
   if (collapseEl) {
@@ -125,7 +108,7 @@
       if (collapseEl.open && pendingTable) {
         const payload = pendingTable;
         pendingTable = null;
-        renderTable(payload);
+        MonitorTable.render(theadRow, tbody, payload);
       }
     });
   }
@@ -135,7 +118,7 @@
     try {
       const payload = await Core.getJson(viewPath, viewTracker);
       if (payload === Core.UNCHANGED) {
-        setStatus("live", "更新中"); // 変化なし: DOM の再構築は省く
+        setStatus("live", "自動更新中"); // 変化なし: DOM の再構築は省く
       } else {
         render(payload);
       }
@@ -177,7 +160,7 @@
     source = es;
     es.onopen = function () {
       sseErrors = 0;
-      setStatus("live", "更新中");
+      setStatus("live", "自動更新中");
     };
     es.onmessage = function (ev) {
       sseErrors = 0;

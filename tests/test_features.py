@@ -202,6 +202,8 @@ class TestForm:
     def test_form_page(self, fclient):
         html = fclient.get("/form/defects").text
         assert "ライン" in html and "<select" in html  # choices → select
+        assert '<option value="">選んでください</option>' in html
+        assert 'href="/">← ダッシュボード</a>' in html
 
     def test_form_schema(self, fclient):
         # 数値列は number 入力になる
@@ -236,7 +238,7 @@ class TestFormTitle:
 
 
 class _FormFields(HTMLParser):
-    """入力フォームの欄: name → (ラベル, required か)。"""
+    """入力フォームの欄: name → (ラベルの文字, required か)。"""
 
     def __init__(self, html: str) -> None:
         super().__init__()
@@ -255,7 +257,10 @@ class _FormFields(HTMLParser):
 
     def handle_data(self, data):
         if self._label_for:
-            self.labels[self._label_for] = data.strip()
+            self.labels[self._label_for] = self.labels.get(self._label_for, "") + data
+
+    def handle_endtag(self, tag):
+        if tag == "label":
             self._label_for = None
 
 
@@ -305,18 +310,18 @@ class TestFormKeyField:
     def test_text_key_is_a_required_field_with_its_label(self, client):
         assert self._fields(client, "locations") == {
             "zone": ("zone", False),
-            "code": ("棚番", True),
+            "code": ("棚番 必須", True),
         }
 
     def test_text_key_left_out_of_fields_comes_first(self, client):
         assert list(self._fields(client, "unlisted_code").items()) == [
-            ("code", ("code", True)),
+            ("code", ("code 必須", True)),
             ("zone", ("zone", False)),
         ]
 
     def test_foreign_key_that_is_the_primary_key_is_a_required_field(self, client):
         assert self._fields(client, "product_notes") == {
-            "product_id": ("product_id", True),
+            "product_id": ("product_id 必須", True),
             "note": ("note", False),
         }
 

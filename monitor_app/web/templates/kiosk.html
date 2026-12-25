@@ -6,13 +6,13 @@
     app_title          : str
     kiosk_json         : str  — {"views": [{name, title, chart|null}]} の JSON
     has_kiosk_charts   : bool — chart 付きビューが 1 つでもあるか(Chart.js 読込判定)
-    has_kpis           : bool — KPI ストリップを表示するか
+    has_kpis           : bool — 数字のカード(KPI)を表示するか
     rotate_seconds     : int  — 切替間隔(秒)
     theme              : "dark"|"light"
     refresh_interval_ms: int  — データ再取得間隔
 
   kiosk.js への受け渡しは #kiosk[data-*] 属性と #kiosk-config JSON で行う。
-  実データは kiosk.js が /api/views/<name> と /api/kpis から取得する。
+  実データは kiosk.js が /api/views/<name> から、数字のカードは kpis.js が /api/kpis から取得する。
   URL は base.html と同じく url_for / static_url / root_path() で組む(サブパス配信対応)。
 #}
 <!DOCTYPE html>
@@ -22,7 +22,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="monitor-root" content="{{ root_path() }}">
     <meta name="monitor-config" content="{{ config_revision() }}">
-    <title>{{ app_title }} — Andon</title>
+    <title>{{ app_title }} — 大型表示</title>
     <link rel="icon" href="{{ static_url(favicon_path) }}">
     <link href="{{ static_url('css/app.css') }}" rel="stylesheet">
     <link href="{{ static_url('css/kiosk.css') }}" rel="stylesheet">
@@ -49,7 +49,7 @@
         <div id="alert-banner" class="alert-banner" aria-live="polite" hidden></div>
 
         {% if has_kpis %}
-        <section id="kiosk-kpis" class="kiosk-kpis" aria-label="KPI"></section>
+        <div id="kpi-grid" class="kpi-grid" data-refresh-interval="{{ refresh_interval_ms }}"></div>
         {% endif %}
 
         <main class="kiosk-main">
@@ -64,7 +64,7 @@
             </div>
         </main>
 
-        <nav class="kiosk-dots" id="kiosk-dots" aria-label="表示するビュー"></nav>
+        <nav class="kiosk-dots" id="kiosk-dots" aria-label="表示する画面"></nav>
     </div>
 
     <script id="kiosk-config" type="application/json">{{ kiosk_json | safe }}</script>
@@ -73,6 +73,9 @@
     {% if has_kiosk_charts %}
     <script src="{{ static_url('js/chart.umd.min.js') }}"></script>
     <script src="{{ static_url('js/chart-view.js') }}"></script>
+    {% endif %}
+    {% if has_kpis %}
+    <script src="{{ static_url('js/kpis.js') }}"></script>
     {% endif %}
     <script src="{{ static_url('js/table-render.js') }}"></script>
     <script src="{{ static_url('js/kiosk.js') }}"></script>

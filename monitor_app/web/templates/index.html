@@ -1,11 +1,11 @@
 {#
-  index.html — ダッシュボードホームページ。
+  index.html — ダッシュボード(トップページ)。
 
   base.html を継承する。base.html の共通コンテキストに加えて受け取る変数:
     dashboard_json      : str  — JSON文字列。{columns, views:[{name,title,chart,table,width}], kpis}
+    has_charts          : bool — グラフのカードがあるか(Chart.js 読込判定)
     list_views          : list — カードになっていないビュー。nav_groups と同形式
     nav_groups          : list — 全ビューのグループ一覧
-    has_kiosk           : bool
     has_kpis            : bool
     has_alert_rules     : bool — 動いているアラートのルールが 1 つでもあるか
     refresh_interval_ms : int
@@ -14,10 +14,15 @@
 {% extends "base.html" %}
 
 {% block content %}
-{# 接続の状態だけを示す行。dashboard.js が、最終更新の時刻か、更新できないことを書く #}
-<div id="status-bar" class="status-bar" data-refresh-interval="{{ refresh_interval_ms }}">
-    <span class="sb-dot"></span>
-    <span id="status-text">読み込み中</span>
+<div class="page-head">
+    <div class="page-head__main">
+        <h1>ダッシュボード</h1>
+    </div>
+    <div class="page-head__actions">
+        {# dashboard.js が、最終更新の時刻か、更新できないことを書く #}
+        <span id="status-bar" class="status-bar" data-refresh-interval="{{ refresh_interval_ms }}">読み込み中</span>
+        <a class="back-link" href="{{ url_for('kiosk') }}"><svg class="icon" aria-hidden="true"><use href="#i-screen"/></svg>大型表示</a>
+    </div>
 </div>
 
 {# アラート。dashboard.js が /api/alerts を alerts-ui.js で描く(表のページと同じライブリージョン) #}
@@ -29,17 +34,10 @@
 </p>
 {% endif %}
 
-{# KPIサマリーカード(フェーズ2・E)。has_kpis 時のみ #}
+{# 数字のカード(KPI)。kpis.js が描く #}
 {% if has_kpis %}
 <div id="kpi-grid" class="kpi-grid" data-refresh-interval="{{ refresh_interval_ms }}"></div>
 {% endif %}
-
-<div class="section-head">
-    <h2>ダッシュボード</h2>
-    {% if has_kiosk %}
-    <a class="back-link" href="{{ url_for('kiosk') }}">大型表示(Andon)</a>
-    {% endif %}
-</div>
 
 {# ミニチャートグリッド。dashboard_json に chart 付きビューがある場合のみ表示 #}
 <script id="dashboard-config" type="application/json">{{ dashboard_json | safe }}</script>
@@ -52,14 +50,14 @@
 {% set has_list_views = list_views | selectattr("views") | list | length > 0 %}
 {% if has_list_views %}
 <div class="section-head">
-    <h2>ビュー一覧</h2>
+    <h2>そのほかの画面</h2>
 </div>
 {% for group in list_views %}
 {% if group.views %}
 {% if group.group %}
 <h3 class="view-group-heading">{{ group.group }}</h3>
 {% endif %}
-<nav class="view-list" aria-label="{{ group.group or 'ビュー一覧' }}">
+<nav class="view-list" aria-label="{{ group.group or 'そのほかの画面' }}">
     {% for view in group.views %}
     <a href="{{ url_for('show_table', view_name=view.name) }}">{{ view.title }}</a>
     {% endfor %}
@@ -68,11 +66,11 @@
 {% endfor %}
 {% endif %}
 
-{# ビューが 1 つもない場合は config 誘導を表示 #}
+{# ビューが 1 つもない場合。設定する人に向けて書く #}
 {% if not views %}
 <div class="card">
     <p class="empty">
-        表示できるビューがありません。config.py の <code>views</code> を定義してください。
+        表示するものがまだありません。<code>config.py</code> の <code>views</code> に書くと、ここに出ます。
     </p>
 </div>
 {% endif %}
@@ -95,36 +93,10 @@
 {% if has_kpis %}
 <script src="{{ static_url('js/kpis.js') }}"></script>
 {% endif %}
-{# dashboard-config の views が 1 件以上あるときだけ Chart.js と chart-view.js を読み込む #}
-<script>
-(function () {
-  try {
-    var cfg = JSON.parse(document.getElementById("dashboard-config").textContent);
-    if (cfg && cfg.views && cfg.views.length > 0) {
-      var s1 = document.createElement("script");
-      s1.src = "{{ static_url('js/chart.umd.min.js') }}";
-      s1.onload = function () {
-        var s2 = document.createElement("script");
-        s2.src = "{{ static_url('js/chart-view.js') }}";
-        s2.onload = function () {
-          var s3 = document.createElement("script");
-          s3.src = "{{ static_url('js/dashboard.js') }}";
-          document.body.appendChild(s3);
-        };
-        document.body.appendChild(s2);
-      };
-      document.body.appendChild(s1);
-    } else {
-      var s = document.createElement("script");
-      s.src = "{{ static_url('js/dashboard.js') }}";
-      document.body.appendChild(s);
-    }
-  } catch (e) {
-    var s = document.createElement("script");
-    s.src = "{{ static_url('js/dashboard.js') }}";
-    document.body.appendChild(s);
-  }
-})();
-</script>
+{% if has_charts %}
+<script src="{{ static_url('js/chart.umd.min.js') }}"></script>
+<script src="{{ static_url('js/chart-view.js') }}"></script>
+{% endif %}
+<script src="{{ static_url('js/dashboard.js') }}"></script>
 <link href="{{ static_url('css/dashboard.css') }}" rel="stylesheet">
 {% endblock %}

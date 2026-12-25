@@ -50,7 +50,7 @@ async function openWall({ names = ["a", "b", "c", "d"], alerts = [] } = {}) {
   const context = vm.createContext({
     window: {},
     document: fakeDocument(ids),
-    MonitorTable: { renderHead() {}, renderBody() {} },
+    MonitorTable: { render() {} },
     fetch: async (url) => ({
       ok: true,
       headers: { get: () => null },

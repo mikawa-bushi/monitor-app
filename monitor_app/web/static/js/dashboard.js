@@ -1,6 +1,6 @@
 // ダッシュボードの描画(U03)。
 // #dashboard-config の JSON を読んでミニチャートグリッドを、/api/alerts を読んでアラートの行
-// (#alert-banner)と接続の状態(#status-bar)を描画する。core.js(MonitorCore)と
+// (#alert-banner)と最終更新の時刻(#status-bar)を描画する。core.js(MonitorCore)と
 // alerts-ui.js(MonitorAlerts)の後に読み込む。
 //
 // dashboard_json: { columns: int, views: [{name, title, chart}] }
@@ -13,7 +13,7 @@
 
   var Core = window.MonitorCore;
 
-  // ---- アラートと接続の状態 ------------------------------------------
+  // ---- アラートと最終更新の時刻 --------------------------------------
   var statusBar = document.getElementById("status-bar");
   var grid = document.getElementById("dashboard-grid");
   var interval = parseInt(
@@ -21,15 +21,14 @@
     10
   );
 
-  var statusText = document.getElementById("status-text");
   var noAlertsEl = document.getElementById("no-alerts"); // ルールが 1 つも無ければ、要素も無い
   var alertUi = window.MonitorAlerts.create(document.getElementById("alert-banner"));
   var alertTracker = Core.tracker();
   var lastUpdate = ""; // 最後に成功した時刻(失敗中に時刻だけ進まないように)
 
-  function setStatus(state, text) {
-    statusBar.className = "status-bar " + state;
-    statusText.textContent = text;
+  function setStatus(text, stale) {
+    statusBar.textContent = text;
+    statusBar.classList.toggle("stale", stale);
   }
 
   async function loadAlerts() {
@@ -44,11 +43,11 @@
       // ありません」は、確かめられないので消す。描けなかった応答も次の取得で描き直す
       alertTracker.reset();
       if (noAlertsEl) noAlertsEl.hidden = true;
-      setStatus("stale", "データを更新できません" + (lastUpdate && "(" + lastUpdate + ")"));
+      setStatus("データを更新できません" + (lastUpdate && "(" + lastUpdate + ")"), true);
       return false;
     }
     lastUpdate = "最終更新 " + new Date().toLocaleTimeString("ja-JP", { hour12: false });
-    setStatus("ok", lastUpdate);
+    setStatus(lastUpdate, false);
     return true;
   }
 
@@ -76,6 +75,7 @@
       var link = document.createElement("a");
       link.href = Core.url("/table/" + encodeURIComponent(view.name));
       link.textContent = view.title || view.name;
+      link.appendChild(Core.icon("right"));
       titleEl.appendChild(link);
 
       // canvas
@@ -131,7 +131,7 @@
 
   // ---- 初期化 ---------------------------------------------------------
   function init() {
-    // アラートと接続の状態(初期描画 + 定期更新)
+    // アラートと最終更新の時刻(初期描画 + 定期更新)
     Core.poll(loadAlerts, interval);
 
     // ダッシュボードグリッド構築

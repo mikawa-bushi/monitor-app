@@ -87,7 +87,7 @@ Coming from 2.3? Read **Upgrading from 2.3.x** below.
 | CSV dashboard without a config file | Types, keys, charts and KPI cards are inferred from the data | `monitor-app serve FOLDER` |
 | One declarative config file | Tables, views (any SQL `SELECT`), cell styles, alerts, KPIs, forms; validated at startup, typos reported with the line number | `config.py` + `monitor-app check` |
 | Live updates | Server-Sent Events push changes to the browser; polling fallback | default (`refresh_mode="sse"` or `"polling"`) |
-| Dashboard | Home page with mini charts (1–4 columns), KPI cards and a grouped view list; light and dark theme | `dashboard=DashboardConfig(...)` |
+| Dashboard | Home page with alerts, KPI cards that say whether the target is met, mini charts (1–4 columns) and grouped links to the other pages; light and dark theme | `dashboard=DashboardConfig(...)` |
 | Andon wallboard | Full-screen rotating views with a green/amber/red status light; a critical alert brings up its view and keeps it there | `/kiosk`, `kiosk=KioskConfig(...)` |
 | Trend / SPC charts | Line and bar charts with UCL / LCL / target lines | `ViewDef(chart=ChartDef(...))` |
 | Threshold alerts | Rows at the top of the pages (most severe first, each with a link to its table), browser notification, webhook (Slack, Teams), e-mail; notified once per change, retried on failure | `alerts=[AlertRule(...)]` |
@@ -483,7 +483,7 @@ config = MonitorConfig(
 | `equal_to` | (unset) | `Threshold` for equal values |
 | `width` | (unset) | Cell width, as a CSS value (for example `"120px"`) |
 | `font_size` | (unset) | Font size, as a CSS value (for example `"1.2rem"`) |
-| `align` | (unset) | Text alignment (`"left"`, `"center"`, `"right"`) |
+| `align` | (unset) | Alignment of the column and its heading (`"left"`, `"center"`, `"right"`). Unset: right when every non-empty value is a number, left otherwise. The first column names the row, so it stays left. `NUMERIC` values from PostgreSQL and MySQL (such as `AVG()` of an integer column) reach the page as text, so set `"right"` for them |
 | `bold` | `False` | Bold text |
 
 **`Threshold`** (a condition of `CellStyle`)
@@ -536,8 +536,8 @@ config = MonitorConfig(
 | `title` | (required) | Card heading |
 | `query` | (required) | SQL that returns one value (starts with `SELECT` or `WITH`) |
 | `unit` | `""` | Unit |
-| `target` | (unset) | Target. The card then shows it and changes colour by whether the value meets it |
-| `higher_is_better` | `True` | Whether higher values are better (`False`: lower is better) |
+| `target` | (unset) | Target. The card then says 「達成」 (met) or 「未達」 (not met) and shows the target, for example `未達 目標 0 品目以下` |
+| `higher_is_better` | `True` | Whether higher values are better (`False`: lower is better). The card writes 「以上」 (or more) after the target for `True` and 「以下」 (or less) for `False` |
 | `format` | `"{:.0f}"` | Number format (Python format string; `"{:.1f}"` shows one decimal) |
 | `link_view` | (unset) | View opened when the card is clicked |
 
@@ -563,7 +563,7 @@ config = MonitorConfig(
 | Key | Default | Description |
 |---|---|---|
 | `view` | (required) | View to show. A view without a `chart` works too and is shown as a table. A name that is not in `views` is skipped (`monitor-app check` reports it) |
-| `hidden` | `False` | `True` removes the card. The view stays reachable from the list of views on the home page and from the sidebar |
+| `hidden` | `False` | `True` removes the card. The view stays reachable from 「そのほかの画面」 (Other pages) on the home page and from the sidebar |
 | `as_table` | `False` | `True` shows a view that has a `chart` as a table |
 | `width` | `"normal"` | `"normal"` (one column), `"wide"` (two columns) or `"full"` (the whole row) |
 
@@ -1015,7 +1015,7 @@ It answers `200` when the database responds to `SELECT 1` and `503` (with
 
 | Path | Description |
 |---|---|
-| `/` | Home: alerts, KPI cards, dashboard with mini charts and the list of views |
+| `/` | Dashboard (home page): alerts, KPI cards, mini charts, links to the other pages and to the entry forms |
 | `/table/{view}` | Live table / chart page |
 | `/kiosk` | Andon wallboard (full screen, rotating). Without `kiosk=` it rotates all views every 15 seconds in the dark theme |
 | `/form/{table}` | Operator entry form, for every table. `TableDef.form` adds a link on the home page and customises the form |

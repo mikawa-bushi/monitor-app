@@ -27,6 +27,8 @@
 //       戻り値 { now(), stop(), start(), isRunning() }。now() は実行中なら直後にもう一度走る。
 //       opts.immediate === false なら初回も ms 後(既定はすぐ実行)。
 //       fn の Promise が終わらないと次は始まらないため、fn の通信は getJson(打ち切りあり)で行う。
+//   MonitorCore.make(tag, className, ...children)
+//       要素を作る。children の文字列は、HTML ではなく文字として入る。
 //   MonitorCore.icon(name)
 //       _icons.html の絵(<symbol id="i-名前">)を描く <svg class="icon">。飾りなので読み上げない。
 //   MonitorCore.checkRevision(response)
@@ -263,6 +265,13 @@
     return handle;
   }
 
+  function make(tag, className, ...children) {
+    var node = document.createElement(tag);
+    node.className = className;
+    node.append(...children);
+    return node;
+  }
+
   function icon(name) {
     var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     var use = document.createElementNS("http://www.w3.org/2000/svg", "use");
@@ -285,6 +294,7 @@
     TimeoutError: TimeoutError,
     REQUEST_TIMEOUT_MS: REQUEST_TIMEOUT_MS,
     poll: poll,
+    make: make,
     icon: icon,
     checkRevision: checkRevision,
   };

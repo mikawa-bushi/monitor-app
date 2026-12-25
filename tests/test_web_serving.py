@@ -107,10 +107,8 @@ PAGES = [
 
 
 def _urls(html: str) -> list[str]:
-    """HTML 中の href/src/action と、index.html の動的ローダー(s.src = "...")の URL。"""
-    attrs = re.findall(r'(?:href|src|action)="([^"]*)"', html)
-    loader = re.findall(r'\.src = "([^"]*)"', html)
-    return attrs + loader
+    """HTML 中の href/src/action の URL(同じページの中を指す "#..." は除く)。"""
+    return re.findall(r'(?:href|src|action)="(?!#)([^"]*)"', html)
 
 
 # ---------------------------------------------------------------------------
@@ -174,7 +172,8 @@ def test_login_form_posts_through_url_for(client):
 
 def test_csv_export_link_requests_a_bom(client):
     html = client.get("/table/items_view").text
-    assert 'href="/api/views/items_view/export?format=csv&amp;bom=1"' in html
+    link = 'href="/api/views/items_view/export?format=csv&amp;bom=1">CSV をダウンロード'
+    assert link in html
 
 
 def test_alert_banner_is_a_live_region(client):

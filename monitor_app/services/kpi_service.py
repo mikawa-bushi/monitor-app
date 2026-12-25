@@ -26,9 +26,9 @@ logger = logging.getLogger("monitor_app.kpi")
 CACHE_KEY = ("__kpis__",)
 
 
-def _all_succeeded(result: tuple[list[dict[str, Any]], bool]) -> bool:
+def _all_succeeded(cards: list[dict[str, Any]]) -> bool:
     """失敗した KPI を含む結果はキャッシュに残さない(次の呼び出しで評価し直す)。"""
-    return not result[1]
+    return not any(card["failed"] for card in cards)
 
 
 class KpiService:
@@ -42,10 +42,7 @@ class KpiService:
         self.db = db
         self.cache = cache
 
-    def _evaluate_card(
-        self, conn, key: str, card: KpiCard
-    ) -> tuple[dict[str, Any], bool]:
-        """1 枚を評価し、(結果, 失敗したか) を返す。"""
+    def _evaluate_card(self, conn, key: str, card: KpiCard) -> dict[str, Any]:
         value: float | None = None
         failed = False
         try:
@@ -70,8 +67,9 @@ class KpiService:
             "target": card.target,
             "higher_is_better": card.higher_is_better,
             "status": self._status(card, value),
+            "failed": failed,
             "link_view": card.link_view,
-        }, failed
+        }
 
     @staticmethod
     def _format(card: KpiCard, value: float | None) -> str:
@@ -91,13 +89,12 @@ class KpiService:
         meets = value >= card.target if card.higher_is_better else value <= card.target
         return "good" if meets else "bad"
 
-    def _compute(self) -> tuple[list[dict[str, Any]], bool]:
+    def _compute(self) -> list[dict[str, Any]]:
         with self.db.readonly() as conn:
-            results = [
+            return [
                 self._evaluate_card(conn, key, card)
                 for key, card in self.config.kpis.items()
             ]
-        return [r for r, _ in results], any(failed for _, failed in results)
 
     def evaluate_all(self) -> list[dict[str, Any]]:
         """全 KPI を 1 本の読み取り専用コネクションで評価する(#V4)。
@@ -107,11 +104,11 @@ class KpiService:
         失敗した KPI を含む結果は残さない(次の呼び出しで評価し直す)。
         """
         if self.cache is None:
-            return self._compute()[0]
+            return self._compute()
         time_relative = any(
             is_time_relative(c.query) for c in self.config.kpis.values()
         )
-        cards, _failed = self.cache.get_or_compute(
+        cards = self.cache.get_or_compute(
             CACHE_KEY,
             self._compute,
             time_relative=time_relative,

@@ -3,7 +3,7 @@
 
   テンプレートでは <svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>、
   JS では MonitorCore.icon("check") と書いて使う。色は周りの文字の色(currentColor)になる。
-  「!」やチェックの部分は塗らずに抜いてあり、どの色の背景に置いても読める。
+  「!」・チェック・× の部分は塗らずに抜いてあり、どの色の背景に置いても読める。
 #}
 <svg hidden>
     <symbol id="i-critical" viewBox="0 0 20 20">
@@ -17,5 +17,23 @@
     </symbol>
     <symbol id="i-check" viewBox="0 0 20 20">
         <path fill="currentColor" fill-rule="evenodd" d="M10 2.3a7.7 7.7 0 1 0 0 15.4 7.7 7.7 0 0 0 0-15.4zM6 10.9l3 3 5-5.5-1.4-1.2-3.6 3.9L7.4 9.5z"/>
+    </symbol>
+    <symbol id="i-cross" viewBox="0 0 20 20">
+        <path fill="currentColor" fill-rule="evenodd" d="M10 2.3a7.7 7.7 0 1 0 0 15.4 7.7 7.7 0 0 0 0-15.4zM7.1 5.7 10 8.6l2.9-2.9 1.4 1.4-2.9 2.9 2.9 2.9-1.4 1.4-2.9-2.9-2.9 2.9-1.4-1.4L8.6 10 5.7 7.1z"/>
+    </symbol>
+    <symbol id="i-dashboard" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="3" width="6" height="7" rx="1.5"/><rect x="11" y="3" width="6" height="4" rx="1.5"/><rect x="3" y="12" width="6" height="5" rx="1.5"/><rect x="11" y="9" width="6" height="8" rx="1.5"/>
+    </symbol>
+    <symbol id="i-screen" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="2.5" y="3.5" width="15" height="10" rx="1.8"/><path d="M7 17h6M10 13.5V17"/>
+    </symbol>
+    <symbol id="i-upload" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M10 13V3.5M6.5 7 10 3.5 13.5 7M3.5 12.5v2.2a1.8 1.8 0 0 0 1.8 1.8h9.4a1.8 1.8 0 0 0 1.8-1.8v-2.2"/>
+    </symbol>
+    <symbol id="i-settings" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3 6h8M15 6h2M3 14h2M9 14h8"/><circle cx="13" cy="6" r="2"/><circle cx="7" cy="14" r="2"/>
+    </symbol>
+    <symbol id="i-right" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="m8 5 5 5-5 5"/>
     </symbol>
 </svg>

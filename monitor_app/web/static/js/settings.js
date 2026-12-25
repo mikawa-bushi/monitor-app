@@ -885,7 +885,7 @@
     panel.appendChild(
       h("div", { className: "card settings-card" }, [
         h("h3", { text: "大型表示(Andon)" }),
-        checkInput(k, "enabled", "大型表示を設定する(トップページに大型表示へのリンクを出します)", fillKiosk),
+        checkInput(k, "enabled", "大型表示を設定する(しなければ、すべてのビューを 15 秒ごとに切り替えます)", fillKiosk),
         kioskBody,
       ])
     );

@@ -376,6 +376,11 @@ def _rows(tab: Tab) -> int:
     return tab.eval('document.querySelectorAll("#tbody tr").length')
 
 
+#: _icons.html に無い絵を指している <use>(名前を間違えると、何も出ずエラーにもならない)
+MISSING_ICONS_JS = """[...document.querySelectorAll("use")]
+    .map((use) => use.getAttribute("href")).filter((id) => !document.querySelector(id))"""
+
+
 # ---------------------------------------------------------------------------
 # テスト
 # ---------------------------------------------------------------------------
@@ -406,6 +411,21 @@ def test_text_is_readable_in_both_themes(server, tab, page, theme):
     assert result["checked"] > 0
     assert result["failing"] == [], result["failing"]
     assert tab.errors() == []
+
+
+def test_theme_button_says_what_pressing_it_does(server, tab):
+    state = """(() => { const button = document.getElementById("theme-toggle");
+        return [document.documentElement.dataset.theme, button.title,
+                button.getAttribute("aria-label")]; })()"""
+    to_dark, to_light = "画面を暗い色にする", "画面を明るい色にする"
+    tab.goto(_url(server, "/"))
+    tab.eval('localStorage.setItem("monitor-theme", "light"); 1')
+    tab.goto(_url(server, "/"))
+    assert tab.eval(state) == ["light", to_dark, to_dark]
+    tab.eval('document.getElementById("theme-toggle").click(); 1')
+    assert tab.eval(state) == ["dark", to_light, to_light]
+    tab.goto(_url(server, "/table/users_view"))  # 次の画面でも、いまの色に合った名前
+    assert tab.eval(state) == ["dark", to_light, to_light]
 
 
 def test_assets_and_api_calls_stay_under_the_root_path(server, tab):
@@ -449,6 +469,7 @@ def test_table_page_streams_updates_over_sse(server, tab):
         'document.getElementById("alert-banner").getAttribute("aria-live")'
     )
     assert banner == "polite"  # warning は polite(critical なら role=alert)
+    assert tab.eval('document.getElementById("status").innerText') == "自動更新中"
 
 
 def test_hidden_tab_closes_the_stream_and_refreshes_when_visible(server, tab):
@@ -468,11 +489,10 @@ def test_hidden_tab_closes_the_stream_and_refreshes_when_visible(server, tab):
 
 def test_chart_view_renders_the_collapsed_table_lazily(server, tab):
     tab.goto(_url(server, "/table/products_view"))
-    tab.wait_for('/全 \\d+ 行/.test(document.getElementById("row-count").textContent)')
+    summary = 'document.querySelector("summary").innerText'
+    tab.wait_for(f"/^表で見る\\(全 \\d+ 行\\)$/.test({summary})")
     assert _rows(tab) == 0  # 閉じている間は描かない
-    count = int(
-        tab.eval('document.getElementById("row-count").textContent.match(/\\d+/)[0]')
-    )
+    count = int(tab.eval(f"{summary}.match(/\\d+/)[0]"))
     tab.eval('document.querySelector("details").open = true; 1')
     tab.wait_for(f'document.querySelectorAll("#tbody tr").length === {count}')
 
@@ -503,11 +523,75 @@ def test_polling_fallback_skips_unchanged_responses(server, tab):
 def test_dashboard_renders_kpis_status_and_charts(server, tab):
     tab.goto(_url(server, "/"))
     tab.wait_for('document.querySelectorAll("#kpi-grid .kpi-card").length === 2')
-    tab.wait_for('document.querySelector("#status-bar .sb-dot") !== null')
+    tab.wait_for('document.getElementById("status-bar").innerText !== "読み込み中"')
     tab.wait_for('!!Chart.getChart(document.querySelector("#dashboard-grid canvas"))')
     href = tab.eval('document.querySelector("#kpi-grid a").getAttribute("href")')
     assert href.startswith(ROOT + "/table/")
+    # 押すと画面が開くカード(KPI 2 枚とグラフ 1 枚)には「›」が付く
+    arrows = "document.querySelectorAll(\"main a use[href='#i-right']\").length"
+    assert tab.eval(arrows) == 3
     assert tab.errors() == []
+
+
+def test_dashboard_shows_alerts_first_then_numbers_charts_and_links(server, tab):
+    tab.goto(_url(server, "/"))
+    tab.wait_for(
+        'document.querySelector("#alert-banner .alert-item") !== null'
+        ' && document.querySelector("#kpi-grid .kpi-card") !== null'
+    )
+    parts = tab.eval("""[...document.querySelectorAll(
+        "main h1, #alert-banner, #kpi-grid, #dashboard-grid, main h2")]
+        .map((el) => [el.id || el.innerText, el.getBoundingClientRect().top])
+        .sort((a, b) => a[1] - b[1]).map(([name]) => name)""")
+    assert parts == [
+        "ダッシュボード",
+        "alert-banner",
+        "kpi-grid",
+        "dashboard-grid",
+        "そのほかの画面",
+        "データ入力",
+    ]
+    assert tab.eval(MISSING_ICONS_JS) == []
+
+
+#: 数字のカードの言葉: 目標に届いた・届かない・目標が無い・値が無い
+KPIS = {
+    "met": {"title": "保管率", "query": "SELECT 80", "unit": "%", "target": 75},
+    "missed": {
+        "title": "安全在庫割れ",
+        "query": "SELECT 1",
+        "unit": "品目",
+        "target": 0,
+        "higher_is_better": False,
+        "link_view": "orders_summary",
+    },
+    "plain": {"title": "本日の出荷", "query": "SELECT 5754", "unit": "個"},
+    "empty": {"title": "歩留まり", "query": "SELECT NULL", "unit": "%", "target": 95},
+}
+
+
+@pytest.mark.parametrize("page", ["/", "/kiosk"])
+def test_kpi_cards_say_in_words_whether_the_target_is_met(server, tab, page):
+    try:
+        others = dict.fromkeys(_settings(server)["settings"]["kpis"])  # null で消す
+        _save(server, kpis=others | KPIS)
+        tab.goto(_url(server, page))
+        tab.wait_for('document.querySelectorAll(".kpi-card").length === 4')
+        cards = tab.eval("""[...document.querySelectorAll(".kpi-card")].map((card) =>
+            [...card.children].map((line) => line.textContent))""")
+        assert cards == [
+            ["保管率", "80%", "達成 目標 75%以上"],
+            ["安全在庫割れ", "1品目", "未達 目標 0 品目以下"],
+            ["本日の出荷", "5754個"],
+            ["歩留まり", "—", "データがありません"],
+        ]
+        colors = tab.eval("""[...document.querySelectorAll(".kpi-value")].map((value) =>
+            getComputedStyle(value).color)""")
+        assert colors[1] != colors[0] == colors[2]  # 目標に届かない値だけが赤い
+        assert tab.eval(MISSING_ICONS_JS) == []
+        assert tab.errors() == []
+    finally:
+        _reset_settings(server)
 
 
 def test_kiosk_rotates_through_the_views(server, tab):
@@ -553,6 +637,28 @@ def test_kiosk_uses_the_full_screen_width(server, tab):
     width = tab.eval('document.getElementById("kiosk").getBoundingClientRect().width')
     assert width == 1440
     assert tab.errors() == []
+
+
+def test_number_columns_are_right_aligned_with_their_headers(server, tab):
+    """id は先頭の列、user は文字の列、amount は数の列(config.py では align="center")。"""
+
+    def aligns():
+        tab.goto(_url(server, "/table/orders_summary"))
+        tab.wait_for('document.querySelectorAll("#tbody tr").length > 0')
+        return tab.eval("""Object.fromEntries(
+            [...document.querySelectorAll("#thead-row th")].map((th, i) => [th.textContent,
+              [th, ...document.querySelectorAll(`#tbody td:nth-child(${i + 1})`)]
+                .map((cell) => getComputedStyle(cell).textAlign)]))""")
+
+    assert set(aligns()["amount"]) == {"center"}
+    try:
+        no_align = {"styles": {"amount": {"align": None}}}
+        _save(server, views={"orders_summary": no_align})
+        found = aligns()
+        assert set(found["amount"]) == {"right"}
+        assert "right" not in found["user"] + found["id"]
+    finally:
+        _reset_settings(server)
 
 
 #: 1440x900 の画面で 1 画面に見えるテーブルの行数の下限。現場の人はテーブルを
@@ -609,9 +715,8 @@ def test_form_submit_inserts_a_row(server, tab):
 
 def test_form_for_a_text_key_table_adds_a_row_with_that_key(server, tab):
     tab.goto(_url(server, "/form/locations"))
-    assert tab.eval('document.querySelector("label[for=f-code]").textContent') == (
-        "棚番"
-    )
+    labels = tab.eval('[...document.querySelectorAll("label")].map(l => l.innerText)')
+    assert labels == ["棚番 必須", "zone"]
     assert tab.eval('document.getElementById("f-code").required') is True
     tab.eval("""(() => { document.getElementById("f-code").value = "A-01-03";
            document.getElementById("f-zone").value = "冷蔵";
@@ -713,10 +818,10 @@ def test_polling_redraws_after_a_failed_render(server, tab):
             Object.defineProperty(window, "MonitorTable", { configurable: true,
               get() { return table; },
               set(value) {
-                const renderBody = value.renderBody;
-                value.renderBody = function () {
+                const render = value.render;
+                value.render = function () {
                   if (window.__failures > 0) { window.__failures -= 1; throw new Error("boom"); }
-                  return renderBody.apply(this, arguments);
+                  return render.apply(this, arguments);
                 };
                 table = value;
               } });

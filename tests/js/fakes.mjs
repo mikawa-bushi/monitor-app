@@ -81,7 +81,8 @@ export class FakeElement {
   }
   append(...nodes) {
     for (const node of nodes) {
-      this.childNodes.push(node instanceof FakeElement ? node : { textContent: String(node) });
+      if (node.tagName === "#fragment") this.append(...node.children);
+      else this.childNodes.push(node instanceof FakeElement ? node : { textContent: String(node) });
     }
   }
   appendChild(node) {
@@ -138,6 +139,7 @@ export function fakeDocument(ids = {}) {
     body: new FakeElement("body"),
     createElement: (tag) => new FakeElement(tag),
     createElementNS: (ns, tag) => new FakeElement(tag),
+    createDocumentFragment: () => new FakeElement("#fragment"),
     getElementById: (id) => ids[id] || null,
     querySelector: () => null,
   };
