@@ -12,9 +12,9 @@ import warnings
 from pathlib import Path
 
 import pytest
+from cli_runner import CliRunner
 from contract import helpers, snapshot
 from pydantic import ValidationError
-from typer.testing import CliRunner
 
 from monitor_app import (
     CellStyle,

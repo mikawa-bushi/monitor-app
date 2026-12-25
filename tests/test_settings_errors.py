@@ -10,9 +10,9 @@ from __future__ import annotations
 import logging
 
 import pytest
+from cli_runner import CliRunner
 from contract import helpers
 from pydantic import BaseModel, ValidationError
-from typer.testing import CliRunner
 
 from monitor_app import main as main_mod
 from monitor_app.cli import app as cli_app

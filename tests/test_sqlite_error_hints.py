@@ -14,9 +14,9 @@ import stat
 from pathlib import Path
 
 import pytest
+from cli_runner import CliRunner
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
-from typer.testing import CliRunner
 
 from monitor_app.cli import app
 from monitor_app.cli._errors import _db_hint, explain_error

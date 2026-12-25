@@ -10,9 +10,9 @@ from __future__ import annotations
 import logging
 
 import pytest
+from cli_runner import CliRunner
 from contract import helpers
 from sqlalchemy import event, text
-from typer.testing import CliRunner
 
 import monitor_app.services.importer as importer_mod
 from monitor_app import MonitorConfig, TableDef

@@ -19,8 +19,8 @@ import sys
 from pathlib import Path
 
 import pytest
+from cli_runner import CliRunner
 from sqlalchemy.exc import IntegrityError, OperationalError
-from typer.testing import CliRunner
 
 import monitor_app.cli
 from monitor_app import __version__

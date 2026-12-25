@@ -8,8 +8,8 @@ tests/server_db/test_migrate_sequence_repair_server.py)。
 from __future__ import annotations
 
 import pytest
+from cli_runner import CliRunner
 from contract import helpers
-from typer.testing import CliRunner
 
 from monitor_app.cli import app
 from monitor_app.db.registry import TableRegistry

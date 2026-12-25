@@ -66,7 +66,7 @@ def run_cli(
 
 def start_project(parent: Path, name: str = "proj") -> Path:
     """``startproject`` で雛形を作る(インプロセス。CliRunner は出力を UTF-8 で扱う)。"""
-    from typer.testing import CliRunner
+    from cli_runner import CliRunner
 
     from monitor_app.cli import app
 

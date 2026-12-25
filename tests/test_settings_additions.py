@@ -7,8 +7,8 @@ import sqlite3
 from contextlib import closing
 
 import pytest
+from cli_runner import CliRunner
 from pydantic import ValidationError
-from typer.testing import CliRunner
 
 from monitor_app import MonitorConfig, Retention, TableDef, ViewDef
 from monitor_app.cli import app

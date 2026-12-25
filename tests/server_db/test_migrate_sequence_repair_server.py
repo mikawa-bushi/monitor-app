@@ -6,8 +6,8 @@
 from __future__ import annotations
 
 import pytest
+from cli_runner import CliRunner
 from sqlalchemy import create_engine, text
-from typer.testing import CliRunner
 
 from monitor_app import MonitorConfig, TableDef
 from monitor_app.cli import app

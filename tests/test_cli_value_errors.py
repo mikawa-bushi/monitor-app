@@ -16,10 +16,10 @@ from __future__ import annotations
 import logging
 
 import pytest
+from cli_runner import CliRunner
 from contract import helpers
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
-from typer.testing import CliRunner
 
 from monitor_app import main as main_mod
 from monitor_app.cli import app

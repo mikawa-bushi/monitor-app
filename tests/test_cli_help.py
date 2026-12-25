@@ -11,8 +11,8 @@ import re
 
 import pytest
 import typer.main
+from cli_runner import CliRunner
 from contract import helpers
-from typer.testing import CliRunner
 
 from monitor_app.cli import app
 

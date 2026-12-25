@@ -11,7 +11,7 @@ from __future__ import annotations
 import os
 
 import pytest
-from typer.testing import CliRunner
+from cli_runner import CliRunner
 
 from monitor_app.cli import app
 from monitor_app.security import host_policy

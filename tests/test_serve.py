@@ -18,10 +18,10 @@ from pathlib import Path
 from urllib.parse import quote
 
 import pytest
+from cli_runner import CliRunner
 from contract import helpers
 from fastapi.testclient import TestClient
 from sqlalchemy.engine import make_url
-from typer.testing import CliRunner
 
 from monitor_app.cli import app as cli_app
 from monitor_app.cli import server, zero
