@@ -84,6 +84,13 @@ class AppSettings(BaseModel):
         for name in values:
             if name.startswith("_"):
                 raise TypeError(f"AppSettings に {name} という引数はありません")
+        # 継承したクラスに書いた env_file(pydantic-settings の設定)など
+        unused = self.model_config.keys() - ConfigDict.__annotations__.keys()
+        if unused:
+            raise TypeError(
+                f"AppSettings の model_config に {', '.join(sorted(unused))} は使えません。"
+                ".env の場所は、引数の _env_file で渡します"
+            )
         if _env_file is None:
             _env_file = ()
         elif isinstance(_env_file, (str, os.PathLike)):

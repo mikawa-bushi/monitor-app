@@ -12,6 +12,7 @@ import threading
 
 import pytest
 from contract import helpers
+from pydantic import ConfigDict
 
 from monitor_app.settings.envfile import read_env_file
 from monitor_app.settings.runtime import AppSettings
@@ -127,3 +128,28 @@ def test_options_of_pydantic_settings_are_refused():
     """黙って無視すると、``_secrets_dir`` から読むはずの API キーが無いまま動く。"""
     with pytest.raises(TypeError, match="_secrets_dir"):
         AppSettings(_secrets_dir="/run/secrets")
+
+
+@pytest.mark.parametrize("option", ["env_file", "env_prefix", "secrets_dir"])
+def test_an_option_of_pydantic_settings_in_the_model_config_is_an_error(
+    option, monkeypatch
+):
+    """これも、黙って無視すると API キーが無いまま動く。"""
+
+    class Settings(AppSettings):
+        model_config = ConfigDict(**{option: "x"})
+
+    with pytest.raises(TypeError, match=option):
+        Settings()
+    assert AppSettings().api_key is None  # 継承元は変わらない
+    monkeypatch.setitem(AppSettings.model_config, option, "x")
+    with pytest.raises(TypeError, match=option):
+        AppSettings()
+
+
+def test_a_subclass_keeps_the_options_of_pydantic():
+    class Settings(AppSettings):
+        model_config = ConfigDict(frozen=True)
+        line: str = "A"
+
+    assert Settings(line="B").line == "B"
