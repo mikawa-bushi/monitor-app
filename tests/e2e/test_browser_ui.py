@@ -1028,6 +1028,27 @@ def test_dashboard_says_no_alerts_only_while_it_can_tell(server, tab):
         _reset_settings(server)
 
 
+def test_page_of_a_view_that_cannot_be_read_still_shows_the_alerts(charts, tab):
+    """この表のデータが来なくても、ほかの画面の重大なアラートと、確認できないことを知らせる。"""
+    unread = {"view": "broken", "column": "a", "op": ">", "value": 0}
+    usage = {**unread, "view": "usage", "level": "critical", "message": "使い過ぎ"}
+
+    def alerts() -> list[dict]:
+        return json.loads(_request(charts, "GET", ROOT + "/api/alerts")[1])["alerts"]
+
+    try:
+        _save(charts, alerts=[unread, usage])
+        deadline = time.monotonic() + 10
+        while len(alerts()) < 2 and time.monotonic() < deadline:
+            time.sleep(0.1)
+        tab.goto(_url(charts, "/table/broken"))
+        tab.wait_for('document.querySelectorAll("#alert-banner .alert-item").length')
+        text = tab.eval('document.getElementById("alert-banner").innerText')
+        assert "使い過ぎ" in text and "確認できないアラートがあります" in text
+    finally:
+        _reset_settings(charts)
+
+
 def test_dashboard_and_table_follow_the_alert_display(server, tab):
     """まとめる設定では 1 行に、出さない設定では「出していない」ことだけを書いた 1 行にする。"""
     banner = 'document.getElementById("alert-banner").innerText'

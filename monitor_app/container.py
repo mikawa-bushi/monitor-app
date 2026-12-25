@@ -127,7 +127,7 @@ class Services:
             (t for t in self.background_tasks if isinstance(t, AlertScheduler)), None
         )
         if scheduler is not None:
-            scheduler.set_interval(alert_interval(config))
+            scheduler.reconfigure(alert_interval(config))
         elif config.alerts:
             scheduler = AlertScheduler(
                 self.alert_engine, self.view_service, alert_interval(config)

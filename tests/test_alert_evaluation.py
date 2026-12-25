@@ -8,14 +8,18 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
+import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import event
 
 from monitor_app import AlertDisplay, AlertRule, MonitorConfig, TableDef, ViewDef
 from monitor_app.api.routers.views import _sse_event_stream
 from monitor_app.main import create_app
+from monitor_app.services import alert_scheduler
 from monitor_app.services.alert_scheduler import AlertScheduler
 from monitor_app.services.alert_service import AlertEngine
 from monitor_app.services.notifiers.base import ConsoleNotifier
@@ -52,6 +56,15 @@ def notified(monkeypatch) -> list[tuple[str, str]]:
         lambda self, subject, body, level: sent.append((subject, level)),
     )
     return sent
+
+
+def _eventually(check, timeout: float = 5.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while not check():
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.01)
+    return True
 
 
 @pytest.fixture
@@ -382,6 +395,150 @@ def test_rules_that_cannot_be_checked_are_reported_as_a_warning(tmp_path, notifi
     assert alerts("ALTER TABLE late RENAME TO gone") == [fired, unchecked]
     assert alerts("ALTER TABLE gone RENAME TO late; UPDATE late SET temp = 20") == []
     assert [level for _, level in notified] == ["critical", "info"]
+
+
+def test_a_rule_whose_column_is_gone_is_reported_and_keeps_its_alert(
+    tmp_path, notified
+):
+    """列の名前を変えただけで、出ていたアラートが「解消」したことにしない。"""
+    config = _config()
+    [rule] = config.alerts
+    config.views["v"] = ViewDef(query="SELECT * FROM t", labels={"temp": "温度"})
+    config.alerts.append(rule.model_copy(update={"op": "<", "value": 0}))
+    path = tmp_path / "app.db"
+    app = create_app(
+        config, AppSettings(_env_file=None, database_url=f"sqlite:///{path}")
+    )
+    scheduler = AlertScheduler(app.state.alert_engine, app.state.view_service, 1.0)
+
+    def alerts(sql: str) -> list[tuple]:
+        with sqlite3.connect(path) as db:
+            db.executescript(sql)
+        scheduler.run_once()
+        body = TestClient(app).get("/api/alerts").json()
+        return [(a["level"], a["message"], a["count"]) for a in body["alerts"]]
+
+    fired = ("critical", "温度が 80 より大きい行があります", 1)
+    unchecked = (
+        "warning",
+        "「温度」という列がないため、確認できないアラートがあります",
+        2,
+    )
+    assert alerts("INSERT INTO t VALUES (1, 95)") == [fired]
+    assert alerts("ALTER TABLE t RENAME COLUMN temp TO temperature") == [
+        fired,
+        unchecked,
+    ]
+    assert alerts("ALTER TABLE t RENAME COLUMN temperature TO temp") == [fired]
+    assert [level for _, level in notified] == ["critical"]
+
+    # 行が 1 つも無くなれば、当てはまる行も無い
+    alerts("ALTER TABLE t RENAME COLUMN temp TO temperature")
+    assert alerts("DELETE FROM t") == []
+    assert [level for _, level in notified] == ["critical", "info"]
+    assert alerts("INSERT INTO t VALUES (2, 95)") == [unchecked]
+
+    # SQL とルールの列を一緒に変えたとき、変える前のデータを見て「列がない」と言わない
+    config = config.model_copy(deep=True)
+    config.views["v"] = ViewDef(query="SELECT temperature AS celsius FROM t")
+    for rule in config.alerts:
+        rule.column = "celsius"
+    app.state.services.apply_config(config)
+    assert TestClient(app).get("/api/alerts").json()["alerts"] == []
+
+
+@pytest.fixture
+def locked(tmp_path, monkeypatch):
+    """SQL の終わらないビュー ``locked`` にも、``v`` と同じルールがあるアプリ。
+
+    ``locks`` は、その SQL が実行した順に 1 つずつ待つ鍵。1 つ目は、開くと失敗する。
+    """
+    monkeypatch.setattr(alert_scheduler, "PATIENCE", 0.3)
+    monkeypatch.setattr(alert_scheduler, "LIMIT", 0.3)
+    config = _config()
+    [rule] = config.alerts
+    config.views["locked"] = ViewDef(query="SELECT wait_for_lock() AS temp")
+    config.alerts.insert(0, rule.model_copy(update={"view": "locked"}))
+    settings = AppSettings(
+        _env_file=None,
+        database_url=f"sqlite:///{tmp_path / 'app.db'}",
+        view_cache_ttl_ms=0,
+    )
+    app = create_app(config, settings)
+    locks = [threading.Event(), threading.Event()]
+    waiting: list[threading.Thread] = []
+
+    def wait_for_lock() -> int:
+        waiting.append(threading.current_thread())
+        lock = locks[len(waiting) - 1]
+        lock.wait(10)
+        if lock is locks[0]:
+            raise RuntimeError("DB との通信が切れた")
+        return 95
+
+    engine = app.state.view_service.db.engine
+    event.listen(
+        engine,
+        "connect",
+        lambda conn, _: conn.create_function("wait_for_lock", 0, wait_for_lock),
+    )
+    engine.dispose()
+    client = TestClient(app)
+    client.post("/api/ingest/t", json=[{"id": 1, "temp": 95}])
+
+    def alerts() -> list[tuple]:
+        body = client.get("/api/alerts").json()
+        return [(a["level"], a["view"]) for a in body["alerts"]]
+
+    [scheduler] = app.state.services.background_tasks
+    yield SimpleNamespace(
+        services=app.state.services,
+        check=scheduler.run_once,
+        alerts=alerts,
+        locks=locks,
+        waiting=waiting,
+    )
+    for lock in locks:
+        lock.set()
+
+
+def test_a_view_that_never_answers_does_not_stop_the_other_checks(locked):
+    """表のロックなどで SQL が終わらないビューがあっても、ほかのアラートを見逃さない。"""
+    locked.check()
+    assert _eventually(lambda: locked.alerts() == [("critical", "v")])
+    for _ in range(4):
+        locked.check()
+    assert locked.alerts() == [("critical", "v"), ("warning", "locked")]
+    # 終わらない確認を増やし続けない(DB への接続を使い切ってしまう)
+    assert _eventually(lambda: len(locked.waiting) == 2)
+
+    # 後から始めた確認が終われば、あきらめた確認が失敗しても、その結果のまま
+    for lock, check in zip(reversed(locked.locks), reversed(locked.waiting)):
+        lock.set()
+        check.join()
+        assert locked.alerts() == [("critical", "v"), ("critical", "locked")]
+    assert len(locked.waiting) == 2
+
+
+def test_a_corrected_sql_is_checked_without_waiting_for_the_old_one(locked):
+    """終わらない SQL を画面で直したら、前の SQL が終わっていなくても確かめる。"""
+    for _ in range(3):
+        locked.check()
+    config = locked.services.config.model_copy(deep=True)
+    config.views["locked"] = ViewDef(query="SELECT 95 AS temp")
+    locked.services.apply_config(config)
+    locked.check()
+    assert _eventually(lambda: ("critical", "locked") in locked.alerts())
+
+
+def test_alerts_are_checked_as_soon_as_the_server_starts():
+    """最初の確認を待つ間、「アラートはありません」と出さない。"""
+    config = _config()
+    config.refresh_interval_ms = 3_600_000
+    app = create_app(config, _settings())
+    TestClient(app).post("/api/ingest/t", json=[{"id": 1, "temp": 95}])
+    with TestClient(app) as client:
+        assert _eventually(lambda: client.get("/api/alerts").json()["alerts"])
 
 
 def test_scheduler_falls_back_for_duck_typed_engines():

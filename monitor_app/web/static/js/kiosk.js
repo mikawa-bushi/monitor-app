@@ -46,6 +46,7 @@
   const progressEl = document.getElementById("kiosk-progress-fill");
 
   const alertUi = window.MonitorAlerts.create(bannerEl, { links: false, display: display });
+  let alertFeed = null; // アラートの受け取り口(MonitorAlerts.watch)
   document.body.classList.toggle("alert-steady", !display.blink); // 点滅させず、点いたままにする
 
   let current = 0;
@@ -92,7 +93,7 @@
     const level = ["critical", "warning"].find(function (l) {
       return alerts.some(function (a) { return a.level === l; });
     }) || "ok";
-    lightEl.className = "status-light " + level;
+    lightEl.className = "status-light " + (failing.has(current) ? "stale" : level);
     // アンドン動作: critical 中は画面全体を点滅枠で強調
     document.body.classList.toggle("alert-critical", level === "critical");
   }
@@ -155,7 +156,10 @@
     const view = views[index];
     if (!view) return true;
     try {
-      const payload = await Core.getJson("/api/views/" + encodeURIComponent(view.name), viewTracker);
+      // 応答の返らないビューは、番のうちにあきらめる(待ち続けると、次のビューの番が来ない)
+      const payload = await Core.getJson("/api/views/" + encodeURIComponent(view.name), viewTracker, {
+        timeout: ring.length > 1 ? 0.9 * rotateMs : undefined,
+      });
       if (index !== current) {
         // 取得中に別のビューへ切り替わった: この結果は描かない(新しいビューの取得が続く)
         viewTracker.reset();
@@ -182,18 +186,21 @@
     } else {
       MonitorTable.render(theadRow, tbody, payload);
     }
-    const alerts = payload.alerts || [];
-    alertUi.update(alerts);
-    fitTable();
-    setLight(alerts);
+    failing.delete(index);
     staleEl.hidden = true;
     markDot();
+    alertFeed.receive(payload.alerts || []);
+    fitTable();
+  }
+
+  function showAlerts(alerts) {
+    alertUi.update(alerts);
+    setLight(alerts);
     critical = allViews.filter(function (i) {
       return alerts.some(function (a) {
         return a.level === "critical" && a.view === views[i].name;
       });
     });
-    failing.delete(index);
     follow();
   }
 
@@ -222,7 +229,7 @@
     ring = next;
     // 移らないときは時計を戻さない(ほかのアラートが出入りするたびに番が延びないように)
     if (changed && !ring.includes(current)) {
-      show(ring[0]);
+      show(ring.find(function (i) { return !failing.has(i); }) ?? ring[0]);
       restartRotation();
     } else {
       updateProgress();
@@ -271,6 +278,7 @@
   tickClock();
   setInterval(tickClock, 1000);
   new ResizeObserver(fitTable).observe(mainEl); // 数字のカードが後から出たときなど
+  alertFeed = window.MonitorAlerts.watch(showAlerts, Math.max(refreshMs, 15000));
   refresher = Core.poll(loadCurrent, refreshMs); // 現在ビューのデータ更新
   restartRotation(); // ビュー切替
   // 誰かが表を動かしている間は、切り替えたり先頭へ戻したりしない

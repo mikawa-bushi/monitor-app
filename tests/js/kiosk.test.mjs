@@ -7,7 +7,7 @@ import { FakeElement, fakeClock, fakeDocument, flush, run } from "./fakes.mjs";
 
 // 10 秒ごとに切り替え、1 秒ごとに取得する大型表示を開く。wall.alerts を書き換えると、
 // 次の取得からその内容が届く(実際の API と同じく、どのビューの応答にも全部のアラートが入る)。
-// wall.broken に入れた名前のビューは、取得に失敗する
+// wall.broken に入れた名前のビューは取得に失敗し、wall.hanging に入れたビューは応答を返さない
 async function openWall({ names = ["a", "b", "c", "d"], alerts = [], display = {} } = {}) {
   const ids = {};
   for (const id of [
@@ -40,6 +40,7 @@ async function openWall({ names = ["a", "b", "c", "d"], alerts = [], display = {
   const wall = {
     alerts,
     broken: [],
+    hanging: [],
     clock,
     title: () => ids["kiosk-title"].textContent,
     bar: () => ids["kiosk-progress-fill"].style.width,
@@ -47,6 +48,7 @@ async function openWall({ names = ["a", "b", "c", "d"], alerts = [], display = {
     barLeft: () => parseFloat(ids["kiosk-progress-fill"].style.transition.split(" ")[1]) / 1000,
     light: () => ids["status-light"].className,
     stale: () => !ids["kiosk-stale"].hidden,
+    banner: () => ids["alert-banner"].textContent,
     press: (name) => ids["kiosk-dots"].children[names.indexOf(name)].click(),
     area: ids["kiosk-main"],
     // seconds 秒のあいだに映したビュー(同じビューが続く間は 1 つに数える)
@@ -66,10 +68,13 @@ async function openWall({ names = ["a", "b", "c", "d"], alerts = [], display = {
     ResizeObserver: class { observe() {} },
     fetch: async (url) => {
       const name = url.split("/").pop();
+      if (wall.hanging.includes(name)) return new Promise(() => {});
+      const body = { title: name, alerts: wall.alerts };
       return {
         ok: !wall.broken.includes(name),
         headers: { get: () => null },
-        text: async () => JSON.stringify({ title: name, alerts: wall.alerts }),
+        text: async () => JSON.stringify(body),
+        json: async () => body,
       };
     },
     performance: { now: clock.now },
@@ -122,9 +127,42 @@ test("ほかの重大なアラートが出たり消えたりしても、映す�
   assert.match(shown.join(" "), /b.*c.*b.*c.*b/);
 });
 
+test("応答の返らないビューは番のうちにあきらめ、ほかのビューを順に映す", async () => {
+  const wall = await openWall({ names: ["a", "b", "c"] });
+  wall.hanging = ["b"];
+  // 60 秒待つと、あきらめたときがいつも b の番になり、c が映ることはない
+  assert.equal(await wall.watch(75), "a c a c a");
+});
+
+test("映すビューのデータが来ない間も、ほかの画面の重大なアラートを出す", async () => {
+  for (const [how, lights] of [["hanging", ["ok", "critical"]], ["broken", ["stale"]]]) {
+    const wall = await openWall({ names: ["a"] });
+    wall[how] = ["a"];
+    await wall.clock.advance(5000);
+    wall.alerts = [alert("critical", "x")];
+    const seen = new Set();
+    for (let i = 0; i < 15; i++) {
+      await wall.clock.advance(1000);
+      seen.add(wall.light().replace("status-light ", ""));
+    }
+    assert.match(wall.banner(), /重大/);
+    assert.deepEqual([...seen], lights); // データが古い間のランプは、灰色のまま
+  }
+});
+
+test("重大なアラートのビューが 2 つなら、取得できると分かっている方へ移る", async () => {
+  const wall = await openWall({ names: ["a", "b", "c", "d"] });
+  wall.broken = ["b"];
+  assert.equal(await wall.watch(25), "a c"); // b の番には、前の画面(a)が残る
+  wall.alerts = [alert("critical", "b"), alert("critical", "d")];
+  await wall.clock.advance(1000);
+  assert.equal(wall.title(), "d");
+});
+
 test("重大なアラートの画面を取得できない間は、そこに留まらず、いつもどおり切り替える", async () => {
   const wall = await openWall({ alerts: [alert("critical", "c")] });
-  assert.equal(await wall.watch(15), "a c");
+  await wall.clock.advance(1000);
+  assert.equal(await wall.watch(15), "c");
   wall.broken = ["c"];
   assert.equal(await wall.watch(50), "c d a b d"); // c の番には、前の画面(b)が残る
   wall.broken = [];
@@ -172,7 +210,8 @@ test("重大なアラートのビューがこの画面に無ければ、いつ�
 
 test("重大なアラートが収まったら、いつもの切り替えに戻る", async () => {
   const wall = await openWall({ alerts: [alert("critical", "c")] });
-  assert.equal(await wall.watch(15), "a c");
+  await wall.clock.advance(1000);
+  assert.equal(await wall.watch(15), "c");
   wall.alerts = [];
   assert.equal(await wall.watch(30), "c d a b");
 });

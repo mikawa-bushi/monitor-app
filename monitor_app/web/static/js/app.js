@@ -28,8 +28,8 @@
 //     最新のデータで描く。
 // 接続数の節約(CRIT-09): タブが非表示のまま一定時間たつと SSE を閉じ、表示に戻ったら
 //   開き直す(最初のイベントで最新に戻る)。ブラウザの同一ホスト 6 接続の上限を
-//   バックグラウンドのタブが使い切らないようにする。非表示の間もアラートの通知だけは
-//   短い取得(/api/alerts)で続ける。
+//   バックグラウンドのタブが使い切らないようにする。
+//   非表示の間も、アラートの通知だけは短い取得(/api/alerts)で続ける。
 
 (function () {
   "use strict";
@@ -43,8 +43,6 @@
 
   // 非表示になってから SSE を閉じるまでの猶予(タブを一瞬切り替えただけでは切らない)
   const HIDDEN_GRACE_MS = 5000;
-  // 非表示中にアラートだけを確認する間隔
-  const BACKGROUND_ALERT_MS = Math.max(interval, 15000);
 
   const titleEl = document.getElementById("view-title");
   const theadRow = document.getElementById("thead-row");
@@ -56,15 +54,12 @@
   // chart 付きビューではテーブルが <details> の中にある(閉じている間は描かない)
   const collapseEl = tbody ? tbody.closest("details") : null;
 
-  // アラート表示(alerts-ui.js)。要素が無い場合も動くようにフォールバック。
-  const alertUi =
-    bannerEl && window.MonitorAlerts
-      ? window.MonitorAlerts.create(bannerEl, {
-          view: viewName,
-          display: JSON.parse(root.dataset.alertDisplay),
-        })
-      : { update: function () {} };
-  if (window.MonitorAlerts) window.MonitorAlerts.requestPermission();
+  const alertUi = window.MonitorAlerts.create(bannerEl, {
+    view: viewName,
+    display: JSON.parse(root.dataset.alertDisplay),
+  });
+  const alertFeed = window.MonitorAlerts.watch(alertUi.update, Math.max(interval, 15000));
+  window.MonitorAlerts.requestPermission();
 
   // グラフ表示(chart-view.js)。chart-config がある場合のみ。
   let chart = { update: function () {}, fail: function () {} };
@@ -79,13 +74,11 @@
   let transport = mode === "sse" && "EventSource" in window ? "sse" : "polling";
   let source = null; // EventSource
   let poller = null; // MonitorCore.poll のハンドル(ポーリング時)
-  let alertPoller = null; // 非表示中のアラート確認
   let hideTimer = null;
   // SSE の連続再接続失敗カウント。これを超えて初めてポーリングへ降格する(#U2)。
   let sseErrors = 0;
   const MAX_SSE_ERRORS = 6;
   const viewTracker = Core.tracker();
-  const alertTracker = Core.tracker();
 
   function setStatus(state, text) {
     statusEl.className = "status" + (state ? " " + state : "");
@@ -104,7 +97,7 @@
       pendingTable = null;
       MonitorTable.render(theadRow, tbody, payload);
     }
-    alertUi.update(payload.alerts);
+    alertFeed.receive(payload.alerts);
     chart.update(payload);
     loaded = true;
     setStatus("live", "自動更新中");
@@ -147,7 +140,6 @@
     closeStream();
     clearTimeout(hideTimer);
     hideTimer = null;
-    if (alertPoller) alertPoller.stop(); // ポーリングはアラートも含めて取得する
     transport = "polling";
     startPolling();
   }
@@ -199,27 +191,12 @@
   }
 
   // --- タブが非表示の間(SSE のみ)-------------------------------------------
-  async function checkAlerts() {
-    try {
-      const body = await Core.getJson("/api/alerts", alertTracker);
-      if (body !== Core.UNCHANGED) alertUi.update(body.alerts || []);
-      return true;
-    } catch (e) {
-      alertTracker.reset();
-      return false;
-    }
-  }
-
   function enterBackground() {
     hideTimer = null;
     closeStream();
-    alertTracker.reset();
-    if (alertPoller) alertPoller.start();
-    else alertPoller = Core.poll(checkAlerts, BACKGROUND_ALERT_MS, { immediate: false });
   }
 
   function leaveBackground() {
-    if (alertPoller) alertPoller.stop();
     if (!source) openStream(); // 最初のイベントで最新の状態に戻る
   }
 
@@ -236,6 +213,7 @@
 
   // --- 開始・終了 ------------------------------------------------------------
   function start() {
+    alertFeed.start();
     if (transport === "sse") {
       if (document.hidden) enterBackground(); // 裏で開かれたタブは表示されてから接続する
       else openStream();
@@ -249,7 +227,7 @@
     hideTimer = null;
     closeStream();
     if (poller) poller.stop();
-    if (alertPoller) alertPoller.stop();
+    alertFeed.stop();
   }
 
   // beforeunload は bfcache(戻る/進むの高速表示)を無効にするブラウザがあるため

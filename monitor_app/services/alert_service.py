@@ -84,15 +84,15 @@ def _count_matches(rule: AlertRule, numbers: Iterable[float]) -> int:
     return sum(1 for number in numbers if compare(number, rule.value))
 
 
-def _build_unchecked(view: str, rules: list[AlertRule]) -> ActiveAlert:
-    """ビューのデータを取れず、そのルールを確かめられないことを知らせる「注意」。"""
+def _build_unchecked(view: str, reason: str, count: int) -> ActiveAlert:
+    """``count`` 個のルールを確かめられないことを知らせる「注意」(列が空なのは、これだけ)。"""
     return ActiveAlert(
         key=view,
         view=view,
         column="",
         level="warning",
-        message="データを取得できないため、確認できないアラートがあります",
-        count=len(rules),
+        message=f"{reason}ため、確認できないアラートがあります",
+        count=count,
     )
 
 
@@ -112,6 +112,8 @@ class AlertEngine:
         self._evaluated: dict[str, tuple[Hashable, int | None]] = {}
         #: 最後の評価のときにデータを取れなかったビュー。
         self._unreadable: set[str] = set()
+        #: ビュー名 → 最後に評価したデータの列(行が無ければ、列も分からないので None)。
+        self._columns: dict[str, set[str] | None] = {}
         # 非同期通知のキューとワーカー(#14)。ワーカーは初回通知時に遅延起動する。
         self._notify_queue: queue.Queue[_NotifyItem] = queue.Queue()
         self._worker: threading.Thread | None = None
@@ -166,6 +168,7 @@ class AlertEngine:
                 if key in rules
             }
             self._evaluated.clear()
+            self._columns.clear()
         self._warn_unusable_channels()
 
     # ------------------------------------------------------------------
@@ -358,7 +361,10 @@ class AlertEngine:
     ) -> tuple[list[ActiveAlert], list[tuple[str, AlertRule, ActiveAlert | None]]]:
         results: list[ActiveAlert] = []
         edges: list[tuple[str, AlertRule, ActiveAlert | None]] = []
+        self._columns[view_name] = set(rows[0]) if rows else None
         for rule in self._by_view.get(view_name, []):
+            if self._lacks_column(rule):  # 復帰とは言えないので、発火中なら残す
+                continue
             key = _rule_key(rule)
             count = _count_matches(rule, _numbers(rule.column, rows))
             was_active = key in self._active
@@ -405,12 +411,25 @@ class AlertEngine:
     def active_alerts(self) -> list[dict]:
         """現在アクティブな全アラートを辞書のリストで返す。"""
         with self._lock:
-            unchecked = [
-                _build_unchecked(view, rules)
-                for view, rules in self._by_view.items()
-                if view in self._unreadable
-            ]
-            return [self._item(a) for a in [*self._active.values(), *unchecked]]
+            alerts = [*self._active.values(), *self._unchecked()]
+            return [self._item(a) for a in alerts]
+
+    def _lacks_column(self, rule: AlertRule) -> bool:
+        """最後に評価したデータに、ルールの列が無かったか(名前を変えた、など)。"""
+        columns = self._columns.get(rule.view)
+        return columns is not None and rule.column not in columns
+
+    def _unchecked(self) -> Iterator[ActiveAlert]:
+        """今、確かめられないルールの知らせ。"""
+        for view, rules in self._by_view.items():
+            if view in self._unreadable:
+                yield _build_unchecked(view, "データを取得できない", len(rules))
+                continue
+            missing = [rule.column for rule in rules if self._lacks_column(rule)]
+            for column in dict.fromkeys(missing):
+                name = self.config.views[view].labels.get(column) or column
+                reason = f"「{name}」という列がない"
+                yield _build_unchecked(view, reason, missing.count(column))
 
     def _item(self, a: ActiveAlert) -> dict[str, Any]:
         """画面と API に渡すアラート 1 件。"""

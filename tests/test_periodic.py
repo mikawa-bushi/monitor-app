@@ -288,6 +288,9 @@ class _Engine:
     def evaluate_view(self, name, rows) -> None:
         self.evaluated.append(name)
 
+    def note_unreadable(self, name) -> None:
+        pass
+
 
 class _ViewService:
     def get_view(self, name):
@@ -311,3 +314,41 @@ def test_alert_scheduler_is_a_periodic_task_with_legacy_logging(capture):
     assert log.messages()[0] == "alert scheduler started (interval=0.0s, views=2)"
     assert log.messages()[-1] == "alert scheduler stopped"
     assert all(r.name == "monitor_app.alerts" for r in log.records)
+
+
+def test_alert_scheduler_logs_a_failure_once_until_the_view_works_again(capture):
+    log = capture("monitor_app.alerts")
+
+    class _Flaky(_ViewService):
+        def get_view(self, name):
+            if name == "v1" and self.locked:
+                raise RuntimeError("表がロックされている")
+            return super().get_view(name)
+
+    views = _Flaky()
+    sched = AlertScheduler(_Engine(), views, 1)
+    for locked in (True, True, False, True):
+        views.locked = locked
+        sched.run_once()
+    assert len(log.messages()) == 2
+
+
+def test_alert_scheduler_checks_no_further_view_after_it_is_stopped():
+    engine = _Engine()
+    started = threading.Event()
+
+    class _Slow(_ViewService):
+        def get_view(self, name):
+            started.set()
+            sched.stopping.wait(5)
+            return super().get_view(name)
+
+    sched = AlertScheduler(engine, _Slow(), 1)
+
+    async def go():
+        sched.start()
+        assert await _wait_for(started.is_set)
+        assert await sched.stop()
+
+    asyncio.run(go())
+    assert engine.evaluated == ["v1"]
