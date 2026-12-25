@@ -83,9 +83,9 @@ def test_scaffold_dashboard_views_chart_only():
     config = load_config(_SCAFFOLD_CONFIG)
     for vname in config.dashboard.views:
         assert vname in config.views, f"dashboard.views に未定義のビュー: {vname}"
-        assert (
-            config.views[vname].chart is not None
-        ), f"dashboard.views: '{vname}' は chart を持たない"
+        assert config.views[vname].chart is not None, (
+            f"dashboard.views: '{vname}' は chart を持たない"
+        )
 
 
 # ---------------------------------------------------------------------------

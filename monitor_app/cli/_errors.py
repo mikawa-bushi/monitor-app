@@ -245,8 +245,7 @@ def _db_hint(
 
 #: 実行時設定の値の誤りに添える案内。
 _SETTINGS_HINT = (
-    "環境変数か .env の MONITOR_* の値を直してください"
-    "(設定の一覧と説明: .env.example)"
+    "環境変数か .env の MONITOR_* の値を直してください(設定の一覧と説明: .env.example)"
 )
 
 

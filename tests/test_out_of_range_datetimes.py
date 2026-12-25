@@ -102,8 +102,9 @@ def test_import_csv_skips_the_row_and_warns(project):
 def test_check_data_reports_the_value(project):
     result = CliRunner().invoke(cli_app, ["check", "--data"])
     assert "最後まで実行できませんでした" not in result.output
-    assert f"datetime へ変換できない値があり、その行は取り込まれません(例: 3 行目 '{OVER}')" in (
-        result.output
+    assert (
+        f"datetime へ変換できない値があり、その行は取り込まれません(例: 3 行目 '{OVER}')"
+        in (result.output)
     )
 
 

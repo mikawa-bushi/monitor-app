@@ -231,18 +231,18 @@ def test_procdiag_preset_views_have_group(tmp_path):
     db.write_bytes(b"")
     cfg = procdiag.attach(MonitorConfig(), db_path=str(db))
     for vname, vdef in cfg.views.items():
-        assert (
-            vdef.group == "ホストリソース"
-        ), f"{vname} の group が不正: {vdef.group!r}"
+        assert vdef.group == "ホストリソース", (
+            f"{vname} の group が不正: {vdef.group!r}"
+        )
 
 
 def test_netdiag_preset_views_have_group():
     """netdiag.attach() 後の全ビューに group='ネットワーク診断' が付く。"""
     cfg = netdiag.attach(MonitorConfig())
     for vname, vdef in cfg.views.items():
-        assert (
-            vdef.group == "ネットワーク診断"
-        ), f"{vname} の group が不正: {vdef.group!r}"
+        assert vdef.group == "ネットワーク診断", (
+            f"{vname} の group が不正: {vdef.group!r}"
+        )
 
 
 def test_network_checker_preset_views_have_group(tmp_path):

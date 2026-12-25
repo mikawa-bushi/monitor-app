@@ -220,8 +220,9 @@ def test_insert_chunk_still_controls_insert_in_chunks(tmp_path, monkeypatch):
     monkeypatch.setattr(
         bulk_mod,
         "insert_rows",
-        lambda conn, table, rows, **kw: calls.append(kw)
-        or real(conn, table, rows, **kw),
+        lambda conn, table, rows, **kw: (
+            calls.append(kw) or real(conn, table, rows, **kw)
+        ),
     )
     rows = [{"id": i, "name": f"r{i}"} for i in range(5)]
     with db.connect() as conn:

@@ -146,8 +146,9 @@ def test_a_bad_byte_after_the_sniffed_head_skips_only_that_row(env):
         1,
         "utf-8-sig",
     )
-    assert "m.csv 29001行目: 文字コード UTF-8 として読めないバイトを含むため" in (
-        result.warnings[0]
+    assert (
+        "m.csv 29001行目: 文字コード UTF-8 として読めないバイトを含むため"
+        in (result.warnings[0])
     )
     assert not any("cp932" in w for w in result.warnings)
     places = _places(env)
