@@ -10,12 +10,18 @@ config.py でだけ変える(表の作り替えやサーバーのファイルの
 許すもの(グラフ・管理限界線・行数の上限など)は既定値がどれも None なので、``null`` を
 入れた項目と項目が無いことは同じ結果になる。リストは丸ごと置き換わる(アラートを
 1 つ変えると、アラートの一覧全体が画面の値になる)。
+
+後で config.py からビューなどを消すと、そこへの変更は重ねる先が無くなる。起動時の
+読み込みではその変更だけを外し、残りの変更は使い続ける(:func:`apply_fitting`)。
 """
 
 from __future__ import annotations
 
+import copy
 import hashlib
 from typing import Any
+
+from pydantic import ValidationError
 
 from .declarative import MonitorConfig
 
@@ -102,6 +108,87 @@ def apply_overrides(base: MonitorConfig, patch: dict[str, Any] | None) -> Monito
     if not patch:
         return base
     return build_config(base, merge_patch(editable_settings(base), patch))
+
+
+#: 名前ごとに一部だけを変えられる項目と、その呼び名。
+_NAMED = {"views": "ビュー", "kpis": "KPI"}
+
+
+def apply_fitting(
+    base: MonitorConfig, patch: dict[str, Any]
+) -> tuple[MonitorConfig, list[str]]:
+    """``patch`` のうち重ねられる変更だけを重ねた設定と、外した変更の名前。
+
+    外すのは、``base`` にもう無いものへの変更だけ。それでも重ねられないか、何も残らなければ
+    ``ValidationError``。
+    """
+    try:
+        return apply_overrides(base, patch), []
+    except ValidationError as exc:
+        errors = exc.errors()
+        # 消えたものの一部だけを変えていれば必須の項目が欠け、消えたビューを名前で指して
+        # いれば設定全体の検証に失敗する(loc が空)。ほかの誤りは、保存した内容が壊れている。
+        if any(
+            e["loc"] and (e["type"] != "missing" or e["loc"][0] not in _NAMED)
+            for e in errors
+        ):
+            raise
+        patch = copy.deepcopy(patch)
+        dropped = _drop_incomplete(patch, errors)
+        dropped += _drop_dead_names(patch, editable_settings(base))
+        config = apply_overrides(base, patch)
+        if config == base:
+            raise
+        return config, list(dict.fromkeys(dropped))
+
+
+def _drop_incomplete(patch: dict[str, Any], errors: list[Any]) -> list[str]:
+    """``patch`` から、必須の項目が欠けた変更を除き、その名前を返す。"""
+    dropped: list[str] = []
+    for error in errors:
+        if not error["loc"]:
+            continue
+        *path, last = error["loc"][:-1]
+        parent = patch
+        for key in path:
+            parent = parent.get(key, {})
+        if parent.pop(last, None) is not None:
+            field, name, *inside = error["loc"][:-1]
+            label = f"{_NAMED[field]} '{name}'"
+            dropped.append(f"{label} の {'.'.join(inside)}" if inside else label)
+    return dropped
+
+
+def _drop_dead_names(patch: dict[str, Any], settings: dict[str, Any]) -> list[str]:
+    """``patch`` から、無いビューを指す部分を除き、その説明を返す。"""
+    views = merge_patch(settings, patch).get("views", {})
+    charts = [name for name, view in views.items() if view.get("chart")]
+    dropped: list[str] = []
+    for section, key, usable, label in (
+        (patch, "alerts", views, "ビュー '{}' のアラート"),
+        (patch.get("kiosk") or {}, "views", views, "大型表示のビュー '{}'"),
+        (patch.get("dashboard") or {}, "views", charts, "ダッシュボードのグラフ '{}'"),
+    ):
+        items = section.get(key) or []
+        kept = []
+        for item in items:
+            name = item["view"] if key == "alerts" else item
+            if name in usable:
+                kept.append(item)
+            else:
+                dropped.append(label.format(name))
+        if kept:
+            section[key] = kept
+        elif items:
+            # 1 つも残らなければ config.py の値に戻す。空のリストにすると、ビューの一覧は
+            # 「すべてのビュー」に変わり、アラートは config.py に足したものまで止まる。
+            del section[key]
+    for name, change in (patch.get("kpis") or {}).items():
+        link = (change or {}).get("link_view")
+        if link is not None and link not in views:
+            del change["link_view"]
+            dropped.append(f"KPI '{name}' を押すと開くビュー '{link}'")
+    return dropped
 
 
 def config_revision(config: MonitorConfig) -> str:

@@ -19,12 +19,15 @@ from monitor_app import (
     ChartDef,
     DashboardCard,
     DashboardConfig,
+    KioskConfig,
     KpiCard,
     MonitorConfig,
     TableDef,
     ViewDef,
 )
 from monitor_app.api.routers.views import _sse_event_stream
+from monitor_app.db.engine import Database
+from monitor_app.db.settings_store import SettingsStore
 from monitor_app.main import CONFIG_REVISION_HEADER, create_app
 from monitor_app.services import settings_service
 from monitor_app.services.alert_scheduler import AlertScheduler
@@ -221,6 +224,188 @@ def test_overrides_that_no_longer_fit_config_py_fall_back_with_a_notice(tmp_path
     assert res.status_code == 200
     assert res.json()["load_error"] is None
     assert res.json()["customized"] is False
+
+
+def _store(url: str, patch: object) -> None:
+    db = Database(url)
+    SettingsStore(db).save("ui", patch, "ui@127.0.0.1")
+    db.dispose()
+
+
+def test_difference_stored_by_2_7_0_loads_the_same(tmp_path):
+    # 2.7.0 が保存した形(cards・kpis・enabled などの、後から増えた項目が無い)
+    url = f"sqlite:///{tmp_path / 'db.sqlite'}"
+    rule = {
+        "view": "hot",
+        "column": "temp",
+        "op": ">",
+        "value": 80.0,
+        "level": "critical",
+        "message": "高温です",
+        "notify": ["console"],
+    }
+    chart = {"type": "line", "x": "line", "y": "temp", "ucl": 80.0}
+    _store(
+        url,
+        {
+            "app_title": "ライン 1",
+            "views": {
+                "latest": {"title": "変えた", "chart": chart},
+                "hot": {"group": "G"},
+            },
+            "kpis": {"count": {"unit": "件"}},
+            "alerts": [rule],
+            "kiosk": {"views": ["hot"], "rotate_seconds": 30, "theme": "light"},
+            "dashboard": {"views": ["latest"], "columns": 2},
+        },
+    )
+    app = _app(database_url=url)
+    views = _config().views
+    views["latest"].title = "変えた"
+    views["latest"].chart = ChartDef(**chart)
+    views["hot"].group = "G"
+    kpis = _config().kpis
+    kpis["count"].unit = "件"
+    expected = _config(
+        app_title="ライン 1",
+        views=views,
+        kpis=kpis,
+        alerts=[AlertRule(**rule)],
+        kiosk=KioskConfig(views=["hot"], rotate_seconds=30, theme="light"),
+        dashboard=DashboardConfig(views=["latest"], columns=2),
+    )
+    assert app.state.config == expected
+    assert _load(TestClient(app))["load_error"] is None
+
+
+def _two_views(**extra) -> MonitorConfig:
+    """hot・latest の両方にグラフがあり、KPI からも hot へ飛ぶ config.py。"""
+    chart = ChartDef(x="line", y="temp")
+    values = {
+        "views": {
+            "latest": ViewDef(query="SELECT * FROM readings", chart=chart),
+            "hot": ViewDef(query="SELECT line, temp FROM readings", chart=chart),
+        },
+        "kpis": {
+            "count": KpiCard(title="件数", query="SELECT 1", link_view="latest"),
+            "max": KpiCard(title="最高", query="SELECT 2"),
+        },
+        "kiosk": KioskConfig(),
+        **extra,
+    }
+    return _config(**values)
+
+
+def test_what_config_py_lost_is_dropped_and_the_rest_stays(tmp_path):
+    url = f"sqlite:///{tmp_path / 'db.sqlite'}"
+    client = TestClient(_app(_two_views(), database_url=url))
+    rule = {"column": "temp", "op": ">", "value": 1}
+    saved = _patch(
+        client,
+        {
+            "app_title": "ライン 1",
+            "views": {
+                "hot": {"title": "高温(画面)"},
+                "latest": {"title": "最新(画面)"},
+            },
+            "kpis": {
+                "count": {"link_view": "hot", "unit": "件"},
+                "max": {"unit": "度"},
+            },
+            "alerts": [{"view": "hot", **rule}, {"view": "latest", **rule}],
+            "kiosk": {"views": ["hot", "latest"]},
+            "dashboard": {"views": ["hot", "latest"], "cards": [{"view": "hot"}]},
+        },
+    ).json()
+
+    # config.py から hot と KPI の max を消して再起動
+    shrunk = _two_views()
+    del shrunk.views["hot"], shrunk.kpis["max"]
+    app = _app(shrunk, database_url=url)
+    config = app.state.config
+    assert config.app_title == "ライン 1"
+    assert config.views["latest"].title == "最新(画面)"
+    assert config.kpis["count"].unit == "件"
+    assert config.kpis["count"].link_view == "latest"  # config.py の値に戻る
+    assert [r.view for r in config.alerts] == ["latest"]
+    assert config.kiosk.views == ["latest"]
+    assert config.dashboard.views == ["latest"]
+    notice = _load(TestClient(app))["load_error"]
+    assert "だけで動いています" not in notice
+    for part in (
+        "ビュー 'hot'",
+        "KPI 'max'",
+        "ビュー 'hot' のアラート",
+        "大型表示のビュー 'hot'",
+        "ダッシュボードのグラフ 'hot'",
+        "KPI 'count' を押すと開くビュー 'hot'",
+    ):
+        assert part in notice
+
+    # 保存した内容は書き換えないので、config.py を元に戻せば全部が戻る
+    app = _app(_two_views(), database_url=url)
+    again = _load(TestClient(app))
+    assert again["settings"] == saved["settings"]
+    assert again["load_error"] is None
+
+
+@pytest.mark.parametrize(
+    ("patch", "check"),
+    [
+        pytest.param(
+            {"views": {"latest": {"chart": {"ucl": 80}}}},
+            lambda c: c.views["latest"].chart is None,
+            id="グラフが無くなった",
+        ),
+        pytest.param(
+            {"dashboard": {"views": ["latest"], "columns": 1}},
+            lambda c: c.dashboard == DashboardConfig(views=["hot"], columns=1),
+            id="選んだグラフが 1 つも残らなければ config.py の値",
+        ),
+        pytest.param(
+            {"kiosk": {"views": ["gone"], "theme": "light"}},
+            lambda c: c.kiosk == KioskConfig(views=["hot"], theme="light"),
+            id="選んだ大型表示のビューが 1 つも残らなければ config.py の値",
+        ),
+        pytest.param(
+            {"alerts": [{"view": "gone", "column": "temp", "op": ">", "value": 1}]},
+            lambda c: c.alerts == [AlertRule(**_RULE)],
+            id="アラートが 1 つも残らなければ config.py のアラート",
+        ),
+    ],
+)
+def test_a_part_that_lost_everything_returns_to_config_py(tmp_path, patch, check):
+    url = f"sqlite:///{tmp_path / 'db.sqlite'}"
+    _store(url, {"app_title": "ライン 1", **patch})
+    config = _two_views(
+        kiosk=KioskConfig(views=["hot"]),
+        dashboard=DashboardConfig(views=["hot"]),
+        alerts=[AlertRule(**_RULE)],
+    )
+    config.views["latest"].chart = None
+    app = _app(config, database_url=url)
+    assert app.state.config.app_title == "ライン 1"
+    assert check(app.state.config)
+    assert "外して動いています" in _load(TestClient(app))["load_error"]
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        # 画面で消したビューを、後から config.py のアラートが使い始めた
+        {"views": {"hot": None}, "app_title": "x"},
+        {"views": {"gone": {"title": "x"}}, "alerts": "x"},  # 壊れた内容
+        {"views": {"gone": {"title": 1}}, "app_title": "x"},
+        {"views": [], "app_title": "x"},
+    ],
+)
+def test_a_difference_that_cannot_be_repaired_leaves_config_py_alone(tmp_path, patch):
+    url = f"sqlite:///{tmp_path / 'db.sqlite'}"
+    _store(url, patch)
+    config = _config(alerts=[AlertRule(view="hot", column="temp", op=">", value=60)])
+    app = _app(config, database_url=url)
+    assert app.state.config == config
+    assert "config.py の設定だけで動いています" in _load(TestClient(app))["load_error"]
 
 
 def test_saving_the_config_py_values_removes_the_stored_difference():

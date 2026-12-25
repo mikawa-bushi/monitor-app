@@ -636,9 +636,13 @@ and open pages (the wallboard too) reload themselves.
 - If someone else saved in the meantime, the save is refused and the page asks
   you to reload. With `MONITOR_AUDIT_ENABLED=true` changes go to the audit log
   (`/api/audit?table=_settings`).
-- If the stored difference no longer fits `config.py` (for example a view was
-  removed there), the server starts with `config.py` alone and the settings page
-  says so.
+- If a view, KPI or chart that was changed in the browser is later removed from
+  `config.py`, only the changes to it (title, alerts, its place on the
+  wallboard, …) are left out; the settings page and the log name them, and the
+  other changes stay in use. The stored difference is not rewritten, so
+  restoring `config.py` brings them back (unless someone saves in the browser
+  first). If nothing else is left, or the rest still does not fit, the server
+  starts with `config.py` alone.
 
 **Upload CSV** (「CSV の取り込み」 in the sidebar, `/upload`) imports a CSV file into a
 table with the same code as `monitor-app import-csv`: encoding detection (UTF-8, Excel's

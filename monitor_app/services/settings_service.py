@@ -39,7 +39,7 @@ from ..settings.infer import UNSAFE_NAME_CHARS, has_control_chars
 from ..settings.loader import validation_messages
 from ..settings.overrides import (
     EDITABLE_FIELDS,
-    apply_overrides,
+    apply_fitting,
     build_config,
     config_revision,
     diff_patch,
@@ -144,7 +144,7 @@ class SettingsEditor:
         self.overrides: dict[str, Any] | None = None
         self.updated_at: str | None = None
         self.updated_by: str | None = None
-        #: 保存してある差分を使えなかった理由(使えていれば None)。
+        #: 保存してある差分の全部か一部を使えていない理由(全部使えていれば None)。
         self.load_error: str | None = None
         self._lock = threading.Lock()
         self._load()
@@ -164,9 +164,16 @@ class SettingsEditor:
         self.updated_at, self.updated_by = stored.updated_at, stored.updated_by
         try:
             with collect_config_warnings(display=False):
-                self.config = apply_overrides(self.base, stored.value)
+                self.config, dropped = apply_fitting(self.base, stored.value)
         except ValidationError as exc:
             self._fail_load("; ".join(validation_messages(exc)))
+            return
+        if dropped:
+            self.load_error = (
+                "画面で変えた設定のうち、config.py から無くなったものへの変更だけを"
+                f"外して動いています: {'、'.join(dropped)}"
+            )
+            logger.warning("%s", self.load_error)
 
     def _fail_load(self, reason: str) -> None:
         self.load_error = (
