@@ -739,6 +739,7 @@ DB が `SELECT 1` に応答すれば `200`、応答しなければ `503`(`"statu
 | `GET/PUT/DELETE /api/settings` | 画面で編集できる設定の取得 / 点検して保存(`{"settings": {...}, "revision": "..."}`。この保存で増えるエラーは `422`、ほかの人が先に保存していたら `409`)/ `config.py` の設定に戻す。管理の機能。`issues` は見つかった問題で、保存を止めるものは `blocking` が `true`。`ok` はエラーが 1 つも無いか(前からあるエラーがあれば、保存できても `false`) |
 | `PATCH /api/settings` | 送った項目だけを変えて保存する。例: `{"settings": {"dashboard": {"columns": 2}}, "revision": "..."}`(JSON Merge Patch。`null` はその項目を消し、リストは丸ごと置き換わる)。`revision` は必須。点検と応答は `PUT` と同じで、画面で変えられない項目は `422`。管理の機能 |
 | `POST /api/settings/check` | 保存せずに点検する(`monitor-app check` と同じ判定)。管理の機能 |
+| `POST /api/settings/alert-preview` | アラートのルール 1 つ(`AlertRule` の項目)を、保存も通知もせずに今のデータで試す。例: `{"view": "temp_trend", "column": "temp", "op": ">", "value": 80}`。ビューの行数 `rows`、当てはまる行数 `matches`、列の今の最小と最大 `min`・`max`、画面に出る内容 `alert`(`/api/alerts` の 1 件と同じ形。当てはまる行が無ければ `count` は 0)を返す。列が無い、数値が無いなどで出ないルールなら、`problem` に理由が入る。管理の機能 |
 | `POST /api/upload/{table}` | CSV の取り込み(multipart の `file`、`mode=append` か `replace`、`force`)。管理の機能 |
 | `POST /api/login` | ログイン(フォームの `key` と、戻り先の `next`)。キーが合えばセッションの Cookie を付けて `next`(既定は `/`)へ、合わなければ `/login?error=1` へ移動する(`303`) |
 | `POST /api/logout` | ログアウト。セッションを無効にし(サーバーを再起動するまで)、Cookie を消して `/login` へ移動する(`303`) |
