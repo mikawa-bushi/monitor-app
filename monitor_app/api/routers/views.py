@@ -62,6 +62,9 @@ _sse_limiter: RunVar[anyio.CapacityLimiter] = RunVar("monitor_app_sse_limiter")
 _FLIGHT_POLL = 0.05
 #: その待ちの上限(秒)。超えたら通常どおり取得する(キャッシュの相乗りの待ちに任せる)。
 _FLIGHT_WAIT = 30.0
+#: SSE が次のデータを待つ上限(秒)。超えたら、取得できないと画面に知らせる。画面が自分で
+#: 取得するときの上限(core.js の REQUEST_TIMEOUT_MS)と同じにしてある。
+_FRAME_WAIT = 60.0
 #: SSE の配信が、サーバーの停止を確かめる間隔(秒)。
 _STOP_POLL = 0.5
 
@@ -391,7 +394,8 @@ async def _next_frame(
 
     ほかの購読者が同じビューを計算中なら、その終わりをスレッドを使わずに待ってから
     結果を受け取る。大勢が同じ遅いビューを購読していても、待つだけのスレッドで枠が
-    埋まらず、計算が終わればすぐ全員に届く。
+    埋まらず、計算が終わればすぐ全員に届く。取り消すと、枠だけを返す(SQL は途中で
+    止められないので、スレッドは終わるまで動く)。
     """
     limiter = _sse_thread_limiter()
 
@@ -408,6 +412,7 @@ async def _next_frame(
             view_name,
             last_key,
             limiter=limiter,
+            abandon_on_cancel=True,
         )
     except ComputationPending as pending:
         with anyio.move_on_after(_FLIGHT_WAIT):
@@ -422,6 +427,7 @@ async def _next_frame(
             view_name,
             last_key,
             limiter=limiter,
+            abandon_on_cancel=True,
         )
 
 
@@ -479,8 +485,9 @@ async def _sse_event_stream(
     サーバーが停止を始めたら、次の確認を待たずに配信を終える。
     ``revision`` は使う設定の版を返す関数。接続したときから変わったら(画面で設定を
     変えた)、``reload`` イベントを送って配信を終える(画面が読み直す)。
-    クエリが失敗したら ``failed`` イベントを 1 回だけ送り、配信を続ける。切ると、画面が
-    数秒ごとにつなぎ直し、そのたびに ERROR がログに残る。
+    クエリが失敗するか、:data:`_FRAME_WAIT` 秒たっても終わらなければ、``failed`` イベントを
+    1 回だけ送り、配信を続ける。切ると、画面が数秒ごとにつなぎ直し、そのたびに ERROR が
+    ログに残る。
     """
     last_key: tuple | None = None
     started = revision() if revision is not None else None
@@ -493,7 +500,12 @@ async def _sse_event_stream(
             break
         event = "message"
         try:
-            frame = await _next_frame(service, engine, view_name, last_key, servers)
+            with anyio.move_on_after(_FRAME_WAIT) as wait:
+                frame = await _next_frame(service, engine, view_name, last_key, servers)
+            if wait.cancelled_caught:
+                raise QueryExecutionError(
+                    f"ビュー '{view_name}': {_FRAME_WAIT:g} 秒たっても応答がありません"
+                )
         except QueryExecutionError as exc:
             service.log_failure(view_name, exc)
             event, key = "failed", (exc.code,)

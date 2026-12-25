@@ -17,6 +17,7 @@ import logging
 import re
 import threading
 from collections.abc import Sequence
+from contextlib import AbstractContextManager
 from typing import Any
 
 from pydantic_core import PydanticSerializationError, to_json
@@ -325,8 +326,16 @@ class ViewService:
             raise ViewNotFoundError(f"ビュー '{view_name}' は定義されていません")
         if limit is None:
             offset = 0  # limit が無ければ offset は使わない(同じキャッシュを共有する)
-        if self.cache is None:
+
+        def compute() -> ViewSnapshot:
             return self._compute_snapshot(view_name, vdef, limit, offset, head)
+
+        def turn() -> AbstractContextManager[None]:
+            return self.db.running.turn(vdef.query, f"ビュー '{view_name}'")
+
+        if self.cache is None:
+            with turn():
+                return compute()
         cacheable = None
         max_bytes = getattr(self.cache, "max_bytes", None)
         if limit is not None and max_bytes is not None:
@@ -337,11 +346,12 @@ class ViewService:
                 return snap.nbytes <= page_limit
 
         return self.cache.get_or_compute(
-            (view_name, limit, offset, head),
-            lambda: self._compute_snapshot(view_name, vdef, limit, offset, head),
+            (view_name, limit, offset, head, vdef.query),
+            compute,
             time_relative=is_time_relative(vdef.query),
             cacheable=cacheable,
-            **({} if wait else {"wait": False}),
+            wait=wait,
+            turn=turn,
         )
 
     def get_view(

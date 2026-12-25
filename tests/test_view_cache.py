@@ -9,6 +9,7 @@ from __future__ import annotations
 import itertools
 import threading
 import time
+from contextlib import contextmanager, nullcontext
 
 import pytest
 
@@ -156,6 +157,59 @@ def test_clear_during_compute_is_neither_joined_nor_stored():
     assert old_results == ["old", "old"]
     # clear 前に始まった計算の結果は保存されない(新しい結果が残る)。
     assert cache.get_or_compute("k", lambda: "unexpected") == "new"
+
+
+@pytest.mark.parametrize("ttl_ms", [60_000, 0])
+def test_a_compute_that_waits_for_its_turn_is_shared_even_after_clear(ttl_ms):
+    """順番を待つ計算は、まだデータを読んでいない。書き込みの後の呼び出しにも新しい。"""
+    cache = ViewCache(ttl_ms)
+    turn_came = threading.Event()
+    results: list[str] = []
+    computes: list[None] = []
+
+    @contextmanager
+    def turn():
+        turn_came.wait(5)
+        yield
+
+    def compute():
+        computes.append(None)
+        return "fresh"
+
+    def call():
+        results.append(cache.get_or_compute("k", compute, turn=turn))
+
+    threads = [threading.Thread(target=call) for _ in range(3)]
+    threads[0].start()
+    _wait_for(lambda: cache.stats["computes"] == 1)
+    cache.clear()
+    for thread in threads[1:]:
+        thread.start()
+    _wait_for(lambda: cache.stats["waits"] == 2)
+    turn_came.set()
+    for thread in threads:
+        thread.join(5)
+    assert (results, len(computes)) == (["fresh"] * 3, 1)
+
+
+def test_without_a_cache_a_started_compute_is_not_shared():
+    """キャッシュが無効なら、始まった計算(古いかもしれない)には相乗りしない。"""
+    cache = ViewCache(0)
+    started, release = threading.Event(), threading.Event()
+
+    def slow():
+        started.set()
+        return release.wait(5) and "old"
+
+    leader = threading.Thread(
+        target=lambda: cache.get_or_compute("k", slow, turn=nullcontext)
+    )
+    leader.start()
+    assert started.wait(5)
+    assert cache.get_or_compute("k", lambda: "new", turn=nullcontext) == "new"
+    release.set()
+    leader.join(5)
+    assert cache.size == 0
 
 
 def test_stale_result_after_clear_does_not_overwrite_nor_get_stored():

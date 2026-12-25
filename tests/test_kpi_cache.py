@@ -14,7 +14,7 @@ from sqlalchemy import event
 from monitor_app import KpiCard, MonitorConfig, TableDef, ViewDef
 from monitor_app.db.engine import Database
 from monitor_app.main import create_app
-from monitor_app.services.kpi_service import CACHE_KEY, KpiService
+from monitor_app.services.kpi_service import KpiService
 from monitor_app.services.view_cache import ViewCache
 from monitor_app.settings.runtime import AppSettings
 
@@ -151,7 +151,7 @@ def test_returned_cards_are_copies(memory_db):
             "link_view": None,
         }
     ]
-    assert CACHE_KEY in cache._store
+    assert cache.size == 1
 
 
 def test_kpis_without_a_cache_still_work(memory_db):

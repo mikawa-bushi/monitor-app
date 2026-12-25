@@ -158,8 +158,9 @@
     if (!view) return true;
     try {
       // 応答の返らないビューは、番のうちにあきらめる(待ち続けると、次のビューの番が来ない)
+      const turn = ring.length > 1 ? 0.9 * rotateMs : Infinity;
       const payload = await Core.getJson("/api/views/" + encodeURIComponent(view.name), viewTracker, {
-        timeout: ring.length > 1 ? 0.9 * rotateMs : undefined,
+        timeout: Math.min(turn, Core.REQUEST_TIMEOUT_MS),
       });
       if (index !== current) {
         // 取得中に別のビューへ切り替わった: この結果は描かない(新しいビューの取得が続く)

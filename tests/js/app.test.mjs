@@ -8,7 +8,8 @@ import { FakeElement, fakeClock, fakeDocument, flush, run } from "./fakes.mjs";
 const VIEW = { title: "在庫", columns: ["id"], data: [{ id: 1 }], alerts: [] };
 
 // 表のページを開く。サーバーから届くものは page.arrive(イベントの名前, 本文) で起こす。page.cut() は、
-// つながってから何も届かずに切れたとき。page.online = false の間は、ポーリングの取得も失敗する
+// つながってから何も届かずに切れたとき。page.online = false の間は、ポーリングの取得も失敗し、
+// page.silent = true の間は、応答が返らない
 async function open() {
   const ids = {};
   for (const id of [
@@ -52,10 +53,12 @@ async function open() {
   const page = {
     clock,
     online: true,
+    silent: false,
     status: () => [ids.status.className, ids["status-text"].textContent],
     message: () => (ids["table-message"].hidden ? "" : ids["table-message"].textContent),
     rows: () => ids.tbody.children.map((row) => row.textContent),
     streaming: () => sources.at(-1).readyState !== EventSource.CLOSED,
+    streams: () => sources.length,
     arrive(type, data) {
       const source = sources.at(-1);
       if (type === "message") source.onmessage({ data: JSON.stringify(data) });
@@ -71,10 +74,12 @@ async function open() {
     document: fakeDocument(ids),
     EventSource,
     fetch: async (url) => {
+      if (page.silent) return new Promise(() => {});
       const body = url.endsWith("/api/alerts") ? { alerts: [] } : VIEW;
       const text = JSON.stringify(body);
       return {
         ok: page.online,
+        status: page.online ? 200 : 500,
         headers: { get: () => null },
         text: async () => text,
         json: async () => body,
@@ -130,5 +135,20 @@ test("接続が切れたらそう書き、何も届かないまま続くなら�
   assert.deepEqual(page.status(), ["status error", "データを更新できません"]);
   page.online = true;
   await page.clock.advance(30_000);
+  assert.deepEqual(page.status(), ["status live", "自動更新中"]);
+});
+
+test("つながったまま何も届かず、サーバーの応答も無ければ、そう書いてつなぎ直す", async () => {
+  const page = await open();
+  page.arrive("message", VIEW);
+  page.online = false; // HTTP のエラーなら、サーバーは動いている(ログインの期限切れなど)
+  await page.clock.advance(60_000);
+  assert.deepEqual([page.status(), page.streams()], [["status live", "自動更新中"], 1]);
+
+  page.silent = true; // 電源断・通信の切断
+  await page.clock.advance(100_000);
+  assert.deepEqual(page.status(), ["status error", "データを更新できません"]);
+  assert.ok(page.streams() > 1);
+  page.arrive("message", VIEW);
   assert.deepEqual(page.status(), ["status live", "自動更新中"]);
 });

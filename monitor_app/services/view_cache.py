@@ -17,7 +17,8 @@ SSE・ダッシュボード・アラート評価・KPI が同じビューを高�
 超えたら最初に待ちを打ち切った呼び出しが新しいリーダーとして計算し直し、ほかの
 呼び出しはその計算に相乗りする(遅い計算のたびに全員が一斉に計算し始めない)。
 :meth:`ViewCache.clear` は世代を進め、それ以降に来た呼び出しは clear 前に始まった
-計算に相乗りせず、その結果は保存されない。
+計算に相乗りせず、その結果は保存されない。ただし、順番(``turn``)を待っているリーダーは
+まだデータを読んでいないので、clear の後でも、キャッシュが無効でも、相乗りする。
 エントリ数は ``max_entries``(既定 256)を上限に、古いものから捨てる(ARCH-06)。
 保存する値の推定メモリ(値の ``nbytes``。:class:`~monitor_app.services.view_service.ViewSnapshot`
 が持つ)の合計も ``max_bytes`` を上限に、最近使っていないものから捨てる。1 件で上限を
@@ -32,11 +33,14 @@ import threading
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Hashable
+from contextlib import AbstractContextManager, nullcontext
 from types import TracebackType
 from typing import Any, Protocol
 
 #: 変更トークンの組(clear の世代, データのバージョン)。バージョン不明は None。
 _Token = tuple[int, Hashable | None]
+#: 計算を始める順番が来たら入れる ``with`` の対象を返す関数。
+_Turn = Callable[[], AbstractContextManager[None]]
 #: 取得のときに期限切れのエントリを捨てる最短の間隔(秒)。
 _PRUNE_INTERVAL = 1.0
 
@@ -76,11 +80,13 @@ class _Entry:
 class _Flight:
     """進行中の計算 1 件。完了するとフォロワーへ値か例外を渡す。"""
 
-    __slots__ = ("token", "seq", "done", "value", "error", "error_tb")
+    __slots__ = ("token", "seq", "waiting", "done", "value", "error", "error_tb")
 
-    def __init__(self, token: _Token, seq: int) -> None:
+    def __init__(self, token: _Token, seq: int, waiting: bool) -> None:
         self.token = token
         self.seq = seq
+        #: 順番を待っていて、まだデータを読んでいないか。
+        self.waiting = waiting
         self.done = threading.Event()
         self.value: Any = None
         self.error: BaseException | None = None
@@ -159,7 +165,7 @@ class ViewCache:
     # 判定
     # ------------------------------------------------------------------
     def _data_version(self) -> Hashable | None:
-        if self._change_token is None:
+        if self._change_token is None or self.ttl <= 0:
             return None
         try:
             return self._change_token.current()
@@ -194,9 +200,11 @@ class ViewCache:
         time_relative: bool = False,
         cacheable: Callable[[Any], bool] | None = None,
         wait: bool = True,
+        turn: _Turn | None = None,
     ) -> Any:
         """``key`` の値を返す。有効なキャッシュがあればそれを、無ければ ``compute()``
         の結果を保存して返す。``compute`` はロック外で呼ぶ(DB I/O 中にロックを保持しない)。
+        ``turn`` があれば、``with turn():`` の中で呼ぶ。
 
         ``time_relative=True`` は時刻・乱数に依存する計算で、データが変わらなくても
         TTL を過ぎたら計算し直す。``cacheable(value)`` が偽を返した結果は保存しない
@@ -204,8 +212,6 @@ class ViewCache:
         ``wait=False`` なら、同じキーの計算中に相乗りして待つ代わりに
         :class:`ComputationPending` を送出する。
         """
-        if self.ttl <= 0:
-            return compute()
         version = self._data_version()  # I/O を伴うのでロックの外で読む
         now = self._clock()
         with self._lock:
@@ -219,20 +225,22 @@ class ViewCache:
                 return entry.value
             token: _Token = (gen, version)
             flight = self._flights.get(key)
-            if flight is not None and flight.token == token:
+            if flight is not None and (
+                flight.waiting or (self.ttl > 0 and flight.token == token)
+            ):
                 if not wait:
                     raise ComputationPending(flight)
                 self.stats["waits"] += 1
                 leader = False
             else:
                 # 計算中のものが無いか、clear やデータ変更より前に始まったもの。
-                flight = _Flight(token, next(self._seq))
+                flight = _Flight(token, next(self._seq), turn is not None)
                 self._flights[key] = flight
                 self.stats["computes"] += 1
                 leader = True
         if leader:
-            return self._lead(key, flight, compute, time_relative, cacheable)
-        return self._follow(key, flight, compute, time_relative, cacheable)
+            return self._lead(key, flight, compute, time_relative, cacheable, turn)
+        return self._follow(key, flight, compute, time_relative, cacheable, turn)
 
     def _lead(
         self,
@@ -241,9 +249,12 @@ class ViewCache:
         compute: Callable[[], Any],
         time_relative: bool,
         cacheable: Callable[[Any], bool] | None,
+        turn: _Turn | None,
     ) -> Any:
         try:
-            value = compute()
+            with turn() if turn is not None else nullcontext():
+                flight.waiting = False
+                value = compute()
             store = cacheable is None or cacheable(value)
         except BaseException as exc:
             flight.error = exc
@@ -269,6 +280,7 @@ class ViewCache:
         compute: Callable[[], Any],
         time_relative: bool,
         cacheable: Callable[[Any], bool] | None,
+        turn: _Turn | None,
     ) -> Any:
         while not flight.done.wait(self.wait_timeout):
             # リーダーが極端に遅い(wait_timeout を超えた)。全員が一斉に計算し直さない
@@ -289,17 +301,17 @@ class ViewCache:
                     continue
                 # 最初に待ちを打ち切った呼び出しが新しいリーダーになる。遅いリーダーの
                 # 結果は、後から始まったこの計算の結果を上書きしない。
-                own = _Flight(flight.token, next(self._seq))
+                own = _Flight(flight.token, next(self._seq), turn is not None)
                 self._flights[key] = own
                 self.stats["computes"] += 1
-            return self._lead(key, own, compute, time_relative, cacheable)
+            return self._lead(key, own, compute, time_relative, cacheable, turn)
         error = flight.error
         if error is None or isinstance(error, Exception):
             return flight.outcome()
         # リーダーが KeyboardInterrupt などで中断され、結果が無い。改めて取得する
         # (相乗りしていた呼び出し同士は、その中でまた 1 回の計算を共有する)。
         return self.get_or_compute(
-            key, compute, time_relative=time_relative, cacheable=cacheable
+            key, compute, time_relative=time_relative, cacheable=cacheable, turn=turn
         )
 
     def _store_locked(

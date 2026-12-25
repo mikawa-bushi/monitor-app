@@ -60,7 +60,11 @@
     view: viewName,
     display: JSON.parse(root.dataset.alertDisplay),
   });
-  const alertFeed = window.MonitorAlerts.watch(alertUi.update, Math.max(interval, 15000));
+  const alertFeed = window.MonitorAlerts.watch(
+    alertUi.update,
+    Math.max(interval, 15000),
+    reconnectSilentStream
+  );
   window.MonitorAlerts.requestPermission();
 
   // グラフ表示(chart-view.js)。chart-config がある場合のみ。
@@ -204,6 +208,14 @@
         fallbackToPolling();
       }
     };
+  }
+
+  // サーバーの電源断や通信の切断では、EventSource は切れたことに気づかず、「自動更新中」のまま
+  // 何も届かない。アラートの取得に応答が無いことで気づき、つなぎ直す
+  function reconnectSilentStream() {
+    if (!source) return;
+    showFailure();
+    openStream();
   }
 
   // --- タブが非表示の間(SSE のみ)-------------------------------------------

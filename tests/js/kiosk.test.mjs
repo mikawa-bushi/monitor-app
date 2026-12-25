@@ -5,10 +5,12 @@ import vm from "node:vm";
 
 import { FakeElement, fakeClock, fakeDocument, flush, run } from "./fakes.mjs";
 
-// 10 秒ごとに切り替え、1 秒ごとに取得する大型表示を開く。wall.alerts を書き換えると、
+// rotateSeconds 秒ごとに切り替え、1 秒ごとに取得する大型表示を開く。wall.alerts を書き換えると、
 // 次の取得からその内容が届く(実際の API と同じく、どのビューの応答にも全部のアラートが入る)。
 // wall.broken に入れた名前のビューは取得に失敗し、wall.hanging に入れたビューは応答を返さない
-async function openWall({ names = ["a", "b", "c", "d"], alerts = [], display = {} } = {}) {
+async function openWall({
+  names = ["a", "b", "c", "d"], alerts = [], display = {}, rotateSeconds = "10",
+} = {}) {
   const ids = {};
   for (const id of [
     "kiosk",
@@ -31,7 +33,7 @@ async function openWall({ names = ["a", "b", "c", "d"], alerts = [], display = {
   ]) {
     ids[id] = new FakeElement("div");
   }
-  ids.kiosk.dataset = { rotateSeconds: "10", refreshInterval: "1000" };
+  ids.kiosk.dataset = { rotateSeconds, refreshInterval: "1000" };
   ids["kiosk-config"].textContent = JSON.stringify({
     views: names.map((name) => ({ name, title: name, chart: null })),
     alert_display: { blink: true, hold_kiosk: true, ...display },
@@ -134,6 +136,13 @@ test("応答の返らないビューは番のうちにあきらめ、ほかの�
   wall.hanging = ["b"];
   // 60 秒待つと、あきらめたときがいつも b の番になり、c が映ることはない
   assert.equal(await wall.watch(75), "a c a c a");
+});
+
+test("切り替えの間隔が長くても、1 分で「データを更新できません」と出す", async () => {
+  const wall = await openWall({ rotateSeconds: "120" });
+  wall.hanging = ["a", "b", "c", "d"];
+  await wall.clock.advance(62000);
+  assert.ok(wall.stale());
 });
 
 test("映すビューのデータが来ない間も、ほかの画面の重大なアラートを出す", async () => {

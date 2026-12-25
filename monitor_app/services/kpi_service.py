@@ -2,8 +2,8 @@
 
 各カードはスカラー 1 値を返す SELECT を持つ。読み取り専用接続で実行し、
 目標との比較で状態(good / bad / neutral)を付けて返す。全カードの評価結果は
-ビューと同じ共有キャッシュ(キー ``('__kpis__',)``)に載せ、ホーム・Kiosk の
-定期ポーリングでデータが変わっていなければ再評価しない。
+ビューと同じ共有キャッシュに載せ、ホーム・Kiosk の定期ポーリングでデータが
+変わっていなければ再評価しない。
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ import logging
 import math
 import re
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from typing import Any
 
 from sqlalchemy import text
@@ -24,10 +25,6 @@ from .view_cache import ViewCache
 from .view_service import is_time_relative
 
 logger = logging.getLogger("monitor_app.kpi")
-
-#: 共有キャッシュ上のキー(ビュー名と衝突しないタプル)。
-CACHE_KEY = ("__kpis__",)
-
 
 #: 書式の中の、小数点以下の桁数("{:,.0f}" の 0)。
 _DIGITS = re.compile(r"(\{[^{}]*\.)(\d+)([f%]\})")
@@ -137,16 +134,20 @@ class KpiService:
         「KPI 枚数 × 頻度」の接続が発生していた。結果は共有キャッシュに載せ、
         失敗した KPI を含む結果は残さない(次の呼び出しで評価し直す)。
         """
+        queries = tuple(card.query for card in self.config.kpis.values())
+
+        def turn() -> AbstractContextManager[None]:
+            return self.db.running.turn(queries, "KPI カード")
+
         if self.cache is None:
-            return self._compute()
-        time_relative = any(
-            is_time_relative(c.query) for c in self.config.kpis.values()
-        )
+            with turn():
+                return self._compute()
         cards = self.cache.get_or_compute(
-            CACHE_KEY,
+            ("kpis", queries),
             self._compute,
-            time_relative=time_relative,
+            time_relative=any(map(is_time_relative, queries)),
             cacheable=_all_succeeded,
+            turn=turn,
         )
         # 呼び出し側が書き換えても共有キャッシュを壊さないようコピーを返す。
         return [dict(card) for card in cards]
