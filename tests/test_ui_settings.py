@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, inspect, text
 
 from monitor_app import (
+    AlertDisplay,
     AlertRule,
     ChartDef,
     DashboardCard,
@@ -491,6 +492,42 @@ def test_put_without_the_layout_as_older_clients_send_it_means_the_defaults():
     res = _save(client, body, body["settings"])
     assert res.status_code == 200, res.text
     assert app.state.config.dashboard == DashboardConfig(columns=2)
+
+
+def test_put_without_the_alert_keys_as_older_clients_send_it_means_the_defaults():
+    config = _config(
+        alerts=[AlertRule(**_RULE, enabled=False)],
+        alert_display=AlertDisplay(info="off", blink=False),
+    )
+    app = _app(config)
+    client = TestClient(app)
+    body = _load(client)
+    del body["settings"]["alert_display"], body["settings"]["alerts"][0]["enabled"]
+    res = _save(client, body, body["settings"])
+    assert res.status_code == 200, res.text
+    assert app.state.config.alert_display == AlertDisplay()
+    assert app.state.config.alerts == [AlertRule(**_RULE)]
+
+
+def test_alert_display_is_changed_field_by_field_and_survives_a_restart(tmp_path):
+    url = f"sqlite:///{tmp_path / 'db.sqlite'}"
+    config = _config(alert_display=AlertDisplay(warning="summary"))
+    client = TestClient(_app(config, database_url=url))
+    res = _patch(client, {"alert_display": {"info": "off", "blink": False}})
+    assert res.status_code == 200, res.text
+    app = _app(config, database_url=url)
+    expected = AlertDisplay(warning="summary", info="off", blink=False)
+    assert app.state.config.alert_display == expected
+    assert _stored(app) == {"alert_display": {"info": "off", "blink": False}}
+
+
+def test_critical_alerts_cannot_be_hidden():
+    client = TestClient(_app())
+    res = _patch(client, {"alert_display": {"critical": "off"}})
+    assert res.status_code == 422
+    [issue] = res.json()["issues"]
+    assert issue["message"].startswith("alert_display → critical")
+    assert issue["blocking"] is True
 
 
 def test_an_alert_is_switched_off_and_on_without_a_restart():

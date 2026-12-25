@@ -309,6 +309,7 @@ config = MonitorConfig(
 | `tables` | `{}` | テーブル名 → `TableDef` |
 | `views` | `{}` | ビュー名 → `ViewDef` |
 | `alerts` | `[]` | `AlertRule` のリスト |
+| `alert_display` | `AlertDisplay()` | 発生中のアラートの画面での見せ方。`AlertDisplay` |
 | `kpis` | `{}` | KPI の名前 → `KpiCard` |
 | `kiosk` | (未設定) | `KioskConfig`。未設定でも `/kiosk` は開け、すべてのビューを 15 秒ごとにダークテーマで切り替える |
 | `sources` | `{}` | ソースの名前 → `SourceDef` |
@@ -400,6 +401,16 @@ config = MonitorConfig(
 | `message` | `""` | 画面と通知に出す文。空なら `temp_trend.temp > 80.0` のような文を作る |
 | `notify` | `[]` | 通知先(`"console"`・`"webhook"`・`"email"`)。画面には通知先が無くても出る |
 | `enabled` | `True` | `False` なら、設定に残したまま止める(評価も通知もしない) |
+
+**`AlertDisplay`**(`alert_display`。画面での見せ方だけを決める。評価・通知・`/api/alerts` には効かない)
+
+| キー | 既定値 | 説明 |
+|---|---|---|
+| `critical` | `"rows"` | `"critical"` のアラートの出し方。`"rows"`(1 件ずつ)か `"summary"`(1 行にまとめる)。出さない設定は無い。要らないルールは `enabled=False` で止めるか、`level` を下げる |
+| `warning` | `"rows"` | `"warning"` のアラートの出し方。`"rows"`・`"summary"`・`"off"`(出さない) |
+| `info` | `"rows"` | `"info"` のアラートの出し方。`"rows"`・`"summary"`・`"off"` |
+| `blink` | `True` | `"critical"` のアラートの枠とランプを点滅させる。`False` なら点いたままにする |
+| `hold_kiosk` | `True` | `"critical"` のアラートの間、大型表示はそのビューに留まる。`False` なら切り替えを続ける |
 
 **`KpiCard`**(`kpis` の値)
 

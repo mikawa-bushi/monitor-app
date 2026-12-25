@@ -12,7 +12,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from monitor_app import AlertRule, MonitorConfig, TableDef, ViewDef
+from monitor_app import AlertDisplay, AlertRule, MonitorConfig, TableDef, ViewDef
 from monitor_app.api.routers.views import _sse_event_stream
 from monitor_app.main import create_app
 from monitor_app.services.alert_scheduler import AlertScheduler
@@ -165,6 +165,17 @@ def test_a_disabled_rule_with_the_same_condition_changes_nothing(notified, order
 # ---------------------------------------------------------------------------
 # HTTP の読み取り経路
 # ---------------------------------------------------------------------------
+def test_alert_display_changes_neither_the_api_nor_the_notifications(notified):
+    config = _with_rules({"level": "warning"})
+    config.alert_display = AlertDisplay(warning="off")
+    client = TestClient(create_app(config, _settings()))
+    client.post("/api/ingest/t", json=[{"id": 1, "temp": 95}])
+    alerts = client.get("/api/views/v").json()["alerts"]
+    assert [a["level"] for a in alerts] == ["warning"]
+    assert client.get("/api/alerts").json()["alerts"] == alerts
+    assert [level for _, level in notified] == ["warning"]
+
+
 def test_paged_get_does_not_evaluate_but_reports_active_alerts(app, evaluations):
     client = TestClient(app)
     page = client.get("/api/views/v", params={"limit": 1}).json()

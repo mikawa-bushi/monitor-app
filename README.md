@@ -426,6 +426,7 @@ config = MonitorConfig(
 | `tables` | `{}` | Table name → `TableDef` |
 | `views` | `{}` | View name → `ViewDef` |
 | `alerts` | `[]` | List of `AlertRule` |
+| `alert_display` | `AlertDisplay()` | How active alerts look on the screens: `AlertDisplay` |
 | `kpis` | `{}` | KPI name → `KpiCard` |
 | `kiosk` | (unset) | `KioskConfig`. Without it `/kiosk` still works and rotates all views every 15 seconds in the dark theme |
 | `sources` | `{}` | Source name → `SourceDef` |
@@ -517,6 +518,16 @@ config = MonitorConfig(
 | `message` | `""` | Text for the pages and the notifications. Empty: a text such as `temp_trend.temp > 80.0` |
 | `notify` | `[]` | Channels (`"console"`, `"webhook"`, `"email"`). The pages show the alert without any channel |
 | `enabled` | `True` | `False` keeps the rule in the settings but switches it off: it is not evaluated and sends nothing |
+
+**`AlertDisplay`** (`alert_display`; only how alerts look. Evaluation, notifications and `/api/alerts` ignore it)
+
+| Key | Default | Description |
+|---|---|---|
+| `critical` | `"rows"` | How `"critical"` alerts are shown: `"rows"` (one by one) or `"summary"` (folded into one row). They cannot be hidden: switch a rule off with `enabled=False` or lower its `level` instead |
+| `warning` | `"rows"` | How `"warning"` alerts are shown: `"rows"`, `"summary"` or `"off"` (not shown) |
+| `info` | `"rows"` | How `"info"` alerts are shown: `"rows"`, `"summary"` or `"off"` |
+| `blink` | `True` | The frame and the light of a `"critical"` alert blink. `False` keeps them steady |
+| `hold_kiosk` | `True` | While a `"critical"` alert is active, the wallboard stays on its view. `False` keeps the rotation going |
 
 **`KpiCard`** (values of `kpis`)
 
