@@ -23,6 +23,7 @@ from sqlalchemy import text
 from monitor_app import AlertRule, MonitorConfig, TableDef, ViewDef
 from monitor_app.api.routers.views import _sse_event_stream
 from monitor_app.api.schemas import ViewDataResponse
+from monitor_app.checks import run_checks
 from monitor_app.main import create_app
 from monitor_app.services import view_service as view_service_mod
 from monitor_app.services.view_service import ViewSnapshot, dumps, is_time_relative
@@ -439,6 +440,16 @@ def capped_client():
 def test_max_rows_caps_full_and_paged_results(capped_client, params, ids):
     data = capped_client.get("/api/views/capped", params=params).json()["data"]
     assert [row["id"] for row in data] == ids
+
+
+def test_a_query_that_ends_in_a_comment_can_be_limited():
+    query = "SELECT n FROM (SELECT 1 AS n UNION SELECT 2) ORDER BY n -- 古い順"
+    views = {"v": ViewDef(query=query), "capped": ViewDef(query=query, max_rows=1)}
+    config = MonitorConfig(views=views)
+    assert run_checks(config, _settings()) == []
+    client = TestClient(create_app(config, _settings()))
+    for path in ("/api/views/v?limit=1", "/api/views/capped"):
+        assert client.get(path).json()["data"] == [{"n": 1}]
 
 
 def test_alerts_use_the_capped_rows_as_full_data(capped_client):

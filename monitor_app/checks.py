@@ -455,6 +455,8 @@ def _dry_run(
     from sqlalchemy import text
     from sqlalchemy.exc import SQLAlchemyError
 
+    from .services.view_service import subquery
+
     def attempt(sql: str) -> tuple[list[str] | None, str | None]:
         """(結果の列名, エラー)。時間切れなら (None, None)。"""
         try:
@@ -471,7 +473,7 @@ def _dry_run(
 
     wrapped, wrap_error = (None, None)
     if wrap:
-        wrapped, wrap_error = attempt(f"SELECT * FROM ({query}) AS _sub LIMIT 0")
+        wrapped, wrap_error = attempt(subquery(query) + " LIMIT 0")
     bare, bare_error = (None, None)
     if empty_db:  # 実データのある DB では重い集計などを実行しない
         bare, bare_error = attempt(query)
@@ -590,7 +592,7 @@ class _SqlChecker:
                     "sql-limit-wrap",
                     f"{label} の SQL は、行数を絞る副問い合わせ (...) LIMIT で包むと"
                     f"失敗します: {run.error}",
-                    "末尾の -- コメントを消すか /* */ に書き換えてください"
+                    "末尾の ; と、その後ろのコメントを消してください"
                     "(ページ送りなど行数を指定した取得で失敗します)",
                 )
             )

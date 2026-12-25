@@ -129,7 +129,7 @@ def test_query_that_cannot_be_wrapped_is_reported_but_columns_still_checked():
     config = _base(
         views={
             "v": ViewDef(
-                query="SELECT ts, temp FROM sensors -- newest",
+                query="SELECT ts, temp FROM sensors; -- newest",
                 chart=ChartDef(x="ts", y="tmp"),
             )
         }
@@ -146,7 +146,7 @@ def test_internal_tables_and_tables_only_in_the_db_file(tmp_path):
         views={
             "audit": ViewDef(query="SELECT table_name, action FROM _audit"),
             "legacy": ViewDef(query="SELECT id, note FROM legacy"),
-            "legacy_note": ViewDef(query="SELECT note FROM legacy -- tail comment"),
+            "legacy_note": ViewDef(query="SELECT note FROM legacy; -- old"),
             "ghost": ViewDef(query="SELECT * FROM ghost"),
         },
         alerts=[AlertRule(view="legacy", column="nope", op=">", value=1)],
@@ -629,7 +629,7 @@ def test_endless_queries_are_cut_off(monkeypatch):
     config = _base(
         views={
             "v": ViewDef(query=endless),
-            "w": ViewDef(query=endless + " -- 包むと失敗する"),
+            "w": ViewDef(query=endless + "; -- 包むと失敗する"),
         },
         kpis={"k": KpiCard(title="k", query=endless)},
         alerts=[AlertRule(view="v", column="n", op=">", value=1)],
