@@ -64,10 +64,10 @@ def test_settings_errors_name_the_variable_and_the_allowed_values(
 
 
 def test_list_settings_explain_the_json_format(monkeypatch):
-    message = settings_error_message(
-        _error(monkeypatch, MONITOR_CORS_ORIGINS="http://a,http://b")
-    )
+    error = _error(monkeypatch, MONITOR_CORS_ORIGINS="http://a,http://b")
+    message = settings_error_message(error)
     assert "JSON 形式" in message
+    assert "http://a," not in message + str(error)  # URL は表示しない(README の約束)
 
 
 def test_several_errors_are_listed_on_one_line(monkeypatch):

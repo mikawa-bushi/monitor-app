@@ -15,7 +15,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Literal, NamedTuple
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .envfile import read_env_file
 
@@ -72,12 +72,18 @@ class AppSettings(BaseModel):
     後ろのファイルが優先。None なら読まない)。
     """
 
+    # 値にはパスワードを含む URL もあるので、エラーの文に入れない。
+    model_config = ConfigDict(hide_input_in_errors=True)
+
     def __init__(
         self,
         *,
         _env_file: str | os.PathLike | Iterable[str | os.PathLike] | None = ENV_FILE,
         **values: object,
     ) -> None:
+        for name in values:
+            if name.startswith("_"):
+                raise TypeError(f"AppSettings に {name} という引数はありません")
         if _env_file is None:
             _env_file = ()
         elif isinstance(_env_file, (str, os.PathLike)):
@@ -450,8 +456,8 @@ def unknown_env_problems(
 # ---------------------------------------------------------------------------
 # 実行時設定の値の誤り(MONITOR_PORT=abc など)の短い説明
 # ---------------------------------------------------------------------------
-#: 値を表示しない設定(パスワード・キー・接続先 URL などの秘密を含み得る)。
-_SECRET_FIELD = re.compile(r"pass|pwd|secret|token|key|url", re.IGNORECASE)
+#: 値を表示しない設定(パスワード・キー・URL などの秘密を含み得る)。
+_SECRET_FIELD = re.compile(r"pass|pwd|secret|token|key|url|origins", re.IGNORECASE)
 #: 1 つのメッセージに並べる誤りの数の上限。
 _MAX_LISTED_ERRORS = 3
 #: 表示する値の長さの上限。
