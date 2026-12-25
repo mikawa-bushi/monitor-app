@@ -8,7 +8,7 @@ rem cmd.exe reads .bat files in the console code page (cp932 on Japanese
 rem Windows), so this file is ASCII unless a path needs other characters;
 rem then it is UTF-8 and "chcp 65001" below switches the code page first.
 rem PYTHONSAFEPATH=1 (Python 3.11+): "python -m" does not import modules from this
-rem folder, so a file such as typer.py placed here cannot replace a library.
+rem folder, so a file such as fastapi.py placed here cannot replace a library.
 @CHCP@cd /d "%~dp0"
 set PYTHONUTF8=1
 set PYTHONSAFEPATH=1

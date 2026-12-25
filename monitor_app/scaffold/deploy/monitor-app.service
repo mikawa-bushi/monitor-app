@@ -24,7 +24,7 @@ Type=simple
 User=@USER@
 WorkingDirectory=@WORKING_DIRECTORY@
 # PYTHONSAFEPATH=1(Python 3.11 以降): python -m がこのフォルダのモジュールを読まない
-# (フォルダに置かれた typer.py などが、ライブラリの代わりに読み込まれない)。
+# (フォルダに置かれた fastapi.py などが、ライブラリの代わりに読み込まれない)。
 Environment=PYTHONUNBUFFERED=1 PYTHONUTF8=1 PYTHONSAFEPATH=1
 # Environment=HTTPS_PROXY=http://proxy.example.com:8080
 ExecStart=@EXEC_START@
