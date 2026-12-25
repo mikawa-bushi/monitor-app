@@ -42,6 +42,12 @@ def test_a_name_after_two_hyphens_may_start_with_a_hyphen(tmp_path):
     assert (tmp_path / "-p" / "config.py").is_file()
 
 
+def test_two_hyphens_may_stand_before_the_command(tmp_path):
+    result = _run("--", "startproject", "proj")
+    assert result.exit_code == 0, result.output
+    assert (tmp_path / "proj" / "config.py").is_file()
+
+
 @pytest.mark.parametrize(
     ("args", "prog", "message"),
     [
@@ -115,6 +121,20 @@ def test_a_closed_pipe_ends_the_command_quietly(tmp_path, args):
     assert (done.returncode, done.stderr) == (1, b"")
 
 
+@pytest.mark.skipif(os.name == "nt", reason="sh が無い")
+def test_a_command_works_without_a_standard_output(tmp_path):
+    done = subprocess.run(
+        f'"{sys.executable}" -m monitor_app startproject proj >&-',
+        shell=True,
+        cwd=tmp_path,
+        env=helpers.child_env(),
+        stderr=subprocess.PIPE,
+        timeout=60,
+    )
+    assert (done.returncode, done.stderr) == (0, b"")
+    assert (tmp_path / "proj" / "config.py").is_file()
+
+
 def test_redirected_usage_errors_have_no_colors(tmp_path):
     """標準出力だけが端末のとき、ファイルやパイプへ向けた誤りの説明に色を付けない。"""
     pty = pytest.importorskip("pty")
@@ -142,7 +162,7 @@ def test_help_fits_in_80_columns(args):
 
 
 def test_help_wraps_without_breaking_words_or_joining_paragraphs(monkeypatch):
-    monkeypatch.setenv("COLUMNS", "32")
+    monkeypatch.setenv("COLUMNS", "30")
     description = """全角の文字は 2 桁と数える。
 
     改行した日本語は
@@ -154,8 +174,9 @@ def test_help_wraps_without_breaking_words_or_joining_paragraphs(monkeypatch):
         "\n"
         "全角の文字は 2 桁と数える。\n"
         "\n"
-        "改行した日本語はつなげて、英数\n"
-        "字の語(--import-csv-if-empty\n"
-        "など)は切らない。\n"
+        "改行した日本語はつなげて、英\n"
+        "数字の語\n"
+        "(--import-csv-if-empty など)\n"
+        "は切らない。\n"
         "\n"
     ), shown
