@@ -10,6 +10,7 @@ pytest-asyncio は導入していないため、ループ系は ``asyncio.run`` 
 from __future__ import annotations
 
 import asyncio
+import functools
 import http.client
 import logging
 import signal
@@ -334,6 +335,25 @@ def test_streams_end_when_the_program_awaits_the_server_through_an_object(loop):
         page.read()
 
 
+def test_streams_end_when_a_middleware_replaces_the_state(loop):
+    """ログインした人を ``scope["state"]`` に入れるミドルウェアなど。"""
+
+    class Login:
+        def __init__(self, app):
+            self.app = app
+
+        async def __call__(self, scope, receive, send):
+            await self.app({**scope, "state": {"user": "guest"}}, receive, send)
+
+    app = _view_app()
+    app.add_middleware(Login)
+    with _embedded_server(app, loop) as (server, port):
+        page = _open_stream(port)
+        _read_messages(page, 1)
+        server.should_exit = True
+        page.read()
+
+
 def test_streams_end_when_the_server_reaches_its_request_limit(loop):
     with _embedded_server(_view_app(), loop, limit_max_requests=1) as (_server, port):
         page = _open_stream(port)
@@ -504,6 +524,74 @@ def test_nothing_is_sent_after_the_end_of_a_stream(caplog, monkeypatch, loop):
         time.sleep(2)  # reload と ping が、この順に送信を待つ
         assert b"data: settings changed\r\n" in page.read()
     assert [r for r in caplog.records if r.levelno >= logging.ERROR] == []
+
+
+async def _serve_page(app, send):
+    """uvicorn 以外のサーバー(ASGI 2.4)の代わりに、画面 1 つの要求を app に渡す。"""
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": "2.4"},
+        "http_version": "2",
+        "method": "GET",
+        "scheme": "http",
+        "path": "/api/views/v1/stream",
+        "query_string": b"",
+        "headers": [(b"host", b"127.0.0.1")],
+        "client": ("127.0.0.1", 50000),
+        "server": ("127.0.0.1", 80),
+    }
+    await app(scope, asyncio.Event().wait, send)
+
+
+def test_a_program_may_serve_the_app_itself_after_its_server_stopped():
+    """止まった Server を、その後に同じタスクで受けた要求の Server と取り違えない。"""
+    app = _view_app(refresh_interval_ms=60_000)
+    server = uvicorn.Server(uvicorn.Config(app, port=0, log_level="warning"))
+    sent = []
+
+    async def send(message):
+        sent.append(message.get("body"))
+
+    async def run():
+        stop = functools.partial(setattr, server, "should_exit", True)
+        asyncio.get_running_loop().call_later(0.2, stop)
+        await server.serve()
+        await asyncio.wait_for(_serve_page(app, send), 1)
+
+    with pytest.raises(TimeoutError):  # 画面は開いたまま
+        asyncio.run(run())
+    assert [body[:14] for body in sent if body] == [b"event: message"]
+
+
+def test_a_ping_is_not_sent_in_the_middle_of_an_event(monkeypatch):
+    """gunicorn は HTTP/2 で、大きなイベントを分けて送る。"""
+    app = _view_app("SELECT random() AS id, 2 AS v", refresh_interval_ms=250)
+    monkeypatch.setattr(views_router, "_PING_INTERVAL", 0.01)
+    sent = []
+
+    async def send(message):
+        sent.append("begin")
+        await asyncio.sleep(0.05)
+        sent.append("end")
+
+    with pytest.raises(TimeoutError):  # 画面は開いたまま
+        asyncio.run(asyncio.wait_for(_serve_page(app, send), 1))
+    assert len(sent) > 10
+    assert sent == ["begin", "end"] * (len(sent) // 2) + ["begin"] * (len(sent) % 2)
+
+
+def test_a_closed_page_ends_its_stream_without_an_error():
+    """ASGI 2.4 のサーバーでは、閉じた画面への ``send`` が OSError になる。"""
+    app = _view_app()
+    sent = []
+
+    async def send(message):
+        if sent:
+            raise OSError
+        sent.append(message["type"])
+
+    asyncio.run(asyncio.wait_for(_serve_page(app, send), 10))
+    assert sent == ["http.response.start"]
 
 
 def test_a_waiting_page_is_pinged_even_while_the_query_runs(monkeypatch, loop):

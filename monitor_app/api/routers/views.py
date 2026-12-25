@@ -19,6 +19,7 @@ import io
 import re
 import unicodedata
 from collections.abc import Callable
+from contextvars import ContextVar
 from urllib.parse import quote
 
 import anyio
@@ -60,8 +61,10 @@ _STOP_POLL = 0.5
 #: 変化が無い間も SSE で何かを送る間隔(秒)。途中の機器に、使っていない接続として
 #: 切られないようにする。
 _PING_INTERVAL = 15.0
-#: リクエストを受けた uvicorn の Server を ``request.state`` に入れる名前。
-_SERVER = "monitor_app_uvicorn_server"
+#: このリクエストを受けた uvicorn の Server。``request.state`` にも同じ名前で入れる。
+_server: ContextVar[Server | None] = ContextVar(
+    "monitor_app_uvicorn_server", default=None
+)
 
 
 # ---------------------------------------------------------------------------
@@ -407,19 +410,24 @@ async def _next_frame(
 
 
 def _known_to_requests(method):
-    """uvicorn の ``Server`` のメソッドに、自分を ``request.state`` へ入れる処理を足す。"""
+    """uvicorn の ``Server`` のメソッドに、自分をリクエストへ知らせる処理を足す。"""
 
     @functools.wraps(method)
     async def wrapper(self: Server, *args, **kwargs):
-        self.lifespan.state[_SERVER] = self  # どのリクエストの state も、この辞書の写し
-        return await method(self, *args, **kwargs)
+        self.lifespan.state[_server.name] = self  # request.state は、この辞書の写し
+        token = _server.set(self)
+        try:
+            return await method(self, *args, **kwargs)
+        finally:
+            _server.reset(token)
 
     return wrapper
 
 
-# uvicorn は、アプリに Server を渡さない。startup は最初のリクエストより先に呼ばれる。
-# on_tick(動いている間、0.1 秒ごと)は、このモジュールが import される前から動いている
-# Server のため(ほかのアプリの lifespan の中で、monitor-app を読み込むプログラムなど)。
+# uvicorn は、アプリに Server を渡さない。startup は待ち受けを始めるところなので、その間の
+# ContextVar が、どのリクエストにも引き継がれる。on_tick(動いている間、0.1 秒ごと)は、この
+# モジュールが import される前から動いている Server のため(ほかのアプリの lifespan の中で、
+# monitor-app を読み込むプログラムなど)。そのときは request.state だけに入る。
 Server.startup = _known_to_requests(Server.startup)
 Server.on_tick = _known_to_requests(Server.on_tick)
 
@@ -482,14 +490,16 @@ class _EventStream(StreamingResponse):
     media_type = "text/event-stream"
 
     async def stream_response(self, send) -> None:
+        # サーバーが大きなイベントを分けて送る途中に、ping を挟まない
+        turn = anyio.Lock()
+
         async def write(text: str, more: bool = True) -> None:
-            await send(
-                {
-                    "type": "http.response.body",
-                    "body": text.encode(),
-                    "more_body": more,
-                }
-            )
+            body = {"type": "http.response.body", "body": text.encode()}
+            try:
+                async with turn:
+                    await send({**body, "more_body": more})
+            except OSError:  # 画面が閉じた(ASGI 2.4 のサーバー)
+                tasks.cancel_scope.cancel()
 
         async def ping() -> None:
             while True:
@@ -540,7 +550,8 @@ async def stream_view(
         interval,
         request.is_disconnected,
         revision=lambda: services.config_revision,
-        server=getattr(request.state, _SERVER, None),
+        # state は、ミドルウェアが自分の辞書に替えていることがある
+        server=_server.get() or getattr(request.state, _server.name, None),
     )
     return _EventStream(
         events,
