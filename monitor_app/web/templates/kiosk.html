@@ -39,7 +39,10 @@
                 <span class="kiosk-brand">{{ header_text }}</span>
                 <h1 id="kiosk-title">{{ app_title }}</h1>
             </div>
-            <span id="kiosk-clock" class="kiosk-clock"></span>
+            <div class="kiosk-side">
+                <span id="kiosk-clock" class="kiosk-clock"></span>
+                <span id="kiosk-stale" class="kiosk-stale" hidden>データを更新できません</span>
+            </div>
         </header>
 
         {# ローテーション進行バー(次の切替までの残り時間を可視化) #}

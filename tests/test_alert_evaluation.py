@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 import time
 
 import pytest
@@ -91,6 +92,7 @@ def test_same_digest_is_not_evaluated_again(evaluations):
 def test_direct_evaluation_resets_the_memo():
     engine = AlertEngine(_config(), _settings())
     engine.evaluate_view_if_changed("v", "d1", [{"temp": 95}])
+    engine.note_unreadable("v")
     engine.evaluate_view("v", [{"temp": 20}])  # 直接渡したデータで復帰した
     assert engine.active_alerts() == []
     # 同じハッシュでも、直接の評価で状態が変わったので評価し直す
@@ -292,6 +294,37 @@ def test_paginating_client_with_the_scheduler_does_not_flap(notified):
     while not notified and time.monotonic() < deadline:
         time.sleep(0.01)
     assert [level for _, level in notified] == ["critical"]
+
+
+def test_rules_that_cannot_be_checked_are_reported_as_a_warning(tmp_path, notified):
+    """確かめられないルールがあるのに「アラートはありません」と出さない。"""
+    config = _config()
+    [rule] = config.alerts
+    config.views["late"] = ViewDef(query="SELECT temp FROM late", title="後の表")
+    config.alerts = [
+        rule.model_copy(update={"view": "late", **changes})
+        for changes in ({}, {"op": "<", "value": 0}, {"value": 5, "enabled": False})
+    ]
+    path = tmp_path / "app.db"
+    settings = AppSettings(_env_file=None, database_url=f"sqlite:///{path}")
+    app = create_app(config, settings)
+    scheduler = AlertScheduler(app.state.alert_engine, app.state.view_service, 1.0)
+
+    def alerts(sql: str = "") -> list[tuple]:
+        with sqlite3.connect(path) as db:
+            db.executescript(sql)
+        scheduler.run_once()
+        body = TestClient(app).get("/api/alerts").json()
+        return [(a["level"], a["view_title"], a["count"]) for a in body["alerts"]]
+
+    fired, unchecked = ("critical", "後の表", 1), ("warning", "後の表", 2)
+    assert alerts() == [unchecked]
+    assert notified == []
+    assert alerts("CREATE TABLE late (temp); INSERT INTO late VALUES (95)") == [fired]
+    # 発火中のアラートは、最後に確かめた状態のまま残す
+    assert alerts("ALTER TABLE late RENAME TO gone") == [fired, unchecked]
+    assert alerts("ALTER TABLE gone RENAME TO late; UPDATE late SET temp = 20") == []
+    assert [level for _, level in notified] == ["critical", "info"]
 
 
 def test_scheduler_falls_back_for_duck_typed_engines():

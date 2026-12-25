@@ -59,6 +59,9 @@ class _FakeEngine:
     def evaluate_view(self, name, rows):
         self.evaluated.append(name)
 
+    def note_unreadable(self, name):
+        pass
+
 
 class _CountingViewService:
     def __init__(self):

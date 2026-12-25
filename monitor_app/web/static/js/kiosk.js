@@ -6,7 +6,7 @@
 // 依存する DOM(kiosk.html):
 //   #kiosk[data-rotate-seconds|data-refresh-interval]
 //   #kiosk-config(type="application/json"、{views: [{name, title, chart|null}]})
-//   #kiosk-title #kiosk-clock #status-light #alert-banner
+//   #kiosk-title #kiosk-stale #kiosk-clock #status-light #alert-banner
 //   #kiosk-progress-fill #kiosk-charts #kiosk-table-wrap
 //   #kiosk-main #kiosk-table #thead-row #tbody #kiosk-more #kiosk-dots
 // 依存するスクリプト: core.js(MonitorCore)、alerts-ui.js、table-render.js、
@@ -30,6 +30,7 @@
 
   const titleEl = document.getElementById("kiosk-title");
   const clockEl = document.getElementById("kiosk-clock");
+  const staleEl = document.getElementById("kiosk-stale");
   const lightEl = document.getElementById("status-light");
   const mainEl = document.getElementById("kiosk-main");
   const tableEl = document.getElementById("kiosk-table");
@@ -45,9 +46,11 @@
   const alertUi = window.MonitorAlerts.create(bannerEl, { links: false });
 
   let current = 0;
-  let shownIndex = -1; // 最後に描いたビュー(進行バーを流し直すかの判定に使う)
   let critical = []; // critical アラートが出ているビューの番号
+  const failing = new Set(); // 最後の取得か描画に失敗したビューの番号
+  let ring = allViews; // 順に映すビューの番号(follow が決める)
   let rotateTimer = null;
+  let turnEnds = 0; // 次に切り替える時刻
   let refresher = null; // 現在ビューの定期取得(MonitorCore.poll)
   const viewTracker = Core.tracker(); // 表示中のビューの応答が変わったか
 
@@ -118,11 +121,10 @@
     moreEl.style.height = room - Math.max(...shown) + "px";
   }
 
+  // 取得か描画に失敗した(#E9)。前の内容を残すので、古いことをランプの色と言葉で示す
   function markStale() {
-    // 取得失敗を可視化する(#E9)。大型表示は誰も操作しないため、古い表示の
-    // まま気付けないと現場判断を誤る。ライトを stale 状態にして明示する。
     lightEl.className = "status-light stale";
-    lightEl.title = "接続エラー — データが更新されていません";
+    staleEl.hidden = false;
   }
 
   async function loadCurrent() {
@@ -130,27 +132,24 @@
     const index = current;
     const view = views[index];
     if (!view) return true;
-    let payload;
     try {
-      payload = await Core.getJson("/api/views/" + encodeURIComponent(view.name), viewTracker);
-    } catch (e) {
-      if (index === current) markStale();
-      return false;
-    }
-    if (index !== current) {
-      // 取得中に別のビューへ切り替わった: この結果は描かない(新しいビューの取得が続く)
-      viewTracker.reset();
+      const payload = await Core.getJson("/api/views/" + encodeURIComponent(view.name), viewTracker);
+      if (index !== current) {
+        // 取得中に別のビューへ切り替わった: この結果は描かない(新しいビューの取得が続く)
+        viewTracker.reset();
+      } else if (payload !== Core.UNCHANGED) {
+        renderView(index, view, payload);
+      }
       return true;
-    }
-    if (payload === Core.UNCHANGED) return true; // 表示中の内容と同じ
-    try {
-      renderView(index, view, payload);
     } catch (e) {
       viewTracker.reset(); // 描けなかった応答は「変化なし」扱いにせず、次の取得で描き直す
-      markStale();
+      failing.add(index);
+      if (index === current) {
+        markStale();
+        follow();
+      }
       return false;
     }
-    return true;
   }
 
   function renderView(index, view, payload) {
@@ -165,13 +164,15 @@
     alertUi.update(alerts);
     countHiddenRows();
     setLight(alerts);
-    lightEl.removeAttribute("title");
+    staleEl.hidden = true;
     markDot();
-    // 進行バーは、ビューが替わったときだけ最初から流し直す
-    // (データが更新されるたびに戻すと、更新間隔がローテーションより短いとき最後まで進まない)
-    if (index !== shownIndex) updateProgress();
-    shownIndex = index;
-    follow(alerts);
+    critical = allViews.filter(function (i) {
+      return alerts.some(function (a) {
+        return a.level === "critical" && a.view === views[i].name;
+      });
+    });
+    failing.delete(index);
+    follow();
   }
 
   // 表示するビューを切り替え、すぐに取得する(実行中の取得があれば終わった直後)
@@ -183,55 +184,53 @@
   }
 
   // --- ローテーションと進行バー ----------------------------------------------
-  // 順に映すビューの番号。critical アラートのビューがあればそれだけ、無ければすべて
-  function ring() {
-    return critical.length ? critical : allViews;
-  }
-
-  // 次に映すビュー。いまのビューが上の一覧に無ければ(名前を押して映している間)、先頭
+  // 次に映すビュー。いまのビューが ring に無ければ(名前を押して映している間)、先頭
   function nextView() {
-    const r = ring();
-    return r[(r.indexOf(current) + 1) % r.length];
+    return ring[(ring.indexOf(current) + 1) % ring.length];
   }
 
-  // どのビューの応答にもアプリ全体のアラートが入っているので、いま映しているビューの
-  // 応答から、映すべきビューが分かる。いまのビューがそれに入っていなければ、すぐに移る
-  function follow(alerts) {
-    const next = allViews.filter(function (i) {
-      return alerts.some(function (a) {
-        return a.level === "critical" && a.view === views[i].name;
-      });
-    });
-    if (next.join() === critical.join()) return;
-    critical = next;
-    if (ring().indexOf(current) === -1) show(ring()[0]);
-    restartRotation();
+  // 順に映すビューを決める。critical アラートのビューがあればそれだけ、無ければすべて。
+  // アラートはどのビューの応答にも全部入っているが、取得できないビューに留まると 1 件も
+  // 届かなくなる。critical のビューがどれも取得できない間は、すべてのビューを順に映す
+  function follow() {
+    const reachable = critical.some(function (i) { return !failing.has(i); });
+    const next = reachable ? critical : allViews;
+    const changed = next.join() !== ring.join();
+    ring = next;
+    // 移らないときは時計を戻さない(ほかのアラートが出入りするたびに番が延びないように)
+    if (changed && !ring.includes(current)) {
+      show(ring[0]);
+      restartRotation();
+    }
+    updateProgress();
   }
 
+  // いまの番の残り時間で満ちるバー
   function updateProgress() {
     if (!progressEl) return;
+    progressEl.style.transition = "none";
     if (nextView() === current) {
       // 切り替えずに留まる間はバーを止める(critical 中は CSS が赤色にする)
-      progressEl.style.transition = "none";
       progressEl.style.width = critical.length ? "100%" : "0";
       return;
     }
-    progressEl.style.transition = "none";
-    progressEl.style.width = "0";
+    const left = Math.max(turnEnds - performance.now(), 0);
+    progressEl.style.width = 100 - (100 * left) / rotateMs + "%";
     // 一度レイアウトを確定させてから transition を有効化(リスタートのため)
     void progressEl.offsetWidth;
-    progressEl.style.transition = "width " + rotateMs + "ms linear";
+    progressEl.style.transition = "width " + left + "ms linear";
     progressEl.style.width = "100%";
   }
 
   function rotate() {
+    turnEnds = performance.now() + rotateMs;
     show(nextView());
   }
 
   function restartRotation() {
-    if (rotateTimer) clearInterval(rotateTimer);
+    clearInterval(rotateTimer);
     rotateTimer = setInterval(rotate, rotateMs);
-    updateProgress();
+    turnEnds = performance.now() + rotateMs;
   }
 
   function tickClock() {
