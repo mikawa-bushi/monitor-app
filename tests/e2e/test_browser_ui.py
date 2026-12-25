@@ -188,7 +188,13 @@ class Tab:
     def wait_for(self, expression: str, timeout: float = 8.0):
         deadline = time.monotonic() + timeout
         while True:
-            value = self.eval(expression)
+            try:
+                value = self.eval(expression)
+            except RuntimeError as exc:
+                # 次のページへ移る途中に重なると、評価は値を返さずに失敗する
+                if "navigated" not in str(exc):
+                    raise
+                value = None
             if value:
                 return value
             if time.monotonic() > deadline:
