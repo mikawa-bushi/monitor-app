@@ -1,10 +1,12 @@
 // 設定ページ(管理の機能)。/api/settings から使う設定を読み、画面で編集して、点検・保存する。
 // ビルド不要の素の JS。DOM は createElement と textContent だけで組む(innerHTML を使わない)。
+// 「アラート」のタブの中身は settings-alerts.js が描く。
 //
 // 依存する DOM(settings.html):
 //   #settings-app            … 全体(読み込み中は aria-busy="true")
 //   #settings-notice         … 読み込みのエラー・画面で変えた設定があることの知らせ
-//   [data-tab] / [data-panel] … タブのボタンと中身(同じ値で対応する)
+//   [data-tab] / [data-panel] … タブのボタンと中身(同じ値で対応する。その値が
+//                              アドレスの # の後ろにもなる: /settings#alerts)
 //   #settings-issues         … 点検の結果
 //   #settings-status         … 保存の状態
 //   #btn-check / #btn-save / #btn-discard / #btn-reset
@@ -53,18 +55,11 @@
     ["less_than", "より小さい"],
     ["equal_to", "等しい"],
   ];
-  const OPS = [
-    [">", "より大きい (>)"],
-    [">=", "以上 (>=)"],
-    ["<", "より小さい (<)"],
-    ["<=", "以下 (<=)"],
-    ["==", "等しい (==)"],
-    ["!=", "等しくない (!=)"],
-  ];
-  const CHANNEL_LABELS = { console: "サーバーのログ", webhook: "Webhook(Slack・Teams)", email: "メール" };
   const KPI_FORMATS = ["{:.0f}", "{:.1f}", "{:.2f}", "{:,.0f}", "{:.1f} %"];
   // ビュー・KPI の名前に使えない文字(URL・SQL・一括取得の区切りを壊す)
   const UNSAFE_NAME = /['"/\\,:#?%]/;
+  // /settings?view=<ビュー名> で開いたとき、そのビューのアラートを開く(表のページのリンク)
+  const startView = new URLSearchParams(window.location.search).get("view");
 
   let loaded = null; // 最後に読み込んだ(保存した)API の応答
   let model = null; // 編集中の内容(画面用の形)
@@ -338,7 +333,7 @@
         theme: kiosk ? kiosk.theme : "dark",
       },
       dashboard: settings.dashboard,
-      alert_display: settings.alert_display,
+      alert_display: Object.assign({}, settings.alert_display),
     };
   }
 
@@ -427,7 +422,7 @@
             theme: m.kiosk.theme,
           }
         : null,
-      // この画面に出していない項目(ダッシュボードの並び・アラートの見せ方)も、そのまま返す
+      // この画面に出していない項目(ダッシュボードの並び)も、そのまま返す
       dashboard: Object.assign({}, m.dashboard, {
         views: m.dashboard.views.filter((name) => charts.includes(name)),
       }),
@@ -435,7 +430,7 @@
     });
   }
 
-  // 送る前に分かる誤り(名前の空欄・重複)。辞書にすると消えてしまうため、ここで止める。
+  // 送る前に分かる誤り。空欄や重なった名前は、辞書にすると消えてしまうため、ここで止める。
   function localIssues(m) {
     const issues = [];
     [
@@ -458,6 +453,11 @@
         }
         seen[name] = true;
       });
+    });
+    m.alerts.forEach(function (rule) {
+      if (rule.column && rule.value !== null) return;
+      const view = m.views.find((v) => v.name.trim() === rule.view);
+      issues.push({ level: "error", message: "「" + ((view && view.title) || rule.view) + "」のアラートの、列か値が空です" });
     });
     return issues;
   }
@@ -785,76 +785,6 @@
   }
 
   // ---------------------------------------------------------------------------
-  // アラート
-  // ---------------------------------------------------------------------------
-  function renderAlerts(panel) {
-    panel.appendChild(
-      h("p", {
-        className: "form-hint",
-        text: "ビューの列の値が条件に当てはまる行があると、画面にバナーを出して通知します。状態が変わったときに 1 回だけ通知します。",
-      })
-    );
-    const names = viewNames();
-    model.alerts.forEach(function (a, i) {
-      const cols = columnList(function () {
-        return a.view;
-      });
-      const channels = checklist(
-        a.notify,
-        loaded.notify_channels.map(function (ch) {
-          return [
-            ch.name,
-            [
-              CHANNEL_LABELS[ch.name] || ch.name,
-              ch.ready ? null : h("span", { className: "settings-badge", text: "未設定" }),
-            ],
-          ];
-        })
-      );
-      panel.appendChild(
-        h("div", { className: "card settings-alert" }, [
-          cols,
-          h("div", { className: "settings-grid" }, [
-            field(
-              "ビュー",
-              selectInput(a, "view", names.map((n) => [n, n]), {
-                onChange: function () {
-                  refreshColumnLists();
-                },
-              })
-            ),
-            field("列", textInput(a, "column", { list: cols.id })),
-            field("条件", selectInput(a, "op", OPS)),
-            field("値", numberInput(a, "value")),
-            field("レベル", selectInput(a, "level", window.MonitorAlerts.LEVELS)),
-            field("メッセージ", textInput(a, "message", { placeholder: "空なら条件から作ります" })),
-          ]),
-          h("div", { className: "form-row" }, [
-            h("span", { className: "settings-label", text: "通知先(何も選ばなければサーバーのログだけ)" }),
-            channels,
-          ]),
-          h("div", { className: "settings-item__footer" }, [
-            removeButton("このアラートを削除", model.alerts, i),
-          ]),
-        ])
-      );
-    });
-    panel.appendChild(
-      addButton("アラートを追加", model.alerts, function () {
-        return {
-          view: names[0] || "",
-          column: "",
-          op: ">",
-          value: null,
-          level: "warning",
-          message: "",
-          notify: [],
-        };
-      })
-    );
-  }
-
-  // ---------------------------------------------------------------------------
   // 大型表示
   // ---------------------------------------------------------------------------
   function renderDisplay(panel) {
@@ -895,6 +825,24 @@
   }
 
   // ---------------------------------------------------------------------------
+  // アラート(settings-alerts.js)
+  // ---------------------------------------------------------------------------
+  const alertEditor = window.MonitorSettingsAlerts.create(panels.alerts, {
+    h,
+    nextId,
+    field,
+    textInput,
+    numberInput,
+    selectInput,
+    checkInput,
+    checklist,
+    changed,
+    model: () => model,
+    columns: (view) => viewColumns[view],
+    channels: () => loaded.notify_channels,
+  });
+
+  // ---------------------------------------------------------------------------
   // 描画・状態
   // ---------------------------------------------------------------------------
   function render() {
@@ -902,7 +850,7 @@
     renderGeneral(clear("general"));
     renderViews(clear("views"));
     renderKpis(clear("kpis"));
-    renderAlerts(clear("alerts"));
+    alertEditor.render();
     renderDisplay(clear("display"));
   }
 
@@ -911,17 +859,19 @@
     return panels[name];
   }
 
-  function showTab(name) {
-    if (!panels[name]) name = "general";
+  // アドレスの # の後ろの名前のタブを出す(戻るボタン・読み込み直しでも同じタブになる)。
+  // ログインを挟むと # の後ろは消えるため、ビューの指定だけでもアラートのタブにする。
+  function showTab() {
+    let name = window.location.hash.slice(1);
+    if (!panels[name]) name = startView ? "alerts" : "general";
     tabs.forEach(function (tab) {
       tab.setAttribute("aria-selected", tab.dataset.tab === name ? "true" : "false");
     });
     Object.keys(panels).forEach(function (key) {
       panels[key].hidden = key !== name;
     });
-    if (window.history && window.history.replaceState) {
-      window.history.replaceState(null, "", "#" + name);
-    }
+    // ほかのタブで変えた画面の名前や列の見出しを、アラートの文に映す
+    if (name === "alerts" && model) alertEditor.render();
   }
 
   function setStatus(text, kind) {
@@ -947,7 +897,8 @@
     issuesEl.appendChild(h("h3", { text: title }));
     const list = h("ul", {});
     issues.forEach(function (issue) {
-      const label = issue.level === "error" ? "エラー" : issue.level === "warning" ? "警告" : "情報";
+      let label = issue.level === "error" ? "エラー" : issue.level === "warning" ? "警告" : "情報";
+      if (issue.level === "error" && issue.blocking === false) label = "前からあるエラー";
       list.appendChild(
         h("li", { className: "issue issue--" + issue.level }, [
           h("strong", { text: label + ": " }),
@@ -1061,7 +1012,7 @@
     const issues = localIssues(model);
     if (!issues.length) return false;
     showIssues(issues, "点検の結果", true);
-    setStatus("名前を直してください", "error");
+    setStatus("足りないところを直してください", "error");
     return true;
   }
 
@@ -1072,6 +1023,7 @@
       if (!r) return;
       viewColumns = Object.assign({}, viewColumns, r.data.view_columns || {});
       refreshColumnLists();
+      alertEditor.render();
       const c = counts(r.data.issues);
       showIssues(r.data.issues, "点検の結果", true);
       setStatus(
@@ -1100,7 +1052,7 @@
         return setStatus("エラーがあるため保存していません", "error");
       }
       accept(r.data);
-      showIssues(r.data.issues, "保存しました(警告があります)", true);
+      showIssues(r.data.issues, "保存しました。次の点を確かめてください", true);
       setStatus("保存しました。開いている画面は自動で読み直します", "ok");
     });
   }
@@ -1145,7 +1097,7 @@
 
   tabs.forEach(function (tab) {
     tab.addEventListener("click", function () {
-      showTab(tab.dataset.tab);
+      window.location.hash = tab.dataset.tab;
     });
   });
   buttons.check.addEventListener("click", check);
@@ -1158,6 +1110,10 @@
     ev.returnValue = "";
   });
 
-  showTab((window.location.hash || "").replace("#", ""));
-  load();
+  window.addEventListener("hashchange", showTab);
+
+  showTab();
+  load().then(function () {
+    if (model && startView && !panels.alerts.hidden) alertEditor.openView(startView);
+  });
 })();

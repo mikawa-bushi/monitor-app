@@ -10,6 +10,7 @@
     alert_display_json : str — AlertDisplay の JSON 文字列(アラートの見せ方)
     has_chart         : bool — chart 設定があれば True
     chart_json        : str — ChartDef の JSON 文字列(has_chart のときのみ使用)
+    can_set_alerts    : bool — 設定ページを使えれば True(アラートの設定へのリンクを出す)
 
   描画の流れ:
     このテンプレートは「空の器」だけを出力する。実データは static/js/app.js が
@@ -44,6 +45,9 @@
     <div class="page-head__actions">
         {# CSV エクスポート(フェーズ4・H)。bom=1 で BOM 付き UTF-8 にし、Excel で文字化けさせない #}
         <a class="back-link" href="{{ url_for('export_view', view_name=view_name) }}?format=csv&amp;bom=1">CSV をダウンロード</a>
+        {% if can_set_alerts %}
+        <a class="back-link" href="{{ url_for('settings_page') }}?view={{ view_name | urlencode }}#alerts">アラートを設定</a>
+        {% endif %}
         <span id="status" class="status">
             <span class="dot"></span>
             <span id="status-text">読み込み中</span>

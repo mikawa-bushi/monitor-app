@@ -1136,6 +1136,9 @@ def test_admin_session_cookie_cannot_be_replayed_after_logout():
         "/?edit=2",
         "/?edit=1&next=//evil.example",
         "/settings?edit=1",
+        "/settings?view=//evil.example",
+        "/settings?view=a&next=b",
+        "/settings?next=/upload",
     ],
 )
 def test_login_next_only_returns_inside_the_app(target):

@@ -653,7 +653,7 @@ top right of the dashboard, on the real cards:
 | General | App name, header and footer text, refresh interval and mode |
 | Views | Title, description, group, row limit, SQL, column labels, cell styles, chart (control and target lines); add and delete views |
 | KPIs | Title, SQL, unit, target, number format, linked view; add and delete KPIs |
-| Alerts | View, column, condition, value, level, message, channels; add and delete alerts |
+| Alerts | Condition (view, column, value), severity, text and channels of each alert; switch alerts off, add and delete them. How alerts look: per severity one by one, folded into one row or not shown; blinking and holding of the wallboard |
 | Wallboard | Rotation, theme and views |
 
 - Tables, `sources` and the favicon stay in `config.py` (changing them would
@@ -663,6 +663,12 @@ top right of the dashboard, on the real cards:
   Fields changed in the browser win over the same fields in `config.py`; the
   rest still come from `config.py` (a list such as the alerts is replaced as a
   whole). **Return to config.py** deletes the stored difference.
+- The condition of an alert reads as a sentence with choices in it ("when there
+  are rows whose [column] in [view] is less than [value], report them as
+  [critical]"). After every change, and before anything is saved, the page shows
+  how many rows of the current data match and the row that would appear on the
+  screens. 「アラートを設定」 on a table page (`/settings?view=<view>#alerts`)
+  opens the alerts of that table, or a new one when there is none.
 - Before saving, the same checks as `monitor-app check` run (dry-run of the
   SQL, alert and chart columns, channels); an error that the save would add
   blocks it. Errors that the settings in use already have are reported but do

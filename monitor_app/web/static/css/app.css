@@ -603,7 +603,7 @@ table.data tbody tr:hover { background: var(--hover); }
 .level-warning .alert-level { color: var(--warning-text); background: var(--warning-bg); }
 .level-info .alert-level { color: var(--accent); background: var(--info-bg); }
 
-.alert-text { font-weight: 600; }
+.alert-text { font-weight: 600; word-break: auto-phrase; } /* 日本語を、言葉の途中で折り返さない */
 .alert-count {
   font-weight: 400;
   color: var(--muted);
