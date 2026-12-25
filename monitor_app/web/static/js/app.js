@@ -8,6 +8,7 @@
 //   #view-title                         … 見出しの差し替え先
 //   #status / #status-text              … 接続状態インジケータ(class を live/error に変える)
 //   #thead-row / #tbody                 … テーブルの見出し行 / データ行の挿入先
+//   #table-message                      … 最初のデータが届くまで、表の代わりに出す文
 //   #row-count (任意)                   … 「表で見る」に添える行数
 // 依存するスクリプト: core.js(MonitorCore)、table-render.js(MonitorTable)、
 //   alerts-ui.js(MonitorAlerts)、chart 付きなら chart-view.js(MonitorChart)。
@@ -47,6 +48,7 @@
   const titleEl = document.getElementById("view-title");
   const theadRow = document.getElementById("thead-row");
   const tbody = document.getElementById("tbody");
+  const messageEl = document.getElementById("table-message");
   const statusEl = document.getElementById("status");
   const statusText = document.getElementById("status-text");
   const bannerEl = document.getElementById("alert-banner");
@@ -81,9 +83,21 @@
   const viewTracker = Core.tracker();
 
   function setStatus(state, text) {
-    statusEl.className = "status" + (state ? " " + state : "");
+    statusEl.className = "status " + state;
     statusText.textContent = text;
-    if (state === "error" && !loaded) chart.fail(); // 「読み込み中」のまま残さない
+  }
+
+  // 前に取れたデータは残す。まだ 1 度も取れていなければ、グラフと表の場所にも書く
+  function showError(text) {
+    setStatus("error", text);
+    if (loaded) return;
+    chart.fail();
+    messageEl.textContent = "データを取得できません";
+    messageEl.classList.add("failed");
+  }
+
+  function showFailure() {
+    showError(loaded ? "データを更新できません" : "データを取得できません");
   }
 
   function render(payload) {
@@ -99,6 +113,7 @@
     }
     alertFeed.receive(payload.alerts);
     chart.update(payload);
+    messageEl.hidden = true;
     loaded = true;
     setStatus("live", "自動更新中");
   }
@@ -126,7 +141,7 @@
     } catch (e) {
       // 描画で失敗した応答も「変化なし」扱いにせず、次の取得で描き直す
       viewTracker.reset();
-      setStatus("error", "取得に失敗しました");
+      showFailure();
       return false;
     }
   }
@@ -157,14 +172,15 @@
     sseErrors = 0;
     const es = new EventSource(Core.url(viewPath + "/stream"));
     source = es;
-    es.onopen = function () {
-      sseErrors = 0;
-      setStatus("live", "自動更新中");
-    };
     es.onmessage = function (ev) {
       sseErrors = 0;
       render(JSON.parse(ev.data));
     };
+    // つながっているが、サーバーがデータを取れない(取れるようになれば message が届く)
+    es.addEventListener("failed", function () {
+      sseErrors = 0;
+      showFailure();
+    });
     // 設定ページで保存した(サーバーが配信を終える)。新しい設定でページを読み直す。
     es.addEventListener("reload", function () {
       closeStream();
@@ -174,8 +190,8 @@
       if (source !== es) return; // 自分で閉じた古い接続
       // EventSource はネットワーク瞬断時、自動で再接続を試みる(readyState=
       // CONNECTING)。一過性の切断でポーリングへ恒久降格しないよう、連続失敗が
-      // 閾値を超えたときだけフォールバックする(#U2)。成功時に sseErrors は
-      // onopen/onmessage で 0 に戻る。
+      // 閾値を超えたときだけフォールバックする(#U2)。sseErrors は、つながっただけでは
+      // なく、何かが届いたときに 0 に戻る(つながってもすぐ切れるサーバーがあるため)。
       if (es.readyState === EventSource.CLOSED) {
         // サーバ/プロキシが event-stream を返さない等の致命的失敗 → 即降格。
         fallbackToPolling();
@@ -183,7 +199,7 @@
       }
       // CONNECTING: ブラウザが自動再接続中。閾値まで待つ。
       sseErrors += 1;
-      setStatus("error", "再接続中… (" + sseErrors + "/" + MAX_SSE_ERRORS + ")");
+      showError("つなぎ直しています");
       if (sseErrors >= MAX_SSE_ERRORS) {
         fallbackToPolling();
       }

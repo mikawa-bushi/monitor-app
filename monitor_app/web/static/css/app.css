@@ -685,7 +685,8 @@ a.alert-source::after { content: " →"; }
 .chart-plot { position: relative; flex: 1; min-height: 140px; }
 .chart-plot canvas { position: absolute; top: 0; left: 0; } /* 枠を押し広げず、枠と一緒に縮む */
 .chart-message { margin: auto; font-size: 1.2em; color: var(--muted); }
-.chart-message.failed { font-weight: 600; color: var(--warning-text); }
+.chart-message.failed,
+.empty.failed { font-weight: 600; color: var(--warning-text); }
 
 /* 凡例。最初のボタンの余白の分だけ左へずらし、見本をグラフの左端にそろえる */
 .chart-legend { display: flex; flex-wrap: wrap; margin: -4px 0 0 -0.5em; }
@@ -772,6 +773,7 @@ a.kpi-card:hover { background-image: var(--hover-layer); }
   color: var(--muted);
   font-size: 12.5px;
   word-break: keep-all;    /* 「120,000,000 円以上」は、空白のところで折り返す */
+  word-break: auto-phrase; /* 対応するブラウザでは、「データを取得できません」も言葉の間で */
 }
 .kpi-state {
   display: inline-flex;

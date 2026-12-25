@@ -16,7 +16,6 @@ import asyncio
 import csv
 import hashlib
 import io
-import logging
 import re
 import unicodedata
 from collections.abc import Callable, Sequence
@@ -42,8 +41,6 @@ from ...settings.declarative import MonitorConfig
 from ...web.serving import GZIP_COMPRESSLEVEL, GZIP_MINIMUM_SIZE, accepts_gzip
 from ..deps import get_alert_engine, get_config, get_view_service, require_read_auth
 from ..schemas import MAX_ROWS, ViewDataResponse
-
-logger = logging.getLogger("monitor_app.api")
 
 router = APIRouter(prefix="/api/views", tags=["Views"])
 
@@ -160,11 +157,8 @@ def get_views_batch(
             raise  # 残りのビューも、同じだけ待って失敗する
         except QueryExecutionError as exc:
             failures.append(name)
-            if name not in service.failing:
-                service.failing.add(name)
-                logger.error("%s: %s", exc.code, exc.message, exc_info=exc)
+            service.log_failure(name, exc, head=head_rows)
             continue
-        service.failing.discard(name)
         if head_rows is None:  # 一部の行ではアラートを評価しない
             _evaluate_full(engine, name, snap)
         snaps[name] = snap
@@ -485,6 +479,8 @@ async def _sse_event_stream(
     サーバーが停止を始めたら、次の確認を待たずに配信を終える。
     ``revision`` は使う設定の版を返す関数。接続したときから変わったら(画面で設定を
     変えた)、``reload`` イベントを送って配信を終える(画面が読み直す)。
+    クエリが失敗したら ``failed`` イベントを 1 回だけ送り、配信を続ける。切ると、画面が
+    数秒ごとにつなぎ直し、そのたびに ERROR がログに残る。
     """
     last_key: tuple | None = None
     started = revision() if revision is not None else None
@@ -495,10 +491,16 @@ async def _sse_event_stream(
         if revision is not None and revision() != started:
             yield {"event": "reload", "data": "settings changed"}
             break
-        frame = await _next_frame(service, engine, view_name, last_key, servers)
+        event = "message"
+        try:
+            frame = await _next_frame(service, engine, view_name, last_key, servers)
+        except QueryExecutionError as exc:
+            service.log_failure(view_name, exc)
+            event, key = "failed", (exc.code,)
+            frame = (key, exc.code) if key != last_key else None
         if frame is not None:
             last_key, data = frame
-            yield {"event": "message", "data": data}
+            yield {"event": event, "data": data}
         rest = interval
         while rest >= 0 and not _stopping(servers):
             await anyio.sleep(min(rest, _STOP_POLL))
@@ -532,6 +534,7 @@ async def stream_view(
     ``refresh_interval_ms`` ごとに確認し、データかアラートが変化したときだけ
     ``message`` イベントを送る。差分がなければ送信しない。共有キャッシュに
     より、複数クライアントが同じビューを購読してもクエリ・JSON 化は 1 回。
+    データを取得できない間は ``failed`` イベント(データはエラーコード)を 1 回送る。
     """
     interval = max(config.refresh_interval_ms, 250) / 1000.0
     services = request.app.state.services

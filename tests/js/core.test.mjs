@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import vm from "node:vm";
 
-import { fakeClock, flush, run } from "./fakes.mjs";
+import { FakeElement, fakeClock, flush, run } from "./fakes.mjs";
 
 function load({ root = "/monitor", revision = null, fetchImpl, abort = false } = {}) {
   const clock = fakeClock();
@@ -25,6 +25,7 @@ function load({ root = "/monitor", revision = null, fetchImpl, abort = false } =
     fetch: fetchImpl || (() => Promise.reject(new Error("no fetch"))),
     setTimeout: clock.setTimeout,
     clearTimeout: clock.clearTimeout,
+    Date: { now: clock.now },
     Promise,
     Error,
     Object,
@@ -188,6 +189,19 @@ test("poll() backs off on failures and recovers on success", async () => {
   // 2 倍ずつ伸ばし、上限 30 秒。成功すると元の間隔に戻る
   assert.deepEqual(delays, [4000, 8000, 16000, 30000, 30000, 2000]);
   assert.equal(calls, 7);
+});
+
+test("poll() writes on opts.area when it last worked, and marks it stale while it fails", async () => {
+  const { core, clock } = load();
+  const area = new FakeElement("div");
+  const results = [false, true, true, false];
+  core.poll(() => results.shift(), 1000, { area });
+  const seen = [];
+  for (const ms of [0, 2000, 1000, 1000]) {
+    await clock.advance(ms);
+    seen.push([area.classList.contains("stale"), area.dataset.updated]);
+  }
+  assert.deepEqual(seen, [[true, undefined], [false, 2000], [false, 3000], [true, 3000]]);
 });
 
 test("poll() stop() and start()", async () => {

@@ -42,6 +42,8 @@ CONTRAST_JS = (Path(__file__).parent / "browser_contrast.js").read_text(
     encoding="utf-8"
 )
 ROOT = "/monitor"
+#: 表のページの右上の、自動更新の状態
+STATUS = 'document.getElementById("status").innerText'
 
 if not CHROME:
     pytest.skip(
@@ -486,7 +488,7 @@ def test_table_page_streams_updates_over_sse(server, tab):
         'document.getElementById("alert-banner").getAttribute("aria-live")'
     )
     assert banner == "polite"  # warning は polite(critical なら role=alert)
-    assert tab.eval('document.getElementById("status").innerText') == "自動更新中"
+    assert tab.eval(STATUS) == "自動更新中"
 
 
 def test_hidden_tab_closes_the_stream_and_refreshes_when_visible(server, tab):
@@ -1413,14 +1415,95 @@ def test_cards_say_what_they_are_waiting_for(cards, tab):
     tab.wait_for(f'{CARDS_JS}.usage === "{drawn}"', timeout=15)
 
 
-def test_chart_page_says_when_the_first_request_fails(charts, tab):
+#: グラフや表の代わりに出ている文(出ていなければ "")
+MESSAGE = '((el) => (el.hidden ? "" : el.innerText))(document.querySelector("%s"))'
+
+
+@pytest.mark.parametrize(
+    ("view", "place"), [("days", ".chart-message"), ("short", "#table-message")]
+)
+def test_page_says_when_the_first_request_fails(charts, tab, view, place):
     tab.send("Page.addScriptToEvaluateOnNewDocument", {"source": STUCK_JS})
-    tab.goto(_url(charts, "/table/days"))
+    tab.goto(_url(charts, f"/table/{view}"))
+    message = MESSAGE % place
+    assert tab.eval(message) == "読み込み中"
     tab.eval("__offline(); 1")
-    message = 'document.querySelector(".chart-message").innerText'
     tab.wait_for(f'{message} === "データを取得できません"')
     tab.eval("__online(); 1")
-    tab.wait_for(f'!!{CHART} && {message} === ""', timeout=15)
+    tab.wait_for(f'{message} === "" && {STATUS} === "自動更新中"', timeout=15)
+
+
+def test_dashboard_tells_the_time_of_its_oldest_data(charts, tab):
+    """アラートだけ取れていても、グラフを取れない間は、新しい時刻を出さない。"""
+    status = 'document.getElementById("status-bar").innerText'
+    tab.goto(_url(charts, "/"))
+    tab.wait_for(f'{status}.startsWith("最終更新")')
+    tab.eval("""window.__real = window.fetch;
+        window.fetch = (url, init) => url.includes("/api/views/batch")
+            ? Promise.reject(new Error("offline")) : window.__real(url, init); 1""")
+    tab.wait_for(f'{status}.startsWith("データを更新できません(最終更新")')
+    told = tab.eval(status)
+    tab.cdp.pump(2.5)  # この間も、アラートは取れている
+    assert tab.eval(status) == told
+    tab.eval("window.fetch = window.__real; 1")
+    tab.wait_for(f'{status}.startsWith("最終更新")', timeout=15)
+
+
+#: 壊れた JSON の行があると、SQL が失敗する 2 つの画面
+NOTES_CONFIG = """
+from monitor_app import ChartDef, MonitorConfig, TableDef, ViewDef
+
+query = "SELECT id, json_extract(body, '$.a') AS a FROM notes ORDER BY id"
+config = MonitorConfig(
+    tables={"notes": TableDef(columns={"id": "int", "body": "str"}, primary_key="id")},
+    views={
+        "table": ViewDef(query=query),
+        "chart": ViewDef(query=query, chart=ChartDef(type="bar", x="id", y="a")),
+    },
+    refresh_interval_ms=500,
+)
+"""
+
+
+def _write_note(port: int, body: str) -> None:
+    path = ROOT + "/api/ingest/notes?on_conflict=update"
+    status, _ = _request(port, "POST", path, {"id": 1, "body": body})
+    assert status == 200
+
+
+def test_page_says_when_its_sql_fails_and_goes_on_when_it_works(tmp_path, tab):
+    (tmp_path / "config.py").write_text(NOTES_CONFIG, encoding="utf-8")
+    with _running(tmp_path, helpers.child_env(MONITOR_ROOT_PATH=ROOT)) as port:
+        for view, place in (("table", "#table-message"), ("chart", ".chart-message")):
+            message = MESSAGE % place
+            _write_note(port, "{")
+            tab.goto(_url(port, f"/table/{view}"))
+            tab.wait_for(f'{message} === "データを取得できません"')
+            assert tab.eval(STATUS) == "データを取得できません"
+            _write_note(port, '{"a": 5}')
+            tab.wait_for(f'{message} === "" && {STATUS} === "自動更新中"')
+            _write_note(port, "{")
+            tab.wait_for(f'{STATUS} === "データを更新できません"')
+            assert tab.eval(message) == ""  # 前のデータは残す
+            _write_note(port, '{"a": 5}')
+            tab.wait_for(f'{STATUS} === "自動更新中"')
+    log = (tmp_path / "server.log").read_text(encoding="utf-8")
+    assert log.count(f"GET {ROOT}/api/views/table/stream") == 1  # つないだまま
+
+
+def test_page_goes_on_after_a_restart_of_the_server(tmp_path, tab):
+    (tmp_path / "config.py").write_text(NOTES_CONFIG, encoding="utf-8")
+    env = helpers.child_env(MONITOR_ROOT_PATH=ROOT)
+    with _running(tmp_path, env) as port:
+        tab.goto(_url(port, "/table/table"))
+        tab.wait_for(f'{STATUS} === "自動更新中"')
+    tab.wait_for(f'{STATUS} === "つなぎ直しています"')
+    with _running(tmp_path, env, port=port):
+        _write_note(port, '{"a": 5}')
+        tab.wait_for(f'{STATUS} === "自動更新中"', timeout=15)
+        assert (
+            tab.eval('document.querySelector("#tbody td:last-child").innerText') == "5"
+        )
 
 
 def test_chart_follows_the_theme(charts, tab):

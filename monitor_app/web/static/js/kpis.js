@@ -4,7 +4,7 @@
 //       カードを 1 枚作る。
 //   MonitorKpis.watch(grid, draw)
 //       /api/kpis を grid の data-refresh-interval ごとに取得し、変わったときに draw(kpis) を
-//       呼ぶ。取れない間は grid にクラス stale を付ける。
+//       呼ぶ。取れない間は、前のカードを残し、grid にクラス stale が付く(MonitorCore.poll)。
 //
 // #kpi-grid のあるページでは、そこにカードを並べる。大型表示(/kiosk)は全部を、ダッシュボードは
 // #dashboard-config の kpis(キーの配列)にあるものだけを、その順に出す。
@@ -63,36 +63,19 @@
   }
 
   function watch(grid, draw) {
-    // fetch 失敗を可視化する(#E9)。前回値は残しつつ「古い」ことを示す。
-    let lastOk = null;
     const tracker = Core.tracker();
-
-    function markStale() {
-      grid.classList.add("stale");
-      const when = lastOk
-        ? lastOk.toLocaleTimeString("ja-JP", { hour12: false })
-        : "未取得";
-      grid.title = "接続エラー — 最終更新 " + when;
-    }
 
     async function load() {
       try {
         const body = await Core.getJson("/api/kpis", tracker);
         if (body !== Core.UNCHANGED) draw(body.kpis);
       } catch (e) {
-        // 取得・描画の失敗時は前回表示を残しつつ stale 表示。描けなかった応答も
-        // 「変化なし」扱いにせず、次の取得で描き直す
-        tracker.reset();
-        markStale();
-        return false;
+        tracker.reset(); // 描けなかった応答も、次の取得で描き直す
+        throw e;
       }
-      lastOk = new Date();
-      grid.classList.remove("stale");
-      grid.removeAttribute("title");
-      return true;
     }
 
-    Core.poll(load, parseInt(grid.dataset.refreshInterval || "5000", 10));
+    Core.poll(load, parseInt(grid.dataset.refreshInterval || "5000", 10), { area: grid });
   }
 
   window.MonitorKpis = { create: create, watch: watch };

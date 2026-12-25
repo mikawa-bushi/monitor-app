@@ -176,8 +176,8 @@ class ViewService:
         self.config = config
         self.db = db
         self.cache = cache
-        #: 一括取得で SQL が失敗しているビュー(同じ失敗を、直るまで 1 回だけログに残す)。
-        self.failing: set[str] = set()
+        #: SQL が失敗しているビュー(名前, 先頭だけなら行数)。:meth:`log_failure` を参照。
+        self._failing: set[tuple[str, int | None]] = set()
         self._warned_large: set[str] = set()
         self._warn_lock = threading.Lock()
 
@@ -254,6 +254,8 @@ class ViewService:
             raise QueryExecutionError(
                 f"ビュー '{view_name}' のクエリ実行に失敗しました"
             ) from exc
+        if limit is None:
+            self._failing.discard((view_name, head))
         rows: list[dict[str, Any]] = [dict(zip(columns, r)) for r in raw]
         if limit is None and vdef.max_rows is None and len(rows) > LARGE_VIEW_ROWS:
             self._warn_large(view_name, len(rows))
@@ -272,6 +274,18 @@ class ViewService:
             "cell_styles": cell_styles,
         }
         return ViewSnapshot(payload, seq=seq)
+
+    def log_failure(
+        self, view_name: str, exc: QueryExecutionError, *, head: int | None = None
+    ) -> None:
+        """失敗をログに残す。同じビューの失敗は、直るまで 1 回だけ。
+
+        画面は数秒ごとに取得し直すので、毎回残すとログがあふれる。``head`` は
+        :meth:`get_snapshot` に渡したもの(先頭だけなら取れることもあるので、分けて数える)。
+        """
+        if (view_name, head) not in self._failing:
+            self._failing.add((view_name, head))
+            logger.error("%s: %s", exc.code, exc.message, exc_info=exc)
 
     def _warn_large(self, view_name: str, count: int) -> None:
         with self._warn_lock:
