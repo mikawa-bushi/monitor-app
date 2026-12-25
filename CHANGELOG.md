@@ -4,6 +4,7 @@
 
 ### Added
 - `config.py` の `dashboard` に、ホーム画面のカードの並びと見せ方を書く `cards`(`DashboardCard`)と、KPI カードの並びを書く `kpis`(`DashboardKpi`)を足した。カードは、並べ替え・非表示(`hidden`)・グラフのあるビューの表での表示(`as_table`)・幅(`width` の `"normal"`・`"wide"`・`"full"`)を書ける。グラフの無いビューもカードにできる。書かなかったビューと KPI は後ろに続くので、後から `config.py` に足したものも自動で出る。無い名前は読み飛ばし、`monitor-app check` が近い名前を添えて警告する(`dashboard-unknown-name`)。大型表示(`/kiosk`)と `/api/kpis`・`/api/alerts` には効かない
+- `GET /api/views/batch` に `head` を足した。`?names=a,b&head=b` で、`b` は先頭の 10 行だけを返す(一部の行なので、アラートは評価しない)
 
 ### Changed
 - ホーム画面の「ビュー一覧」に、カードになっていないビューをすべて出す。これまではグラフの無いビューだけで、`dashboard.views` に書かなかったグラフのビューはサイドバーからしか開けなかった
