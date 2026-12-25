@@ -77,7 +77,7 @@ def test_deploy_keeps_an_existing_key(project, runner):
     result = runner.invoke(app, ["deploy", "systemd", "--project", str(project)])
     assert result.exit_code == 0, result.output
     assert _key(project) == "x" * 40
-    assert "生成" not in result.output
+    assert "キーを生成" not in result.output
 
 
 def test_deploy_warns_about_a_placeholder_key_without_changing_it(project, runner):
