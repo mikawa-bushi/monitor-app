@@ -447,22 +447,20 @@ def field_default(field: Any) -> Any:
 def settings_fields() -> dict:
     """AppSettings の環境変数プレフィックス・.env ファイル名と、各フィールドの
     環境変数名・必須か・既定値(静的な定義から読む。環境には依存しない)。"""
-    from monitor_app.settings.runtime import AppSettings
+    from monitor_app.settings.runtime import ENV_FILE, ENV_PREFIX, AppSettings
 
-    config = AppSettings.model_config
-    prefix = config.get("env_prefix", "")
     fields = {}
     for name, field in AppSettings.model_fields.items():
         entry: dict[str, Any] = {
-            "env": f"{prefix}{name}".upper(),
+            "env": f"{ENV_PREFIX}{name}".upper(),
             "required": field.is_required(),
         }
         if not field.is_required():
             entry["default"] = field_default(field)
         fields[name] = entry
     return {
-        "env_prefix": prefix,
-        "env_file": to_jsonable(config.get("env_file")),
+        "env_prefix": ENV_PREFIX,
+        "env_file": ENV_FILE,
         "fields": fields,
     }
 

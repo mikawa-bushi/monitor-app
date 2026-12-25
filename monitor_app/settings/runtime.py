@@ -8,15 +8,21 @@ DB 接続情報やポートなど「環境ごとに変わる値」をここに�
 from __future__ import annotations
 
 import difflib
+import json
 import os
 import re
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Literal, NamedTuple
 
-from pydantic import Field, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import BaseModel, Field, field_validator
 
+from .envfile import read_env_file
+
+#: 設定の環境変数の接頭辞(``MONITOR_PORT`` は ``port``)。
+ENV_PREFIX = "MONITOR_"
+#: 既定で読む .env(作業フォルダからの相対パス)。
+ENV_FILE = ".env"
 #: SQLite の PRAGMA journal_mode に指定できる値。
 SQLITE_JOURNAL_MODES = ("wal", "delete", "truncate", "persist", "memory", "off")
 #: SQLite の PRAGMA synchronous に指定できる値。
@@ -59,10 +65,35 @@ _ENV_ALIASES = {
 }
 
 
-class AppSettings(BaseSettings):
-    model_config = SettingsConfigDict(
-        env_prefix="MONITOR_", env_file=".env", extra="ignore"
-    )
+class AppSettings(BaseModel):
+    """実行時設定。引数、環境変数、``.env``、既定値の順に優先する。
+
+    環境変数の名前は大文字・小文字を問わない。``_env_file`` は読む .env(複数なら
+    後ろのファイルが優先。None なら読まない)。
+    """
+
+    def __init__(
+        self,
+        *,
+        _env_file: str | os.PathLike | Iterable[str | os.PathLike] | None = ENV_FILE,
+        **values: object,
+    ) -> None:
+        if _env_file is None:
+            _env_file = ()
+        elif isinstance(_env_file, (str, os.PathLike)):
+            _env_file = (_env_file,)
+        found: dict[str, str | None] = {}
+        for path in _env_file:
+            path = Path(path).expanduser()
+            # 秘密の値を渡すツールには、.env を名前付きパイプで作るものがある
+            if path.is_file() or path.is_fifo():
+                found |= {k.lower(): v for k, v in read_env_file(path).items()}
+        found |= {k.lower(): v for k, v in os.environ.items()}
+        for name in type(self).model_fields:
+            value = found.get(f"{ENV_PREFIX}{name}".lower())
+            if value is not None:
+                values.setdefault(name, value)
+        super().__init__(**values)
 
     #: SQLAlchemy 接続 URL。例:
     #:   sqlite:///instances/database.db
@@ -190,6 +221,20 @@ class AppSettings(BaseSettings):
             return None
         return value
 
+    @field_validator("cors_origins", mode="before")
+    @classmethod
+    def _parse_list(cls, value: object) -> object:
+        if not isinstance(value, str):
+            return value
+        try:
+            origins = json.loads(value)
+            return [] if origins is None else origins
+        except ValueError:
+            raise ValueError(
+                "リストは JSON 形式で指定します。"
+                '例: ["http://a.example", "http://b.example"]'
+            ) from None
+
     @field_validator("sqlite_journal_mode", "sqlite_synchronous", mode="before")
     @classmethod
     def _lower(cls, value: object) -> object:
@@ -258,13 +303,11 @@ def project_env_files(
     """
     if config_path is None:
         return None
-    defaults = _default_env_files()
+    default = Path(ENV_FILE)
     project_env = Path(os.path.abspath(Path(config_path).expanduser())).parent / ".env"
-    if not project_env.is_file():
+    if not project_env.is_file() or same_path(project_env, default):
         return None
-    if any(same_path(project_env, default) for default in defaults):
-        return None
-    return (project_env, *defaults)
+    return (project_env, default)
 
 
 def load_app_settings(
@@ -295,29 +338,15 @@ class UnknownEnvKey(NamedTuple):
 
 def known_env_keys() -> frozenset[str]:
     """monitor-app が読む ``MONITOR_*`` 変数名(大文字)。"""
-    prefix = str(AppSettings.model_config.get("env_prefix") or "").upper()
-    names = {f"{prefix}{name}".upper() for name in AppSettings.model_fields}
-    return frozenset(names | EXTRA_ENV_KEYS)
+    return frozenset({_env_name(name) for name in AppSettings.model_fields}) | (
+        EXTRA_ENV_KEYS
+    )
 
 
-def _default_env_files() -> list[Path]:
-    env_file = AppSettings.model_config.get("env_file")
-    if env_file is None:
-        return []
-    if isinstance(env_file, (str, os.PathLike)):
-        return [Path(env_file)]
-    return [Path(p) for p in env_file]
-
-
-def _read_env_file(path: Path) -> list[str]:
+def _env_file_keys(path: Path) -> list[str]:
     """.env のキー一覧(読めないファイルは空)。"""
-    from dotenv import dotenv_values
-
-    encoding = AppSettings.model_config.get("env_file_encoding") or "utf-8"
     try:
-        if not path.is_file():
-            return []
-        return [key for key in dotenv_values(path, encoding=encoding) if key]
+        return list(read_env_file(path)) if path.is_file() else []
     except (OSError, UnicodeDecodeError):
         return []
 
@@ -328,7 +357,7 @@ def find_unknown_env_keys(
 ) -> list[UnknownEnvKey]:
     """環境変数と .env にある、設定として読まれない ``MONITOR_*`` を列挙する。
 
-    pydantic-settings は未知の変数を黙って無視するため、``MONITOR_API_KYE`` のような
+    AppSettings は未知の変数を黙って無視するため、``MONITOR_API_KYE`` のような
     綴りの誤りで認証が無効のまま起動してしまう(#CRIT-04)。それを見つけて正しい
     変数名を提案する。.env では ``MONTOR_API_KEY`` のように接頭辞の綴りを誤った
     キーも対象にする(環境変数は他のツールの変数が多いため ``MONITOR_`` 始まりのみ)。
@@ -338,7 +367,7 @@ def find_unknown_env_keys(
     """
     known = known_env_keys()
     candidates = sorted(known)
-    prefix = str(AppSettings.model_config.get("env_prefix") or "").upper()
+    prefix = ENV_PREFIX
     found: list[UnknownEnvKey] = []
 
     by_suffix = {
@@ -368,9 +397,8 @@ def find_unknown_env_keys(
         if unknown(key):
             found.append(UnknownEnvKey(key, "環境変数", suggest(key)))
 
-    files = _default_env_files() if env_files is None else [Path(p) for p in env_files]
-    for path in files:
-        for key in _read_env_file(path):
+    for path in map(Path, [ENV_FILE] if env_files is None else env_files):
+        for key in _env_file_keys(path):
             if unknown(key):
                 found.append(UnknownEnvKey(key, str(path), suggest(key)))
             elif not key.upper().startswith(prefix):
@@ -442,16 +470,7 @@ _ERROR_REASONS = {
 
 
 def _env_name(field: str) -> str:
-    prefix = str(AppSettings.model_config.get("env_prefix") or "")
-    return f"{prefix}{field}".upper()
-
-
-def _list_hint(field: str) -> str:
-    """JSON で書く必要のある設定(リストなど)の例。"""
-    annotation = str(AppSettings.model_fields[field].annotation)
-    if "list" in annotation.lower():
-        return '(リストは JSON 形式で指定します。例: ["http://a.example", "http://b.example"])'
-    return "(JSON 形式で指定してください)"
+    return f"{ENV_PREFIX}{field}".upper()
 
 
 def _describe_validation_error(error: Mapping) -> str:
@@ -488,29 +507,13 @@ def settings_error_message(exc: BaseException) -> str | None:
     """
     from pydantic import ValidationError
 
-    if isinstance(exc, ValidationError):
-        if exc.title != AppSettings.__name__:
-            return None
-        errors = exc.errors()
-        parts = [_describe_validation_error(e) for e in errors[:_MAX_LISTED_ERRORS]]
-        if len(errors) > _MAX_LISTED_ERRORS:
-            parts.append(f"ほか {len(errors) - _MAX_LISTED_ERRORS} 件")
-        return "実行時設定(環境変数・.env)の値が正しくありません: " + "、".join(parts)
-    # pydantic-settings の SettingsError(版によって置き場所が違うため名前で判定する):
-    # リストなどの値を JSON として読めないとき。
-    kind = type(exc)
-    if kind.__name__ == "SettingsError" and kind.__module__.startswith(
-        "pydantic_settings"
-    ):
-        match = re.search(r'field "([^"]+)"', str(exc))
-        if match is None or match.group(1) not in AppSettings.model_fields:
-            return f"実行時設定(環境変数・.env)の値を読み取れません: {exc}"
-        field = match.group(1)
-        return (
-            f"実行時設定(環境変数・.env)の値を読み取れません: {_env_name(field)}"
-            f"{_list_hint(field)}"
-        )
-    return None
+    if not isinstance(exc, ValidationError) or exc.title != AppSettings.__name__:
+        return None
+    errors = exc.errors()
+    parts = [_describe_validation_error(e) for e in errors[:_MAX_LISTED_ERRORS]]
+    if len(errors) > _MAX_LISTED_ERRORS:
+        parts.append(f"ほか {len(errors) - _MAX_LISTED_ERRORS} 件")
+    return "実行時設定(環境変数・.env)の値が正しくありません: " + "、".join(parts)
 
 
 # ---------------------------------------------------------------------------

@@ -1,7 +1,7 @@
 """設定層。
 
 - ``declarative`` … ユーザーが ``config.py`` で書く宣言的定義(Pydantic モデル)
-- ``runtime`` … 環境変数で与える実行時設定(pydantic-settings)
+- ``runtime`` … 環境変数と ``.env`` で与える実行時設定
 - ``loader`` … ユーザーの ``config.py`` を読み込み、検証する
 - ``infer`` … CSV から設定を推論する(``monitor-app serve`` のゼロ設定起動)
 """
