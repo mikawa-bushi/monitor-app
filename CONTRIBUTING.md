@@ -43,7 +43,8 @@ We are committed to providing a welcoming and inspiring community for all.
    ```
 3. **Enable the git hooks** (secret scan, formatting, commit identity; see the README):
    ```bash
-   uv run pre-commit install
+   uv tool install pre-commit
+   pre-commit install
    ```
    This also installs a pre-push hook (`scripts/check_commit_identity.py`) that refuses the
    push when a commit not yet on `origin` has an author or committer e-mail other than the
@@ -53,6 +54,9 @@ We are committed to providing a welcoming and inspiring community for all.
    ```bash
    export MONITOR_ALLOWED_EMAILS=you@example.com
    ```
+   If a commit stops with `No module named pre_commit`, the hooks were installed when
+   pre-commit was still one of the dev tools. Run `uv tool install pre-commit` and
+   `pre-commit install` to replace them.
 4. **Run the tests** to make sure everything works:
    ```bash
    uv run pytest -q

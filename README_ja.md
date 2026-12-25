@@ -830,7 +830,8 @@ git clone https://github.com/mikawa-bushi/monitor-app.git
 cd monitor-app
 uv sync --all-extras                  # uv.lock から、全 extras と開発ツール入りの .venv を作る
 uv run pytest                         # 全テスト
-uv run pre-commit install             # フック(下を参照。Python 3.11 以上)
+uv tool install pre-commit            # git フックを動かすツール(PC ごとに一度)
+pre-commit install                    # フック(下を参照)
 
 # 手元のコードを別フォルダのプロジェクトで試す:
 uv run monitor-app startproject ../demo
@@ -845,8 +846,9 @@ uv run --project ../monitor-app monitor-app runserver --import-csv-if-empty
 [pre-commit](https://pre-commit.com/) 設定を同梱しており、**コードが手元を離れる前に**秘密情報スキャンと整形を行います。クローンごとに一度だけ有効化してください:
 
 ```sh
-uv run pre-commit install          # commit と pre-push の両フックを設定
-uv run pre-commit run --all-files  # 任意: いますぐ全ファイルに実行
+uv tool install pre-commit   # PC ごとに一度
+pre-commit install           # commit と pre-push の両フックを設定
+pre-commit run --all-files   # 任意: いますぐ全ファイルに実行
 ```
 
 - **gitleaks** — ハードコードされた秘密情報を検出してブロック(PyPI/AWS/GCP トークン・GitHub PAT・秘密鍵 等)

@@ -72,7 +72,6 @@ dev = [
     # 0.17 から BLE001 が exc_info=True でログに残す except を対象外にした。どの except に
     # `# noqa: BLE001` が要るかが版で変わるため、0.17 系に固定する
     "ruff>=0.17,<0.18",
-    "pre-commit>=4.0,<5",  # git フック用
 ]
 
 [tool.hatch.build.targets.wheel]
