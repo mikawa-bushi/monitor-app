@@ -446,6 +446,17 @@ class ViewDef(_ConfigModel):
         return self
 
 
+#: アラートの条件を文にするときの言葉(「80 より大きい行」のように、値と「行」の間に入る)。
+_OP_WORDS = {
+    ">": "より大きい",
+    ">=": "以上の",
+    "<": "より小さい",
+    "<=": "以下の",
+    "==": "と等しい",
+    "!=": "と等しくない",
+}
+
+
 class AlertRule(_ConfigModel):
     """閾値アラートのルール(フェーズ1)。ビューの 1 列を監視する。"""
 
@@ -454,14 +465,18 @@ class AlertRule(_ConfigModel):
     op: Literal[">", ">=", "<", "<=", "==", "!="]
     value: float
     level: Literal["info", "warning", "critical"] = "warning"
-    message: str = ""  # 空ならルールから自動生成
+    message: str = ""  # 空なら条件から文を作る(describe)
     notify: list[str] = Field(default_factory=list)  # 通知チャネル名
     enabled: bool = True  # False なら設定に残すだけで、評価も通知もしない
 
-    def describe(self) -> str:
+    def describe(self, heading: str = "") -> str:
+        """画面と通知に出す文。``heading`` は列の見出し(無ければ列名を使う)。"""
         if self.message:
             return self.message
-        return f"{self.view}.{self.column} {self.op} {self.value}"
+        return (
+            f"{heading or self.column}が {self.value:.15g} "
+            f"{_OP_WORDS[self.op]}行があります"
+        )
 
 
 class AlertDisplay(_ConfigModel):

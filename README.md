@@ -517,7 +517,7 @@ config = MonitorConfig(
 | `op` | (required) | `">"`, `">="`, `"<"`, `"<="`, `"=="` or `"!="` |
 | `value` | (required) | Number to compare with |
 | `level` | `"warning"` | `"info"`, `"warning"` or `"critical"`. The pages show お知らせ, 注意 or 重大 |
-| `message` | `""` | Text for the pages and the notifications. Empty: a text such as `temp_trend.temp > 80.0` |
+| `message` | `""` | Text for the pages and the notifications. Empty: a sentence made from the column label and the condition, such as 「温度(℃)が 80 より大きい行があります」 (there are rows whose 温度(℃) is greater than 80) |
 | `notify` | `[]` | Channels (`"console"`, `"webhook"`, `"email"`). The pages show the alert without any channel |
 | `enabled` | `True` | `False` keeps the rule in the settings but switches it off: it is not evaluated and sends nothing |
 

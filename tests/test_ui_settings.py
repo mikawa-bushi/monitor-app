@@ -928,7 +928,7 @@ def test_changing_a_threshold_reevaluates_with_the_new_rule():
     client.post("/api/ingest/readings", json={"id": 1, "line": "A", "temp": 70})
     client.get("/api/views/hot")
     assert [a["message"] for a in client.get("/api/alerts").json()["alerts"]] == [
-        "hot.temp > 60.0"
+        "tempが 60 より大きい行があります"
     ]
     body = _load(client)
     body["settings"]["alerts"][0]["value"] = 90

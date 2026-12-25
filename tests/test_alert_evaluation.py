@@ -177,6 +177,63 @@ def test_a_disabled_rule_with_the_same_condition_changes_nothing(notified, order
 # ---------------------------------------------------------------------------
 # HTTP の読み取り経路
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# message の無いルールの文(列の見出しと条件から作る)
+# ---------------------------------------------------------------------------
+def _headed(**change) -> MonitorConfig:
+    """列に見出しを付けた _config()。"""
+    config = _with_rules(change)
+    config.views["v"].labels = {"temp": "温度(℃)"}
+    return config
+
+
+@pytest.mark.parametrize(
+    ("op", "value", "text"),
+    [
+        (">", 80, "温度(℃)が 80 より大きい行があります"),
+        (">=", 2.5, "温度(℃)が 2.5 以上の行があります"),
+        ("<", -5, "温度(℃)が -5 より小さい行があります"),
+        ("<=", 1234567, "温度(℃)が 1234567 以下の行があります"),
+        ("==", 0, "温度(℃)が 0 と等しい行があります"),
+        ("!=", 0, "温度(℃)が 0 と等しくない行があります"),
+    ],
+)
+def test_a_rule_without_a_message_is_told_in_a_sentence(op, value, text):
+    engine = AlertEngine(_headed(op=op, value=value), _settings())
+    engine.evaluate_view("v", [{"temp": value + d} for d in (-1, 0, 1)])
+    assert [alert["message"] for alert in engine.active_alerts()] == [text]
+
+
+def test_the_sentence_uses_the_column_name_when_there_is_no_heading():
+    engine = AlertEngine(_config(), _settings())
+    engine.evaluate_view("v", [{"temp": 95}])
+    [alert] = engine.active_alerts()
+    assert alert["message"] == "tempが 80 より大きい行があります"
+
+
+@pytest.mark.parametrize(
+    ("message", "text"),
+    [("", "温度(℃)が 80 より大きい行があります"), ("高温です", "高温です")],
+)
+def test_notifications_carry_the_text_that_the_screens_show(monkeypatch, message, text):
+    bodies: list[str] = []
+    monkeypatch.setattr(
+        ConsoleNotifier, "send", lambda self, subject, body, level: bodies.append(body)
+    )
+    engine = AlertEngine(_headed(message=message), _settings())
+    engine.evaluate_view("v", [{"temp": 95}, {"temp": 96}])
+    engine.evaluate_view("v", [{"temp": 20}])
+    assert bodies == [f"{text}(2 件)", f"「{text}」は解消しました"]
+
+
+def test_a_new_heading_shows_before_the_next_evaluation():
+    engine = AlertEngine(_config(), _settings())
+    engine.evaluate_view("v", [{"temp": 95}])
+    engine.reconfigure(_headed())
+    [alert] = engine.active_alerts()
+    assert alert["message"] == "温度(℃)が 80 より大きい行があります"
+
+
 def test_alert_display_changes_neither_the_api_nor_the_notifications(notified):
     config = _with_rules({"level": "warning"})
     config.alert_display = AlertDisplay(warning="off")
