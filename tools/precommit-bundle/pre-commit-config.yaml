@@ -7,7 +7,7 @@
 #       必要なら、同じ gitleaks を GitHub Actions の必須チェックにする「CI バック
 #       ストップ」を併用してください。
 #
-# black/ruff の rev は導入先リポジトリの CI バージョンに合わせて調整してください。
+# ruff の rev は導入先リポジトリの CI バージョンに合わせて調整してください。
 default_install_hook_types: [pre-commit, pre-push]
 default_stages: [pre-commit]
 
@@ -28,16 +28,13 @@ repos:
       - id: check-merge-conflict # コンフリクトマーカーの残骸を検出
 
   # --- フォーマッタ / リンタ（導入先の CI と同一バージョンに合わせる） ---
-  - repo: https://github.com/psf/black-pre-commit-mirror
-    rev: 26.12.0
-    hooks:
-      - id: black
-
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.17.8
     hooks:
       - id: ruff-check
         args: ["--fix"]
+      - id: ruff-format
+        types_or: [python, pyi] # 既定では Markdown の中のコード例も書き換える
 
   # --- author/committer メールの許可リスト（社用/別 identity の混入防止） ---
   - repo: local

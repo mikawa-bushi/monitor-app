@@ -69,7 +69,7 @@ fi
 
 say "フックを有効化（pre-commit + pre-push）"
 (cd "$TARGET" && "${PC[@]}" install --install-hooks)
-# gitleaks / pre-commit-hooks を最新タグへ（black/ruff は据え置き、失敗は無視）
+# gitleaks / pre-commit-hooks を最新タグへ（ruff は据え置き、失敗は無視）
 (cd "$TARGET" && "${PC[@]}" autoupdate \
 	--repo https://github.com/gitleaks/gitleaks \
 	--repo https://github.com/pre-commit/pre-commit-hooks >/dev/null 2>&1) || true
@@ -91,6 +91,6 @@ cat <<EOF
     MONITOR_ALLOWED_EMAILS=you@example.com を設定。
   - 検出対象ツールの調整: scripts/check_ai_traces.py の TOOLS / MONITOR_AI_TRACE_EXTRA
   - 全体整形チェック: (cd "$TARGET" && ${PC[*]} run --all-files)
-  - black/ruff の rev は対象リポジトリの CI バージョンに合わせてください。
+  - ruff の rev は対象リポジトリの CI バージョンに合わせてください。
 注意: ローカルフックは --no-verify で回避可能。確実化には CI 必須チェック併用を推奨。
 EOF

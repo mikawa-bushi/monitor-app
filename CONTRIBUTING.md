@@ -115,8 +115,8 @@ uv run python scripts/verify.py --shots ../shots  # also take screenshots of the
 uv run python scripts/verify.py --setup-browser   # install Chrome for the browser steps
 ```
 
-- The steps are `uv lock --check`, `black --check`, `ruff check`, the test suite with all
-  extras, and `tests/e2e/test_browser_ui.py`. Windows, macOS, the other Python versions,
+- The steps are `uv lock --check`, `ruff format --check`, `ruff check`, the test suite with
+  all extras, and `tests/e2e/test_browser_ui.py`. Windows, macOS, the other Python versions,
   the lowest dependency versions and PostgreSQL/MySQL stay CI's job.
 - `--shots DIR` starts `monitor-app demo` and saves every page in the light and the dark
   theme at 1440x900 and at a phone size of 390x844. The step fails when a page is wider
@@ -224,15 +224,15 @@ the tests and the public behaviour above stay the same.
 ## 📏 Coding conventions
 
 - **Python 3.11+**, with `from __future__ import annotations` as in the existing modules.
-- **Formatting and lint**: black (88 columns) and ruff, configured in `pyproject.toml`
-  and pinned in `uv.lock`:
+- **Formatting and lint**: ruff (88 columns), configured in `pyproject.toml` and pinned
+  in `uv.lock`:
   ```bash
-  uv run black .
   uv run ruff check --fix .
+  uv run ruff format .
   ```
-  CI runs `black --check` and `ruff check` with those `uv.lock` versions. The pre-commit
-  hooks pin their own versions in `.pre-commit-config.yaml`; when the two disagree, the
-  `uv run` commands above are what CI checks.
+  CI runs `ruff format --check` and `ruff check` with that `uv.lock` version. The
+  pre-commit hooks pin their own version in `.pre-commit-config.yaml`; when the two
+  disagree, the `uv run` commands above are what CI checks.
 - **Comments, docstrings, log messages and CLI messages are in Japanese**, in the style and
   density of the surrounding code. Internal ids such as `(#E8)` or `(PERF-06)` may appear
   in comments, but not in docstrings or `Field` descriptions that end up in the OpenAPI
@@ -282,9 +282,10 @@ the tests and the public behaviour above stay the same.
    e-mail; see Setup) and open a pull request against `main`. Describe what changed and
    why, link the issue (`Closes #123`), and add screenshots for UI changes.
 
-CI runs on every pull request: lint (`uv lock --check`, black, ruff), the tests on the
-Python/OS matrix with the coverage gate, the lowest-dependency job, the PostgreSQL 16 /
-MySQL 8.4 job and a smoke test of the built wheel.
+CI runs on every pull request: lint (`uv lock --check`, `ruff format --check`,
+`ruff check`), the tests on the Python/OS matrix with the coverage gate, the
+lowest-dependency job, the PostgreSQL 16 / MySQL 8.4 job and a smoke test of the built
+wheel.
 `dependency-audit.yml` runs pip-audit on the dependencies locked in `uv.lock`, on every pull
 request and weekly. The workflows pin every action by commit SHA (the version is in a comment)
 and check out without persisting credentials; Dependabot (`.github/dependabot.yml`) proposes
@@ -295,7 +296,7 @@ published. Keep both when you edit a workflow.
 
 ```markdown
 - [ ] `uv run pytest -q` passes (also `-m server_db` if I touched the database layer or the importer)
-- [ ] `uv run black --check .` and `uv run ruff check .` are clean
+- [ ] `uv run ruff format --check .` and `uv run ruff check .` are clean
 - [ ] `uv lock --check` passes (if I changed dependencies)
 - [ ] the contract baselines are unchanged, or the agreed contract change is explained
 - [ ] new behaviour has tests; a fixed bug has a regression test (and its tripwire marker is removed)

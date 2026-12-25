@@ -69,7 +69,6 @@ dev = [
     "pytest>=9.0.3,<10",
     "pytest-cov>=7.0,<8",
     "httpx2>=2.0,<3",  # starlette の TestClient 用
-    "black>=26.3.1,<27",
     # 0.17 から BLE001 が exc_info=True でログに残す except を対象外にした。どの except に
     # `# noqa: BLE001` が要るかが版で変わるため、0.17 系に固定する
     "ruff>=0.17,<0.18",
@@ -102,20 +101,18 @@ show_missing = true
 # ラチェット値(現状の総カバレッジ約 91% に対し、3.11〜3.14 の差を見込んだ下限)。
 fail_under = 88
 
-[tool.black]
-line-length = 88
-target-version = ['py311']
-include = '\.pyi?$'
-skip-string-normalization = false
-
 [tool.ruff]
 target-version = "py311"
 line-length = 88
 # 凍結したゴールデンフィクスチャ(v2.3.1 の利用者プロジェクト・v1 形式の config.py)は
-# バイト列そのものが契約の一部なので lint の対象外にする(自動修正で書き換えない)。
+# バイト列そのものが契約の一部なので lint と整形の対象外にする(ruff に書き換えさせない)。
 extend-exclude = ["tests/contract/fixtures"]
 # pre-commit はファイル名を明示して ruff を呼ぶため、その場合も exclude を効かせる。
 force-exclude = true
+
+[tool.ruff.format]
+# ruff format は Markdown の中の Python のコード例も書き換えるため、文書は対象外にする。
+exclude = ["*.md"]
 
 [tool.ruff.lint]
 select = [
@@ -137,7 +134,7 @@ select = [
     "C901",
 ]
 ignore = [
-    "E501",  # 行の長さは black に任せる
+    "E501",  # 行の長さは ruff format に任せる
     # 全角の句読点・括弧(「、」「。」「(」など)を「紛らわしい文字」と見なすルール。
     # 日本語の文字列・docstring・コメントでは意図どおりなので対象外にする。
     "RUF001",
