@@ -70,7 +70,7 @@
 | ARCH-03 | 中 | 行の型変換が 3 か所にあり、取り込みのカーソルをデータとは別のトランザクションで保存していた(途中で落ちるとコネクタが止まる) | `services/rows.py`, `services/connectors.py`, `db/ingest_state.py` |
 | ARCH-06 | 低 | DB 層の整理(URL の接頭辞による読み取り専用の判定、上限の無い ViewCache、使われていないコードなど) | `services/view_cache.py`, `db/engine.py` |
 | DEPLOY-02 | 致命的 | イメージの起動コマンドが起動のたびに CSV で置き換え、画面・API・フォームで入力した行を消した | `Dockerfile`, `docker/entrypoint.sh`(どちらも 2.6.0 で削除) |
-| DEPLOY-05 | 高 | SSE の接続があると停止が終わらなかった(uvicorn 0.47 未満) | `pyproject.toml`(uvicorn の下限) |
+| DEPLOY-05 | 高 | SSE の接続があると停止が終わらなかった(uvicorn 0.47 未満) | `api/routers/views.py`(停止が始まったら配信を終える) |
 | DEPLOY-13 | 中 | 運用を始めた後に `config.py` に列を足すと、API が黙って壊れた(表定義のずれの点検も移行も無かった) | `db/schema.py`, `api/errors.py`, `cli/maintenance.py` |
 | FE-03 | 高 | 表の描き直しが大きなデータに耐えなかった(更新のたびに表全体を作り直し、常に全行を取得) | `web/static/js/app.js` |
 | FE-06 | 中 | ASCII 以外の名前のビューの CSV エクスポートが 500 になり、BOM も無かった(Excel で日本語が化ける) | `api/routers/views.py` |

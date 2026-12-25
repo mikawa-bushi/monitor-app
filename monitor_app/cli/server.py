@@ -254,9 +254,6 @@ def run_uvicorn(
     """``app`` はアプリか import 文字列(``factory=True`` などは ``options`` で渡す)。
     ポートの事前確認と停止のシグナルの扱いは、取り込みより前に呼び出し側が行う。
     """
-    # sse_starlette は import 時に uvicorn の終了処理へフックする。uvicorn が
-    # シグナルハンドラを登録する前に読み込み、SSE 接続中でもすぐ停止できるようにする。
-    import sse_starlette.sse  # noqa: F401
     import uvicorn
 
     uvicorn.run(

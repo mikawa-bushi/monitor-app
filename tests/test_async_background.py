@@ -10,8 +10,10 @@ pytest-asyncio は導入していないため、ループ系は ``asyncio.run`` 
 from __future__ import annotations
 
 import asyncio
+import signal
 import time
 
+import uvicorn
 from fastapi.testclient import TestClient
 
 from monitor_app import AlertRule, MonitorConfig, TableDef, ViewDef
@@ -228,6 +230,27 @@ def test_sse_event_stream_yields_then_stops():
     assert len(events) == 1
     assert events[0]["event"] == "message"
     assert '"alerts"' in events[0]["data"]
+
+
+def test_sse_event_stream_ends_when_uvicorn_starts_to_stop():
+    """停止が始まったら、次の確認(ここでは 60 秒後)を待たずに配信を終える。"""
+    app = _view_app()
+    server = uvicorn.Server(uvicorn.Config(app))
+
+    async def is_disconnected():
+        return False
+
+    async def drive():
+        async for _ in _sse_event_stream(
+            app.state.view_service, app.state.alert_engine, "v1", 60.0, is_disconnected
+        ):
+            server.should_exit = True
+
+    previous = signal.signal(signal.SIGTERM, server.handle_exit)  # uvicorn と同じ登録
+    try:
+        asyncio.run(asyncio.wait_for(drive(), timeout=10))
+    finally:
+        signal.signal(signal.SIGTERM, previous)
 
 
 def test_batch_skips_empty_names():

@@ -14,9 +14,9 @@ from __future__ import annotations
 
 import csv
 import hashlib
-import inspect
 import io
 import re
+import signal
 import unicodedata
 from collections.abc import Callable
 from urllib.parse import quote
@@ -25,7 +25,7 @@ import anyio
 from anyio.lowlevel import RunVar
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import Response, StreamingResponse
-from sse_starlette.sse import EventSourceResponse
+from fastapi.sse import EventSourceResponse, ServerSentEvent
 
 from ...exceptions import ViewNotFoundError
 from ...security import neutralize_formula
@@ -55,14 +55,8 @@ _sse_limiter: RunVar[anyio.CapacityLimiter] = RunVar("monitor_app_sse_limiter")
 _FLIGHT_POLL = 0.05
 #: その待ちの上限(秒)。超えたら通常どおり取得する(キャッシュの相乗りの待ちに任せる)。
 _FLIGHT_WAIT = 30.0
-#: サーバーの停止のとき、SSE の配信を自分で終える(最後のチャンクを送る)のを待つ秒数。
-#: 打ち切られた応答は uvicorn が ERROR(ASGI callable returned without completing
-#: response)として接続ごとに記録するため、停止の合図で配信を終えて正常に閉じる。
-_SSE_SHUTDOWN_GRACE = 1.0
-#: 停止の合図(``shutdown_event``)を使える sse-starlette か(3.3 以降)。
-_SSE_HAS_SHUTDOWN_EVENT = (
-    "shutdown_event" in inspect.signature(EventSourceResponse.__init__).parameters
-)
+#: SSE の配信が、サーバーの停止を確かめる間隔(秒)。
+_STOP_POLL = 0.5
 
 
 # ---------------------------------------------------------------------------
@@ -394,13 +388,24 @@ async def _next_frame(
         )
 
 
+def _server_stopping() -> bool:
+    """uvicorn が停止の処理を始めたか。
+
+    uvicorn は配信中の応答が終わるのを待ってから止まる。SSE を自分で終えないと、停止が
+    数秒遅れ、打ち切られた応答が ERROR としてログに残る。ASGI の停止の合図
+    (lifespan.shutdown)は接続がすべて閉じた後に届くため、uvicorn が登録した
+    シグナルハンドラの持ち主(Server)を見る。
+    """
+    server = getattr(signal.getsignal(signal.SIGTERM), "__self__", None)
+    return getattr(server, "should_exit", False)
+
+
 async def _sse_event_stream(
     service: ViewService,
     engine: AlertEngine,
     view_name: str,
     interval: float,
     is_disconnected,
-    stop: anyio.Event | None = None,
     *,
     revision: Callable[[], str] | None = None,
 ):
@@ -408,14 +413,14 @@ async def _sse_event_stream(
 
     ``is_disconnected`` は ``request.is_disconnected``(テストでは差し替え可能)。
     ブロッキングなクエリ/JSON 化はスレッドへ逃がす(:func:`_next_frame`)。
-    ``stop`` が立ったら(サーバーの停止)、次の確認を待たずに配信を終える。
+    サーバーが停止を始めたら、次の確認を待たずに配信を終える。
     ``revision`` は使う設定の版を返す関数。接続したときから変わったら(画面で設定を
     変えた)、``reload`` イベントを送って配信を終える(画面が読み直す)。
     """
     last_key: tuple | None = None
     started = revision() if revision is not None else None
     while True:
-        if (stop is not None and stop.is_set()) or await is_disconnected():
+        if _server_stopping() or await is_disconnected():
             break
         if revision is not None and revision() != started:
             yield {"event": "reload", "data": "settings changed"}
@@ -424,21 +429,33 @@ async def _sse_event_stream(
         if frame is not None:
             last_key, data = frame
             yield {"event": "message", "data": data}
-        if stop is None:
-            await anyio.sleep(interval)
-        else:
-            with anyio.move_on_after(interval):
-                await stop.wait()
+        rest = interval
+        while rest >= 0 and not _server_stopping():
+            await anyio.sleep(min(rest, _STOP_POLL))
+            rest -= _STOP_POLL
 
 
-@router.get("/{view_name}/stream")
-async def stream_view(
+def _streamed_view(
     view_name: str,
+    response: Response,
+    config: MonitorConfig = Depends(get_config),
+    _: None = Depends(require_read_auth),
+) -> str:
+    """配信を始める前の確認(始めてからでは 401 や 404 を返せない)。"""
+    if view_name not in config.views:
+        raise ViewNotFoundError(f"ビュー '{view_name}' は定義されていません")
+    # FastAPI が付けるのは no-cache だけ。届いたデータをブラウザやプロキシに保存させない
+    response.headers["Cache-Control"] = "no-store"
+    return view_name
+
+
+@router.get("/{view_name}/stream", response_class=EventSourceResponse)
+async def stream_view(
     request: Request,
+    view_name: str = Depends(_streamed_view),
     service: ViewService = Depends(get_view_service),
     engine: AlertEngine = Depends(get_alert_engine),
     config: MonitorConfig = Depends(get_config),
-    _: None = Depends(require_read_auth),
 ):
     """ビューデータを Server-Sent Events で配信する。
 
@@ -446,23 +463,14 @@ async def stream_view(
     ``message`` イベントを送る。差分がなければ送信しない。共有キャッシュに
     より、複数クライアントが同じビューを購読してもクエリ・JSON 化は 1 回。
     """
-    if view_name not in config.views:
-        # 配信を始めてからでは 404 を返せない(再接続のたびにエラーになる)ため先に確かめる
-        raise ViewNotFoundError(f"ビュー '{view_name}' は定義されていません")
     interval = max(config.refresh_interval_ms, 250) / 1000.0
     services = request.app.state.services
-    stop = anyio.Event() if _SSE_HAS_SHUTDOWN_EVENT else None
-    stream = _sse_event_stream(
+    async for event in _sse_event_stream(
         service,
         engine,
         view_name,
         interval,
         request.is_disconnected,
-        stop,
         revision=lambda: services.config_revision,
-    )
-    if stop is None:  # pragma: no cover - sse-starlette 3.3 未満
-        return EventSourceResponse(stream)
-    return EventSourceResponse(
-        stream, shutdown_event=stop, shutdown_grace_period=_SSE_SHUTDOWN_GRACE
-    )
+    ):
+        yield ServerSentEvent(event=event["event"], raw_data=event["data"])

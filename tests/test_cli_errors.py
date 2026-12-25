@@ -224,8 +224,6 @@ def test_runserver_passes_single_worker_and_shutdown_timeout(
     _target, kw = uvicorn_calls[0]
     assert kw["workers"] == 1
     assert kw["timeout_graceful_shutdown"] == 5
-    # SSE 接続中でも停止できるよう、uvicorn より先に読み込まれている。
-    assert "sse_starlette.sse" in sys.modules
     assert "WEB_CONCURRENCY" not in result.output
 
 

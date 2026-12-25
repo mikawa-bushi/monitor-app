@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import signal
 import socket
-import sys
 from pathlib import Path
 
 import pytest
@@ -86,7 +85,6 @@ def test_serve_and_runserver_share_the_uvicorn_options(
     assert {k: serve_kw[k] for k in SHARED} == {k: run_kw[k] for k in SHARED}
     assert serve_kw["workers"] == 1 and serve_kw["timeout_graceful_shutdown"] == 5
     assert serve_kw["log_config"] == build_logging_config("INFO", uvicorn=True)
-    assert "sse_starlette.sse" in sys.modules
 
 
 def test_serve_honours_the_logging_and_proxy_settings(

@@ -92,6 +92,9 @@ def _settings(**overrides) -> AppSettings:
 def test_openapi_is_backward_compatible():
     """操作・パラメータ・リクエストボディ・応答の型・認証方式が後方互換である。"""
     base = snapshot.load_baseline("openapi")
+    # 2.3.1 の OpenAPI は、SSE が返す text/event-stream を application/json と書いていた
+    sse = base["operations"]["GET /api/views/{view_name}/stream"]["responses"]["200"]
+    sse["text/event-stream"] = sse.pop("application/json")
     cur = snapshot.openapi_contract(snapshot.create_contract_app().openapi())
     errors = compat.openapi_violations(base, cur)
     assert not errors, _report(errors)
