@@ -12,10 +12,11 @@
   settings.js との契約(JS はこれらの id / data-* 属性に依存している):
     #settings-app            … 編集画面の全体(aria-busy は読み込み中)
     #settings-notice         … 読み込みのエラー・画面で変えた設定があることの知らせ
+                               (変えた設定をすべて消すボタン #btn-reset も、ここに出る)
     [data-tab] / [data-panel] … タブのボタンと、その中身を描く場所(同じ値で対応)
     #settings-issues         … 点検の結果(エラー・警告)
     #settings-status         … 保存の状態(未保存の変更・保存しました など)
-    #btn-check / #btn-save / #btn-discard / #btn-reset … 操作のボタン
+    #btn-check / #btn-save / #btn-discard … 操作のボタン
 #}
 {% extends "base.html" %}
 
@@ -27,7 +28,7 @@
 <div class="page-head">
     <div class="page-head__main">
         <h1>設定</h1>
-        <p class="page-subtitle">表示・ビュー・KPI・アラートを画面で変えられます。保存すると、サーバーを止めずにすぐ反映され、開いている画面も読み直されます。</p>
+        <p class="page-subtitle">画面の文字、表、グラフ、アラートなどを変えられます。保存すると、開いている画面もすぐ新しくなります。</p>
     </div>
     <div class="page-head__actions">
         {% if not admin_disabled %}
@@ -39,7 +40,8 @@
 
 {% if admin_disabled %}
 <div class="card settings-disabled">
-    <p>{{ admin_disabled }}</p>
+    <p>この画面は、いまは使えません。使えるようにするには、サーバーを動かしている人に次の文を見せてください。</p>
+    <p class="form-hint">{{ admin_disabled }}</p>
 </div>
 {% else %}
 <div id="settings-app" class="settings" aria-busy="true">
@@ -48,24 +50,23 @@
 
     <div class="settings-tabs" role="tablist" aria-label="設定の種類">
         <button type="button" role="tab" data-tab="general" aria-selected="true">全般</button>
-        <button type="button" role="tab" data-tab="views" aria-selected="false">ビュー</button>
-        <button type="button" role="tab" data-tab="kpis" aria-selected="false">KPI</button>
+        <button type="button" role="tab" data-tab="views" aria-selected="false">表とグラフ</button>
+        <button type="button" role="tab" data-tab="kpis" aria-selected="false">数字のカード</button>
         <button type="button" role="tab" data-tab="alerts" aria-selected="false">アラート</button>
         <button type="button" role="tab" data-tab="display" aria-selected="false">大型表示</button>
     </div>
 
     <section class="settings-panel" role="tabpanel" data-panel="general" aria-label="全般"></section>
-    <section class="settings-panel" role="tabpanel" data-panel="views" aria-label="ビュー" hidden></section>
-    <section class="settings-panel" role="tabpanel" data-panel="kpis" aria-label="KPI" hidden></section>
+    <section class="settings-panel" role="tabpanel" data-panel="views" aria-label="表とグラフ" hidden></section>
+    <section class="settings-panel" role="tabpanel" data-panel="kpis" aria-label="数字のカード" hidden></section>
     <section class="settings-panel" role="tabpanel" data-panel="alerts" aria-label="アラート" hidden></section>
     <section class="settings-panel" role="tabpanel" data-panel="display" aria-label="大型表示" hidden></section>
 
     <div class="settings-bar">
         <span id="settings-status" class="settings-status" role="status">読み込み中…</span>
         <div class="settings-bar__actions">
-            <button type="button" id="btn-reset" class="settings-btn settings-btn--quiet" disabled>config.py の設定に戻す</button>
             <button type="button" id="btn-discard" class="settings-btn" disabled>変更を取り消す</button>
-            <button type="button" id="btn-check" class="settings-btn" disabled>点検</button>
+            <button type="button" id="btn-check" class="settings-btn" disabled>保存せずに確かめる</button>
             <button type="button" id="btn-save" class="settings-btn settings-btn--primary" disabled>保存</button>
         </div>
     </div>

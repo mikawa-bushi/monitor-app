@@ -6,7 +6,7 @@
    (タッチ向けに大きくしているのは作業者の入力フォーム)。
    ============================================================================ */
 
-.settings { word-break: auto-phrase; } /* 日本語の文を、言葉の途中で折り返さない(対応するブラウザで) */
+.page-narrow { word-break: auto-phrase; } /* 日本語の文を、言葉の途中で折り返さない(対応するブラウザで) */
 
 /* --- ボタン -------------------------------------------------------------- */
 .settings-btn:disabled { cursor: default; opacity: 0.55; }
@@ -61,6 +61,7 @@
 .settings-item__summary code { color: var(--muted); }
 .settings-item__body { padding: 0 16px 16px; border-top: 1px solid var(--border); }
 .settings-item__footer { display: flex; justify-content: flex-end; margin-top: 12px; }
+.settings-item__body > .settings-check { margin-bottom: 0.75rem; }
 .settings-name { margin: 0.75rem 0; color: var(--muted); }
 
 .settings-badge {
@@ -110,6 +111,8 @@
   resize: vertical;
 }
 .form-hint { margin: 0; font-size: 0.8rem; color: var(--muted); }
+.settings-panel > .form-hint,
+.settings-sub > .form-hint { margin-bottom: 8px; }
 
 .settings-inline {
   display: flex;
@@ -270,6 +273,13 @@
 .settings-notice { margin-bottom: 1rem; font-size: 0.9rem; }
 .settings-notice p { margin: 0; }
 .settings-notice p + p { margin-top: 0.35rem; }
+.settings-notice--changed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
 
 .settings-issues { margin: 1rem 0; }
 .settings-issues h3 { margin: 0 0 0.5rem; font-size: 0.95rem; }
@@ -308,16 +318,21 @@
 
 .settings-disabled { padding: 16px 20px; }
 .settings-disabled p { margin: 0; }
+.settings-disabled p + p { margin-top: 0.5rem; }
 
 /* --- CSV の取り込み ------------------------------------------------------ */
 .upload-mode { border: none; padding: 0; margin: 0 0 1.1rem; }
 .upload-mode legend { margin-bottom: 0.4rem; font-weight: 600; font-size: 0.95rem; }
 .upload-mode label,
-.upload-force { display: flex; gap: 0.5rem; align-items: flex-start; margin-bottom: 0.35rem; font-weight: 400; }
-.upload-mode input,
-.upload-force input { margin-top: 0.3rem; }
+.upload-force { display: flex; gap: 0.5rem; margin-bottom: 0.35rem; font-weight: 400; }
+.upload-mode label { align-items: flex-start; }
+.upload-mode input { flex: none; margin-top: 0.3rem; }
+.upload-mode .form-hint { display: block; }
+.upload-force { align-items: center; }
 .upload-result { margin-top: 1rem; }
 .upload-result__title { margin: 0; font-weight: 600; }
 .upload-result.ok .upload-result__title { color: var(--ok-text); }
 .upload-result.error .upload-result__title { color: var(--error-text); }
 .upload-result__list { margin: 0.5rem 0 0; padding-left: 1.2rem; font-size: 0.9rem; }
+.upload-result__record { margin-top: 0.5rem; font-size: 0.85rem; color: var(--muted); }
+.upload-result__record summary { cursor: pointer; }

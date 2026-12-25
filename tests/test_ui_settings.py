@@ -1055,7 +1055,7 @@ def test_admin_key_separates_admins_from_api_key_holders():
     page = client.get("/settings", follow_redirects=False)
     assert page.headers["location"] == "/login?next=/settings"
     login = client.get("/login?next=/settings")
-    assert "管理者の鍵" in login.text and 'value="/settings"' in login.text
+    assert "管理者用のキー" in login.text and 'value="/settings"' in login.text
 
     res = client.post(
         "/api/login",
@@ -1097,7 +1097,7 @@ def test_layout_editor_asks_for_the_admin_key_and_comes_back(protect_reads):
 
     login = client.get("/?edit=1")  # ログインの画面へ送られる
     assert login.url.path == "/login"
-    assert "管理者の鍵" in login.text and 'value="/?edit=1"' in login.text
+    assert "管理者用のキー" in login.text and 'value="/?edit=1"' in login.text
     page = client.post(
         "/api/login", data={"key": "admin-key-123456789", "next": "/?edit=1"}
     )

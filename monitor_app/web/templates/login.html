@@ -9,7 +9,7 @@
   コンテキスト(pages.py の login_page() が渡す):
     app_title / header_text / favicon_path / error(bool)
     next(str)          — ログインの後に戻るアプリ内のパス(既定は /)
-    admin_login(bool)  — 管理の画面(設定・CSV の取り込み)から来て、管理者の鍵でログインする
+    admin_login(bool)  — 管理の画面(設定・CSV の取り込み)から来て、管理者のキーでログインする
     has_admin_key(bool) — MONITOR_ADMIN_KEY を設定している
   フォームの送信先は url_for('login')(サブパス配信でもプレフィックスの内側に送る)。
 #}
@@ -30,29 +30,28 @@
         .login-card { width: 100%; max-width: 360px; padding: 2rem; }
         .login-title { margin: 0 0 .25rem; font-size: 1.25rem; }
         .login-sub { margin: 0 0 1.25rem; color: var(--muted); font-size: .9rem; }
+        .login-card .form-message { margin: 0 0 1rem; }
         .login-card .btn-submit { width: 100%; margin-top: .5rem; }
+        .login-note { margin: 1.25rem 0 0; color: var(--muted); font-size: .8rem; }
     </style>
 </head>
 <body class="login-body">
     <main class="card login-card">
         <h1 class="login-title">{{ header_text }}</h1>
-        {% if admin_login %}
-        <p class="login-sub">この画面を開くには、管理者の鍵(MONITOR_ADMIN_KEY)を入力してください</p>
-        {% else %}
-        <p class="login-sub">続けるには API キーを入力してください</p>
-        {% endif %}
+        <p class="login-sub">{% if admin_login %}この画面は、管理者用のキーでだけ開けます。{% endif %}管理者から受け取ったキーを入れてください</p>
         {% if error %}
-        <p class="form-message error">{{ "鍵" if has_admin_key else "API キー" }}が正しくありません</p>
+        <p class="form-message error">キーが違います。大文字と小文字も確かめて、もう一度入れてください</p>
         {% endif %}
         <form method="post" action="{{ url_for('login') }}">
             <input type="hidden" name="next" value="{{ next }}">
             <div class="form-row">
-                <label for="key">{{ "管理者の鍵" if admin_login else "API キー" }}</label>
+                <label for="key">{{ "管理者用のキー" if admin_login else "キー" }}</label>
                 <input type="password" id="key" name="key" required autofocus
                        autocomplete="current-password">
             </div>
             <button type="submit" class="btn-submit">ログイン</button>
         </form>
+        <p class="login-note">サーバーを動かす人へ: キーは、設定の {% if admin_login %}MONITOR_ADMIN_KEY{% elif has_admin_key %}MONITOR_API_KEY か MONITOR_ADMIN_KEY{% else %}MONITOR_API_KEY{% endif %} に決めた値です</p>
     </main>
 </body>
 </html>

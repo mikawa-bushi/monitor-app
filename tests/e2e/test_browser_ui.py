@@ -2648,6 +2648,91 @@ def test_settings_tabs_have_addresses(server, tab):
     assert tab.eval(shown) == "alerts"
 
 
+def test_intervals_are_entered_in_seconds(server, tab):
+    """config.py はミリ秒、画面は秒。空のままなら、保存せずに項目の名前で知らせる。"""
+    seconds = '[data-panel=general] input[type="number"]'
+    kiosk_seconds = '[data-panel=display] input[type="number"]'
+    issues = 'document.getElementById("settings-issues").textContent'
+    try:
+        _save(server, refresh_interval_ms=1500)
+        _login_as_admin(tab, server, "/settings")
+        _settings_loaded(tab)
+        assert tab.eval(f"document.querySelector('{seconds}').value") == "1.5"
+        _type(tab, seconds, "")
+        _type(tab, kiosk_seconds, "")
+        tab.eval('document.getElementById("btn-save").click(); 1')
+        tab.wait_for(f'{issues}.includes("更新の間隔が空です")')
+        assert "切り替えの間隔が空です" in tab.eval(issues)
+        assert _settings(server)["settings"]["refresh_interval_ms"] == 1500
+        _type(tab, kiosk_seconds, "5")
+        _type(tab, seconds, "2.01")  # 2.01 * 1000 は 2009.99… になる
+        _press_save(tab)
+        saved = _settings(server)["settings"]
+        assert saved["refresh_interval_ms"] == 2010
+        assert saved["kiosk"]["rotate_seconds"] == 5
+    finally:
+        _reset_settings(server)
+
+
+def test_settings_made_on_the_page_can_all_be_deleted(server, tab):
+    """消すボタンは、変えた設定があるときだけ出る。何が消えるかを確かめてから消す。"""
+    try:
+        _login_as_admin(tab, server, "/settings")
+        _settings_loaded(tab)
+        assert tab.eval('document.getElementById("btn-reset")') is None
+        _save(server, app_title="消す前の名前")
+        tab.goto(_url(server, "/settings"))
+        _settings_loaded(tab)
+        notice = tab.eval('document.getElementById("settings-notice").innerText')
+        assert "画面で変えた設定があります" in notice
+        for answer in ("false", "true"):
+            assert _settings(server)["customized"] is True
+            tab.eval(f"""(() => {{
+                window.confirm = (text) => {{ window.__asked = text; return {answer}; }};
+                document.getElementById("btn-reset").click(); return 1; }})()""")
+            assert "元に戻せません" in tab.eval("window.__asked")
+        tab.wait_for('document.getElementById("btn-reset") === null')
+        assert _settings(server)["customized"] is False
+    finally:
+        _reset_settings(server)
+
+
+#: 現場の人が読む文に出さない言葉。技術者向けの淡い注記には書いてよい
+JARGON = [
+    "ビュー",
+    "KPI",
+    "Andon",
+    "SSE",
+    "ミリ秒",
+    "点検",
+    "主キー",
+    "config.py",
+    "MONITOR_",
+]
+
+
+@pytest.mark.parametrize("page", ["/settings", "/upload", "/login?next=/settings"])
+def test_admin_pages_use_plain_words(server, tab, page):
+    if page.startswith("/login"):
+        tab.goto(_url(server, page))
+    else:
+        _login_as_admin(tab, server, page)
+    if page == "/settings":
+        _settings_loaded(tab)
+    # ダッシュボードのグラフの欄(「大型表示・ダッシュボード」の 2 枚目)は除く
+    text = tab.eval(
+        """(() => { const main = document.querySelector("main").cloneNode(true);
+        main.querySelectorAll(".form-hint, .login-note, [data-panel=display] .card + .card")
+            .forEach((el) => el.remove());
+        return main.textContent; })()"""
+    )
+    assert [word for word in JARGON if word in text] == []
+    if page == "/settings":  # 画面は、名前(users_view)ではなくタイトルで選ぶ
+        display = 'document.querySelector("[data-panel=display] .card").textContent'
+        assert "ユーザー一覧" in tab.eval(display)
+        assert "users_view" not in tab.eval(display)
+
+
 #: 開いているアラートのカードと、その中の「いまのデータでは…」
 CARD = ".rule__body:not([hidden])"
 PREVIEW = f'document.querySelector("{CARD} .rule__preview").innerText'
@@ -2938,26 +3023,59 @@ def test_open_pages_reload_when_the_settings_are_saved(server, tab, page):
         _reset_settings(server)
 
 
+def _upload(tab: Tab, path: Path, content: str, mode: str = "append") -> str:
+    """CSV を書いて選び、取り込んで、結果の文(たたんである記録を除く)を返す。"""
+    path.write_text(content, "utf-8")
+    root = tab.send("DOM.getDocument", {"depth": 0})["root"]["nodeId"]
+    node = tab.send("DOM.querySelector", {"nodeId": root, "selector": "#u-file"})
+    tab.send("DOM.setFileInputFiles", {"nodeId": node["nodeId"], "files": [str(path)]})
+    tab.eval(
+        f"""(() => {{ window.confirm = () => true;
+        document.querySelector("#upload-form [value={mode}]").click();
+        document.querySelector("#upload-form [type=submit]").click(); return 1; }})()"""
+    )
+    result = 'document.getElementById("upload-result")'
+    tab.wait_for(f"/ok|error/.test({result}.className)")
+    return tab.eval(f"{result}.innerText")
+
+
 def test_upload_page_imports_a_csv_file(server, tab, tmp_path):
     csv_file = tmp_path / "new_users.csv"
-    csv_file.write_text("id,name,email\n901,アップロード太郎,u@example.com\n", "utf-8")
+    head = "id,name,email\n"
+    row = "901,アップロード太郎,u@example.com\n"
+
+    def imported() -> bool:
+        status, body = _request(server, "GET", ROOT + "/api/views/users_view")
+        assert status == 200
+        return "アップロード太郎" in [r["name"] for r in json.loads(body)["data"]]
+
     _login_as_admin(tab, server, "/upload")
     tab.eval('document.getElementById("u-table").value = "users"; 1')
     tab.eval('document.getElementById("u-table").dispatchEvent(new Event("change")); 1')
-    assert "email" in tab.eval('document.getElementById("u-columns").textContent')
-    tab.send("DOM.enable")
-    root = tab.send("DOM.getDocument", {"depth": 0})["root"]["nodeId"]
-    node = tab.send("DOM.querySelector", {"nodeId": root, "selector": "#u-file"})
-    tab.send(
-        "DOM.setFileInputFiles", {"nodeId": node["nodeId"], "files": [str(csv_file)]}
-    )
-    tab.eval('document.querySelector("#upload-form button[type=submit]").click(); 1')
-    tab.wait_for('document.getElementById("upload-result").className.includes("ok")')
-    result = tab.eval('document.getElementById("upload-result").textContent')
-    assert "new_users.csv" in result and "1 行追記しました" in result
-    status, body = _request(server, "GET", ROOT + "/api/views/users_view")
-    assert status == 200
-    assert any(r["name"] == "アップロード太郎" for r in json.loads(body)["data"])
+    form = tab.eval('document.getElementById("upload-form").innerText')
+    assert "取り込める列: id, name, email(id は、無ければ番号が自動で付きます)" in form
+    assert "id が同じ行がもうあるときは、いまの行のままにします" in form
+    result = _upload(tab, csv_file, head + row)
+    assert "「users」に 1 行足しました(new_users.csv)" in result
+    assert imported()
+
+    # もう一度送ると、同じ行と、読めない行の分が分かる
+    result = _upload(tab, csv_file, head + row + "abc,名無し,n@example.com\n")
+    assert "0 行足しました" in result
+    assert "id が同じ行がもうあるため、足さなかった行: 1" in result
+    assert "入れなかった行: 1" in result and "new_users.csv 3行目: " in result
+    assert "主キー" not in result
+
+    # id の番号は自動で付くので、無くても知らせない。ほかの列が無ければ知らせる
+    result = _upload(tab, csv_file, "name\n番号なし\n")
+    assert "1 行足しました" in result
+    assert "CSV に無かった列: email\n" in result
+
+    # 入れられる行が無ければ、いまの行は消えない。入れ替えたとは言わない
+    result = _upload(tab, csv_file, head, mode="replace")
+    assert "入れ替えていません(いまの行はそのままです)" in result
+    assert "CSV に、入れられる行がありませんでした" in result
+    assert imported()
     assert tab.errors() == []
 
 

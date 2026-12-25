@@ -3,9 +3,10 @@
 //
 // 依存する DOM(upload.html):
 //   #upload-form                  … フォーム本体(file・mode・force)
-//   #u-table option[data-columns] … 取り込み先のテーブルと列
-//   #u-columns                    … 選んだテーブルの列の表示先
-//   #u-force-row / #u-force       … 置き換えを断ったときに出す「それでも置き換える」
+//   #u-table option               … 取り込み先のテーブル。data-columns は列、data-key は主キー、
+//                                   data-numbered は主キーの番号を自動で付けるか("true")
+//   #u-columns / #u-same          … 選んだテーブルの列と、主キーが同じ行の扱いの表示先
+//   #u-force-row / #u-force       … 入れ替えを断ったときに出す「それでも入れ替える」
 //   #upload-result                … 結果の表示先
 // 送信先の URL は MonitorCore.url で組む(サブパス配信対応。core.js が先に読み込まれる)。
 
@@ -17,11 +18,13 @@
   const Core = window.MonitorCore;
   const tableEl = document.getElementById("u-table");
   const columnsEl = document.getElementById("u-columns");
+  const sameEl = document.getElementById("u-same");
   const fileEl = document.getElementById("u-file");
   const forceRow = document.getElementById("u-force-row");
   const forceEl = document.getElementById("u-force");
   const resultEl = document.getElementById("upload-result");
   const submitBtn = form.querySelector('[type="submit"]');
+  const BY_ROW = / \d+行目: /; // 行ごとの警告(「items.csv 3行目: …」)
 
   function el(tag, className, text) {
     const node = document.createElement(tag);
@@ -30,9 +33,11 @@
     return node;
   }
 
-  function showColumns() {
-    const option = tableEl.options[tableEl.selectedIndex];
-    columnsEl.textContent = option ? "列: " + option.dataset.columns : "";
+  function showTable() {
+    const table = tableEl.selectedOptions[0].dataset;
+    const auto = table.numbered === "true" ? "(" + table.key + " は、無ければ番号が自動で付きます)" : "";
+    columnsEl.textContent = "取り込める列: " + table.columns + auto;
+    sameEl.textContent = table.key + " が同じ行がもうあるときは、いまの行のままにします(上書きしません)";
   }
 
   function mode() {
@@ -45,61 +50,70 @@
     forceEl.checked = false;
   }
 
-  function show(kind, title, lines) {
+  function list(lines) {
+    const ul = el("ul", "upload-result__list");
+    ul.append(...lines.map((line) => el("li", "", line)));
+    return ul;
+  }
+
+  // lines は取り込んだ人が読むこと、record はサーバーを動かす人が読むこと(たたんでおく)
+  function show(kind, title, lines, record) {
     resultEl.hidden = false;
     resultEl.className = "upload-result " + kind;
-    resultEl.replaceChildren();
-    resultEl.appendChild(el("p", "upload-result__title", title));
-    if (lines && lines.length) {
-      const list = el("ul", "upload-result__list");
-      lines.forEach(function (line) {
-        list.appendChild(el("li", "", line));
-      });
-      resultEl.appendChild(list);
+    resultEl.replaceChildren(el("p", "upload-result__title", title));
+    if (lines && lines.length) resultEl.append(list(lines));
+    if (record) {
+      const details = el("details", "upload-result__record");
+      details.append(el("summary", "", "くわしい記録(サーバーを動かす人向け)"), list(record));
+      resultEl.append(details);
     }
   }
 
   function showLoginNeeded() {
-    show("error", "ログインが必要です(管理の機能を使える鍵でログインしてください)");
+    show("error", "ログインが必要です。管理者から受け取ったキーでログインしてください");
     const link = el("a", "", "ログインする");
     link.href = Core.url("/login?next=/upload");
     resultEl.appendChild(link);
   }
 
-  function summarize(result) {
+  function summarize(result, table) {
     const lines = [];
-    if (result.encoding) lines.push("文字コード: " + result.encoding);
     if (result.duplicates) {
-      lines.push("主キーが既にある " + result.duplicates + " 行を読み飛ばしました");
+      lines.push(table.key + " が同じ行がもうあるため、足さなかった行: " + result.duplicates);
     }
-    if (result.skipped) lines.push("読めなかった・変換できなかった " + result.skipped + " 行を読み飛ばしました");
-    const renamed = Object.keys(result.renamed || {});
+    if (result.skipped) lines.push("空か、読めない値があるため、入れなかった行: " + result.skipped);
+    const missing = result.missing.filter((column) => column !== table.key || table.numbered !== "true");
+    if (missing.length) lines.push("CSV に無かった列: " + missing.join("、"));
+    if (result.unknown.length) {
+      lines.push("取り込み先に無いため、入れなかった列: " + result.unknown.join("、"));
+    }
+    const renamed = Object.keys(result.renamed);
     if (renamed.length) {
-      lines.push(
-        "見出しの表記ゆれを対応付けました: " +
-          renamed.map((k) => k + " → " + result.renamed[k]).join("、")
-      );
+      lines.push("読み替えた列の名前: " + renamed.map((k) => k + " → " + result.renamed[k]).join("、"));
     }
-    if ((result.missing || []).length) lines.push("見出しに無い列: " + result.missing.join("、"));
-    if ((result.unknown || []).length) {
-      lines.push("テーブルに無いため取り込まなかった列: " + result.unknown.join("、"));
-    }
-    return lines.concat(result.warnings || []);
+    return lines.concat(result.warnings.filter((w) => BY_ROW.test(w)));
+  }
+
+  // 上の行に言い直したことも、サーバーのログと同じ文のまま残す
+  function record(result) {
+    const rest = result.warnings.filter((w) => !BY_ROW.test(w));
+    return ["文字コード: " + (result.encoding || "分かりません")].concat(rest);
   }
 
   tableEl.addEventListener("change", function () {
-    showColumns();
+    showTable();
     resetForce();
   });
   fileEl.addEventListener("change", resetForce);
   form.querySelectorAll('input[name="mode"]').forEach(function (radio) {
     radio.addEventListener("change", resetForce);
   });
-  showColumns();
+  showTable();
 
   form.addEventListener("submit", async function (ev) {
     ev.preventDefault();
-    const table = tableEl.value;
+    const name = tableEl.value;
+    const table = tableEl.selectedOptions[0].dataset;
     const file = fileEl.files && fileEl.files[0];
     if (!file) {
       show("error", "CSV ファイルを選んでください");
@@ -108,7 +122,7 @@
     }
     if (
       mode() === "replace" &&
-      !window.confirm("テーブル「" + table + "」の行をすべて、CSV の行に置き換えます。よろしいですか?")
+      !window.confirm("「" + name + "」のいまの行をすべて消して、CSV の行に入れ替えます。よろしいですか?")
     ) {
       return;
     }
@@ -119,7 +133,7 @@
     submitBtn.disabled = true;
     show("pending", "取り込んでいます…");
     try {
-      const res = await fetch(Core.url("/api/upload/" + encodeURIComponent(table)), {
+      const res = await fetch(Core.url("/api/upload/" + encodeURIComponent(name)), {
         method: "POST",
         body: data,
       });
@@ -134,21 +148,28 @@
         show("error", "取り込めませんでした: " + Core.errorMessage(body, res.status));
         return;
       }
+      const lines = summarize(body, table);
       if (body.refused) {
         forceRow.hidden = false;
-        show(
-          "error",
-          "置き換えませんでした(今の行はそのままです)",
-          ["CSV の見出しに、テーブルの列が丸ごとありません。"].concat(summarize(body))
+        lines.push(
+          "このまま入れ替えるときは、上の「CSV に無い列は空にして、入れ替える」を選んで、もう一度「取り込む」を押します"
         );
+        show("error", "まだ入れ替えていません(いまの行はそのままです)", lines, record(body));
+        return;
+      }
+      if (body.mode === "replace" && !body.inserted) {
+        lines.push("CSV に、入れられる行がありませんでした");
+        show("error", "入れ替えていません(いまの行はそのままです)", lines, record(body));
         return;
       }
       resetForce();
-      const what = body.mode === "replace" ? "置き換えました" : "追記しました";
-      show("ok", body.file + " を「" + body.table + "」に " + body.inserted + " 行" + what, summarize(body));
+      const to = "「" + body.table + "」";
+      const rows = body.inserted + " 行";
+      const done = body.mode === "replace" ? to + "を、CSV の " + rows + "に入れ替えました" : to + "に " + rows + "足しました";
+      show("ok", done + "(" + body.file + ")", lines, record(body));
       form.reset();
-      tableEl.value = table;
-      showColumns();
+      tableEl.value = name;
+      showTable();
     } catch (e) {
       show("error", "通信エラーが発生しました");
     } finally {
