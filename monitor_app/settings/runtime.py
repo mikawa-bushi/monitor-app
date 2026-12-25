@@ -549,7 +549,8 @@ _DB_DRIVER_EXTRAS = {"psycopg": "postgres", "pymysql": "mysql", "pg8000": "pg800
 _DB_URL_HINT = (
     "MONITOR_DATABASE_URL は sqlite:///instances/database.db、"
     "postgresql+psycopg://ユーザー:パスワード@ホスト:5432/DB名"
-    '(pip install "monitor-app[postgres]" が必要)、'
+    '(pip install "monitor-app[postgres]" が必要。32 ビットの ARM では'
+    ' postgresql+pg8000:// と "monitor-app[pg8000]")、'
     "mysql+pymysql://ユーザー:パスワード@ホスト:3306/DB名"
     '(pip install "monitor-app[mysql]" が必要)の形で指定してください'
     "(postgres:// で始まる接続文字列は postgresql+psycopg:// に書き換えます。"
@@ -573,7 +574,8 @@ def _db_driver_hint(module: str) -> str:
     package = f'"monitor-app[{extra}]"'
     return (
         f"pip install {package} で入れてください"
-        f"(pipx なら pipx install --force {package}、uv なら uv tool install {package})"
+        f"(pipx なら pipx install --force {package}、uv なら uv tool install {package}。"
+        f'ほかの追加機能も使うなら "monitor-app[xlsx,{extra}]" のように並べて書きます)'
     )
 
 

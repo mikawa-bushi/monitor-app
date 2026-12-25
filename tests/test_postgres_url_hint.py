@@ -47,6 +47,7 @@ def test_a_postgres_url_is_answered_with_the_new_url_and_the_extra():
     hint = _hint(NoSuchModuleError("Can't load plugin: sqlalchemy.dialects:postgres"))
     assert "postgresql+psycopg:// に書き換えます" in hint
     assert 'pip install "monitor-app[postgres]"' in hint
+    assert '"monitor-app[pg8000]"' in hint  # psycopg を入れられない 32 ビットの ARM
 
 
 @pytest.mark.parametrize(
@@ -57,6 +58,8 @@ def test_a_missing_driver_is_answered_with_its_extra(module, extra):
     hint = _hint(ModuleNotFoundError(f"No module named '{module}'", name=module))
     for command in ("pip install", "pipx install --force", "uv tool install"):
         assert f'{command} "monitor-app[{extra}]"' in hint
+    # pipx と uv は、書いた追加機能だけに入れ替える
+    assert f'"monitor-app[xlsx,{extra}]"' in hint
 
 
 @pytest.fixture

@@ -15,7 +15,7 @@
 - `monitor-app migrate --dry-run` は、接続先のデータベースにつながらないとき、`migrate` と同じく「データベースエラー: …」と接続先を確かめる案内を出して終了コード 1 で終わる(これまでは `check` 向けの「表定義を読めないため、config.py との照合を省きました」を案内なしで出していた)
 
 ### Upgrade notes
-- **PostgreSQL・MySQL を使っている場合**: ドライバを追加機能で入れ直す。`MONITOR_DATABASE_URL` が `mysql+pymysql://` なら `monitor-app[mysql]`、`postgresql+pg8000://` なら `monitor-app[pg8000]`、`postgresql+psycopg://` なら `monitor-app[postgres]`(これまでどおり)。pip は `pip install -U "monitor-app[mysql]"`、pipx は `pipx install --force "monitor-app[mysql]"`、uv は `uv tool install "monitor-app[mysql]"`。`uv tool upgrade` で更新すると、入れ直すまで、どのコマンドもこの案内を出して止まる。`pip install -U` と `pipx upgrade` では前のドライバが残るので動き続けるが、環境を作り直すと無くなる。SQLite を使っている場合は何もしなくてよい
+- **PostgreSQL・MySQL を使っている場合**: ドライバを追加機能で入れ直す。`MONITOR_DATABASE_URL` が `mysql+pymysql://` なら `monitor-app[mysql]`、`postgresql+pg8000://` なら `monitor-app[pg8000]`、`postgresql+psycopg://` なら `monitor-app[postgres]`(これまでどおり)。pip は `pip install -U "monitor-app[mysql]"`、pipx は `pipx install --force "monitor-app[mysql]"`、uv は `uv tool install -U "monitor-app[mysql]"`。pipx と uv は書いた追加機能だけに入れ替えるので、Excel の出力(`xlsx`)なども使っているなら `monitor-app[xlsx,mysql]` のように並べて書く。`uv tool upgrade` で更新すると、入れ直すまで、どのコマンドもこの案内を出して止まる。`pip install -U` と `pipx upgrade` では前のドライバが残るので動き続けるが、環境を作り直すと無くなる。SQLite を使っている場合は何もしなくてよい
 
 ## [2.7.0] - 2026-12-04
 

@@ -138,13 +138,15 @@ pipx install monitor-app
 既定のデータベースの SQLite には、追加機能は要りません。
 
 ```sh
-pipx install "monitor-app[xlsx,postgres]"       # pipx: 入れたあとに足すときは --force を付ける
-uv tool install "monitor-app[xlsx,postgres]"    # uv: もう一度実行すると extras が加わる
+pipx install "monitor-app[xlsx,postgres]"       # 入れたあとに変えるときは --force を付ける
+uv tool install "monitor-app[xlsx,postgres]"    # 入れたあとに変えるときも同じ
 ```
+
+入れ直すと、書いた追加機能だけが入った状態になります。使うものを全部並べて書きます。
 
 ### インターネットにつながらない PC へのインストール
 
-インターネットにつながる PC でパッケージをまとめてダウンロードし、コピーして入れます。入れる先の PC の Python のバージョンとプラットフォームを指定します(ここでは Python 3.12・64 ビットの Linux):
+インターネットにつながる PC でパッケージをまとめてダウンロードし、コピーして入れます。入れる先の PC の Python のバージョンとプラットフォームを指定します(ここでは Python 3.12・64 ビットの Linux)。PostgreSQL か MySQL を使うなら、2 か所の `monitor-app[xlsx]` を `monitor-app[xlsx,postgres]` のように書き換えます:
 
 ```sh
 # インターネットにつながる PC で(uv と pip が必要):
@@ -789,6 +791,8 @@ pipx upgrade monitor-app          # または: uv tool upgrade monitor-app / pip
 monitor-app check --data          # 読み取りだけ。直すべき点を知らせる
 ```
 
+PostgreSQL か MySQL を使っているなら、ドライバの追加機能を付けて入れ直します(例: `pipx install --force "monitor-app[mysql]"`)。
+
 既存のプロジェクトと DB はそのまま動きます。気づく可能性のある変更:
 
 - **SQLite が WAL になります**(初回の起動時)。DB の隣に `database.db-wal` と `database.db-shm` ができます。`database.db` だけをコピーせず、`monitor-app backup` でバックアップしてください。`MONITOR_SQLITE_JOURNAL_MODE=delete` で従来のモードに戻ります。
@@ -815,7 +819,7 @@ monitor-app check --data          # 読み取りだけ。直すべき点を知�
   python -c "from monitor_app.db.ingest_state import unwrap_typed_cursors as u; print(u('sqlite:///instances/database.db'))"
   ```
 
-  monitor-app 2.4 の入った Python で実行します(仮想環境ならその `python`。pipx や `uv tool` で入れたなら `uvx --from monitor-app python -c "..."` で動きます)。PostgreSQL / MySQL では SQLite の URL の代わりに `MONITOR_DATABASE_URL` の値を書きます。戻した行数を表示します。SQL で行うなら、SQLite は `UPDATE _ingest_state SET cursor = json_extract(cursor, '$.v') WHERE cursor LIKE '{"v":%'`、PostgreSQL は `UPDATE _ingest_state SET cursor = (cursor::json ->> 'v') WHERE cursor LIKE '{"v":%'`、MySQL は ``UPDATE _ingest_state SET `cursor` = JSON_UNQUOTE(JSON_EXTRACT(`cursor`, '$.v')) WHERE `cursor` LIKE '{"v":%'`` です。そのあと 2.3.x を入れると、2.4 が止まったところから続けて取り込みます。2.4 も戻した形を読めるため、あとで再び更新しても問題ありません。WAL モードと、SQLite のファイルの先頭に付けたバックアップの印は 2.3.x に影響しません。
+  monitor-app 2.4 の入った Python で実行します(仮想環境ならその `python`。pipx や `uv tool` で入れたなら `uvx --from monitor-app python -c "..."` で動きます)。PostgreSQL / MySQL では SQLite の URL の代わりに `MONITOR_DATABASE_URL` の値を書き、`uvx` には `--from "monitor-app[mysql]"` のようにドライバの追加機能も付けます。戻した行数を表示します。SQL で行うなら、SQLite は `UPDATE _ingest_state SET cursor = json_extract(cursor, '$.v') WHERE cursor LIKE '{"v":%'`、PostgreSQL は `UPDATE _ingest_state SET cursor = (cursor::json ->> 'v') WHERE cursor LIKE '{"v":%'`、MySQL は ``UPDATE _ingest_state SET `cursor` = JSON_UNQUOTE(JSON_EXTRACT(`cursor`, '$.v')) WHERE `cursor` LIKE '{"v":%'`` です。そのあと 2.3.x を入れると、2.4 が止まったところから続けて取り込みます。2.4 も戻した形を読めるため、あとで再び更新しても問題ありません。WAL モードと、SQLite のファイルの先頭に付けたバックアップの印は 2.3.x に影響しません。
 
 詳細と理由: [CHANGELOG.md](https://github.com/mikawa-bushi/monitor-app/blob/main/CHANGELOG.md)
 

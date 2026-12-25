@@ -186,14 +186,18 @@ the database URL as `postgresql+pg8000://...`.
 SQLite, the default database, needs no extra.
 
 ```sh
-pipx install "monitor-app[xlsx,postgres]"       # pipx: add --force if already installed
-uv tool install "monitor-app[xlsx,postgres]"    # uv: running it again adds the extras
+pipx install "monitor-app[xlsx,postgres]"       # add --force if already installed
+uv tool install "monitor-app[xlsx,postgres]"    # the same command changes the extras later
 ```
+
+Reinstalling leaves only the extras you name, so name all that you use.
 
 ### Offline / air-gapped PCs
 
 Download the packages on a PC with internet access and copy them over. Set the target
-PC's Python version and platform (here Python 3.12 on 64-bit Linux):
+PC's Python version and platform (here Python 3.12 on 64-bit Linux). For PostgreSQL or
+MySQL, write for example `monitor-app[xlsx,postgres]` in both places instead of
+`monitor-app[xlsx]`:
 
 ```sh
 # On the PC with internet access (needs uv and pip):
@@ -1098,6 +1102,9 @@ pipx upgrade monitor-app          # or: uv tool upgrade monitor-app / pip instal
 monitor-app check --data          # read-only: reports what to adjust
 ```
 
+With PostgreSQL or MySQL, reinstall with the extra for the driver instead, for example
+`pipx install --force "monitor-app[mysql]"`.
+
 Existing projects and databases keep working. Things you may notice:
 
 - **SQLite switches to WAL** at the first start: `database.db-wal` and `database.db-shm`
@@ -1164,8 +1171,9 @@ Existing projects and databases keep working. Things you may notice:
 
   Use the Python that has monitor-app 2.4 (the `python` of its venv; for pipx or
   `uv tool` installs, `uvx --from monitor-app python -c "..."` works), and for
-  PostgreSQL/MySQL your `MONITOR_DATABASE_URL` instead of the SQLite URL. It prints how
-  many rows it converted. The same in SQL:
+  PostgreSQL/MySQL your `MONITOR_DATABASE_URL` instead of the SQLite URL (with `uvx`, add
+  the extra for the driver: `--from "monitor-app[mysql]"`). It prints how many rows it
+  converted. The same in SQL:
   `UPDATE _ingest_state SET cursor = json_extract(cursor, '$.v') WHERE cursor LIKE '{"v":%'`
   (SQLite), `UPDATE _ingest_state SET cursor = (cursor::json ->> 'v') WHERE cursor LIKE '{"v":%'`
   (PostgreSQL),
