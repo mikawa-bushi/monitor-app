@@ -23,9 +23,14 @@ from pydantic_core import PydanticSerializationError, to_json
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
+from ..db import errors as db_errors
 from ..db.engine import Database
 from ..db.gate import fetch_all
-from ..exceptions import QueryExecutionError, ViewNotFoundError
+from ..exceptions import (
+    DatabaseUnavailableError,
+    QueryExecutionError,
+    ViewNotFoundError,
+)
 from ..settings.declarative import MonitorConfig, ViewDef
 from .view_cache import ViewCache
 
@@ -171,6 +176,8 @@ class ViewService:
         self.config = config
         self.db = db
         self.cache = cache
+        #: 一括取得で SQL が失敗しているビュー(同じ失敗を、直るまで 1 回だけログに残す)。
+        self.failing: set[str] = set()
         self._warned_large: set[str] = set()
         self._warn_lock = threading.Lock()
 
@@ -198,11 +205,22 @@ class ViewService:
         self, sql: str, params: dict[str, Any]
     ) -> tuple[list[str], Sequence[Sequence[Any]]]:
         """読み取り専用接続で実行し、(列名, 行のタプル) を返す。"""
-        with self.db.readonly() as conn:
-            result = conn.execute(text(sql), params)
-            columns = list(result.keys())
-            # 実行はゲートの外、行の取り出しはゲートの中で 1000 行ずつ(GIL コンボイ対策)。
-            rows = fetch_all(result, self.db)
+        connected = False
+        try:
+            with self.db.readonly() as conn:
+                connected = True
+                result = conn.execute(text(sql), params)
+                columns = list(result.keys())
+                # 実行はゲートの外、行の取り出しはゲートの中で 1000 行ずつ(GIL コンボイ対策)。
+                rows = fetch_all(result, self.db)
+        except SQLAlchemyError as exc:
+            # 例外だけでは見分けられない: 行を取り出す途中の SQL の誤り(2 行目の JSON が
+            # 壊れているなど)も、接続の失敗と同じ形の例外になる。
+            if connected and db_errors.classify(exc) != db_errors.BUSY:
+                raise
+            raise DatabaseUnavailableError(
+                "データベースに接続できないか、ロックの待ち時間が切れました"
+            ) from exc
         return columns, rows
 
     def _compute_snapshot(

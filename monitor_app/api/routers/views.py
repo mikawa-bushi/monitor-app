@@ -16,6 +16,7 @@ import asyncio
 import csv
 import hashlib
 import io
+import logging
 import re
 import unicodedata
 from collections.abc import Callable, Sequence
@@ -28,7 +29,11 @@ from fastapi.responses import Response, StreamingResponse
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from uvicorn import Server
 
-from ...exceptions import ViewNotFoundError
+from ...exceptions import (
+    DatabaseUnavailableError,
+    QueryExecutionError,
+    ViewNotFoundError,
+)
 from ...security import neutralize_formula
 from ...services.alert_service import AlertEngine
 from ...services.view_cache import ComputationPending
@@ -37,6 +42,8 @@ from ...settings.declarative import MonitorConfig
 from ...web.serving import GZIP_COMPRESSLEVEL, GZIP_MINIMUM_SIZE, accepts_gzip
 from ..deps import get_alert_engine, get_config, get_view_service, require_read_auth
 from ..schemas import MAX_ROWS, ViewDataResponse
+
+logger = logging.getLogger("monitor_app.api")
 
 router = APIRouter(prefix="/api/views", tags=["Views"])
 
@@ -133,27 +140,40 @@ def get_views_batch(
 ):
     """複数ビューを 1 リクエストでまとめて返す(ダッシュボード用)。
 
-    存在しないビュー名は黙って無視する。共有キャッシュを通すため、
-    同一ビューを各カードが個別取得するより DB 負荷が下がる。
+    存在しないビュー名は黙って無視する。SQL が失敗したビューは ``failed`` に名前を
+    並べ、ほかのビューは返す。共有キャッシュを通すため、同一ビューを各カードが
+    個別取得するより DB 負荷が下がる。
     """
     head_names = {name.strip() for name in head.split(",")}
     snaps: dict[str, ViewSnapshot] = {}
+    failures: list[str] = []
     for raw in names.split(","):
         name = raw.strip()
-        if not name or name in snaps:
+        if not name or name in snaps or name in failures:
             continue
         limit = HEAD_ROWS if name in head_names else None
         try:
             snap = service.get_snapshot(name, limit=limit)
         except ViewNotFoundError:
             continue
+        except DatabaseUnavailableError:
+            raise  # 残りのビューも、同じだけ待って失敗する
+        except QueryExecutionError as exc:
+            failures.append(name)
+            if name not in service.failing:
+                service.failing.add(name)
+                logger.error("%s: %s", exc.code, exc.message, exc_info=exc)
+            continue
+        service.failing.discard(name)
         if limit is None:  # 一部の行ではアラートを評価しない
             _evaluate_full(engine, name, snap)
         snaps[name] = snap
     alerts = dumps(engine.active_alerts())
+    failed = dumps(failures)
     keys = [dumps(name) for name in snaps]
     etag = _etag(
         *(key + b"=" + snap.digest.encode() for key, snap in zip(keys, snaps.values())),
+        failed,
         alerts,
     )
 
@@ -161,7 +181,7 @@ def get_views_batch(
         parts = [
             key + b":" + snap.body(alerts) for key, snap in zip(keys, snaps.values())
         ]
-        return b'{"views":{' + b",".join(parts) + b"}}"
+        return b'{"views":{' + b",".join(parts) + b'},"failed":' + failed + b"}"
 
     return _json_or_304(request, etag, body)
 
