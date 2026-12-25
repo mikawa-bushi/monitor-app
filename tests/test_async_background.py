@@ -11,15 +11,20 @@ from __future__ import annotations
 
 import asyncio
 import http.client
+import logging
 import signal
+import socket
+import subprocess
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import asynccontextmanager, closing, contextmanager
 
 import pytest
 import uvicorn
 from fastapi import FastAPI
+from fastapi.responses import StreamingResponse
 from fastapi.testclient import TestClient
 
 from monitor_app import AlertRule, MonitorConfig, TableDef, ViewDef
@@ -208,10 +213,10 @@ def test_evaluate_rule_skips_none_and_nonnumeric():
 # ===========================================================================
 # views: SSE ストリーム + batch
 # ===========================================================================
-def _view_app(**options):
+def _view_app(query="SELECT 1 AS id, 2 AS v", **options):
     config = MonitorConfig(
         tables={"t": TableDef(columns=["id", "v"], primary_key="id")},
-        views={"v1": ViewDef(query="SELECT 1 AS id, 2 AS v", title="v1")},
+        views={"v1": ViewDef(query=query, title="v1")},
         **options,
     )
     return create_app(config, AppSettings(database_url="sqlite:///:memory:"))
@@ -254,9 +259,10 @@ def loop():
 
 
 @contextmanager
-def _embedded_server(app, loop):
-    server = uvicorn.Server(uvicorn.Config(app, port=0, log_level="warning"))
-    stopped = asyncio.run_coroutine_threadsafe(server.serve(), loop)
+def _embedded_server(app, loop, serve=uvicorn.Server.serve, **options):
+    config = uvicorn.Config(app, port=0, log_level="warning", **options)
+    server = uvicorn.Server(config)
+    stopped = asyncio.run_coroutine_threadsafe(serve(server), loop)
     assert _wait_until(lambda: server.started, 10)
     try:
         yield server, server.servers[0].sockets[0].getsockname()[1]
@@ -271,13 +277,20 @@ def _open_stream(port):
     return conn.getresponse()
 
 
+def _read_messages(response, count):
+    while count:
+        line = response.readline()
+        assert line, "配信が終わった"
+        count -= line == b"event: message\r\n"
+
+
 @pytest.mark.parametrize("stop", ["should_exit", "handle_exit"])
 def test_streams_end_when_an_embedding_program_stops_the_server(stop, loop):
     """停止が始まったら、次の確認(ここでは 60 秒後)を待たずに配信を終える。"""
     app = _view_app(refresh_interval_ms=60_000)
     with _embedded_server(app, loop) as (server, port):
         response = _open_stream(port)
-        assert response.readline() == b"event: message\n"
+        assert response.readline() == b"event: message\r\n"
         if stop == "should_exit":
             server.should_exit = True
         else:
@@ -288,7 +301,7 @@ def test_streams_end_when_an_embedding_program_stops_the_server(stop, loop):
 def test_streams_work_on_a_server_started_after_another_one_stopped(loop):
     for _ in range(2):
         with _embedded_server(_view_app(), loop) as (_server, port):
-            assert _open_stream(port).readline() == b"event: message\n"
+            assert _open_stream(port).readline() == b"event: message\r\n"
 
 
 def test_streams_end_with_their_server_when_the_loop_runs_others_too(loop):
@@ -296,9 +309,136 @@ def test_streams_end_with_their_server_when_the_loop_runs_others_too(loop):
     a, b, c, d = (_embedded_server(FastAPI(), loop) for _ in range(4))
     with a, b, _embedded_server(app, loop) as (server, port), c, d:
         response = _open_stream(port)
-        assert response.readline() == b"event: message\n"
+        assert response.readline() == b"event: message\r\n"
         server.should_exit = True
         response.read()
+
+
+def test_streams_end_when_the_program_awaits_the_server_through_an_object(loop):
+    """コンパイルしたプログラムと同じく、タスクのコルーチンからは Server をたどれない。"""
+
+    class Running:
+        def __init__(self, server):
+            self.server = server
+
+        def __await__(self):
+            return self.server.serve().__await__()
+
+    async def serve(server):
+        await Running(server)
+
+    with _embedded_server(_view_app(), loop, serve) as (server, port):
+        page = _open_stream(port)
+        _read_messages(page, 1)
+        server.should_exit = True
+        page.read()
+
+
+def test_streams_end_when_the_server_reaches_its_request_limit(loop):
+    with _embedded_server(_view_app(), loop, limit_max_requests=1) as (_server, port):
+        page = _open_stream(port)
+        _read_messages(page, 1)
+        with closing(http.client.HTTPConnection("127.0.0.1", port, timeout=10)) as conn:
+            conn.request("GET", "/api/health")
+            assert conn.getresponse().status == 200
+        page.read()
+
+
+def test_streams_that_waited_for_the_server_to_start_end_with_it(loop):
+    """gunicorn の再起動では、待ち受けを始める前から、開いている画面の接続が並ぶ。"""
+    sockets = [socket.create_server(("127.0.0.1", 0)) for _ in range(8)]
+    pages = [http.client.HTTPConnection(*s.getsockname(), timeout=10) for s in sockets]
+    for page in pages:
+        page.request("GET", "/api/views/v1/stream")
+    server = uvicorn.Server(uvicorn.Config(_view_app(), log_level="warning"))
+    stopped = asyncio.run_coroutine_threadsafe(server.serve(sockets), loop)
+    responses = [page.getresponse() for page in pages]
+    for response in responses:
+        _read_messages(response, 1)
+    server.should_exit = True
+    stopped.result(10)
+
+
+def test_streams_end_when_a_running_server_imports_monitor_app(tmp_path):
+    code = """
+import asyncio, contextlib, uvicorn
+from fastapi import FastAPI
+
+@contextlib.asynccontextmanager
+async def lifespan(app):
+    from monitor_app import MonitorConfig, TableDef, ViewDef
+    from monitor_app.main import create_app
+    app.mount("/monitor", create_app(MonitorConfig(
+        tables={"t": TableDef(columns=["id"], primary_key="id")},
+        views={"v1": ViewDef(query="SELECT 1 AS id")},
+    )))
+    yield
+
+async def main():
+    server = uvicorn.Server(uvicorn.Config(FastAPI(lifespan=lifespan), port=0))
+    stopped = asyncio.create_task(server.serve())
+    while not server.started:
+        await asyncio.sleep(0.05)
+    address = server.servers[0].sockets[0].getsockname()
+    reader, writer = await asyncio.open_connection(*address)
+    writer.write(
+        b"GET /monitor/api/views/v1/stream HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\n\\r\\n"
+    )
+    await asyncio.wait_for(reader.readuntil(b"event: message"), 10)
+    server.should_exit = True
+    await asyncio.wait_for(stopped, 10)
+
+asyncio.run(main())
+"""
+    subprocess.run([sys.executable, "-c", code], cwd=tmp_path, timeout=60, check=True)
+
+
+def test_a_stream_starts_while_another_server_in_the_loop_is_starting(loop):
+    ready = asyncio.Event()
+
+    @asynccontextmanager
+    async def slow_start(app):
+        await ready.wait()
+        yield
+
+    slow_app = FastAPI(lifespan=slow_start)
+    other = uvicorn.Server(uvicorn.Config(slow_app, port=0, log_level="warning"))
+    with _embedded_server(_view_app(), loop) as (_server, port):
+        stopped = asyncio.run_coroutine_threadsafe(other.serve(), loop)
+        assert _wait_until(lambda: hasattr(other, "lifespan"), 10)
+        assert _open_stream(port).readline() == b"event: message\r\n"
+        other.should_exit = True
+        loop.call_soon_threadsafe(ready.set)
+        stopped.result(10)
+
+
+def test_streams_go_on_while_another_server_in_the_loop_is_stopping(loop):
+    """もう一方は、ダウンロードが終わるのを待っていて止まれない。"""
+    downloads = FastAPI()
+
+    @downloads.get("/")
+    async def download():
+        async def endless():
+            while True:
+                yield b"."
+                await asyncio.sleep(0.1)
+
+        return StreamingResponse(endless())
+
+    app = _view_app("SELECT random() AS id, 2 AS v", refresh_interval_ms=250)
+    with (
+        _embedded_server(downloads, loop) as (other, other_port),
+        _embedded_server(app, loop) as (_server, port),
+        closing(http.client.HTTPConnection("127.0.0.1", other_port, timeout=10)) as pc,
+    ):
+        page = _open_stream(port)
+        _read_messages(page, 1)
+        pc.request("GET", "/")
+        assert pc.getresponse().read(1) == b"."
+        other.should_exit = True
+        assert _wait_until(lambda: not other.servers[0].is_serving(), 10)
+        _read_messages(page, 3)
+        _read_messages(_open_stream(port), 1)
 
 
 def test_a_stream_waiting_for_its_turn_starts_no_query_once_the_server_stops(
@@ -328,6 +468,61 @@ def test_a_stream_waiting_for_its_turn_starts_no_query_once_the_server_stops(
         for stream in streams:
             stream.result()
     assert started == ["v1"]
+
+
+def test_a_page_that_stopped_reading_leaves_no_error_when_it_goes(
+    caplog, monkeypatch, loop
+):
+    """スリープした PC の画面。送れない更新がたまった後で、接続が切れる。"""
+    monkeypatch.setenv("MONITOR_VIEW_CACHE_TTL_MS", "0")
+    query = "SELECT random() AS id, hex(zeroblob(1000000)) AS v"
+    app = _view_app(query, refresh_interval_ms=250)
+    monkeypatch.setattr(logging.getLogger("uvicorn"), "propagate", True)
+    with _embedded_server(app, loop, log_config=None) as (server, port):
+        asleep = socket.create_connection(("127.0.0.1", port))
+        asleep.sendall(b"GET /api/views/v1/stream HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+        awake = _open_stream(port)
+        _read_messages(awake, 8)
+        asleep.close()
+        assert _wait_until(lambda: len(server.server_state.connections) == 1, 10)
+        _read_messages(awake, 1)
+    assert [r for r in caplog.records if r.levelno >= logging.ERROR] == []
+
+
+def test_nothing_is_sent_after_the_end_of_a_stream(caplog, monkeypatch, loop):
+    """受け取りの止まっていた画面が、また読み始めたとき。たまっていた最後のイベントの後に
+    ``: ping`` を送ると、uvicorn がエラーにする。"""
+    app = _view_app(
+        "SELECT 1 AS id, hex(zeroblob(10000000)) AS v", refresh_interval_ms=250
+    )
+    monkeypatch.setattr(views_router, "_PING_INTERVAL", 1.5)
+    monkeypatch.setattr(logging.getLogger("uvicorn"), "propagate", True)
+    with _embedded_server(app, loop, log_config=None) as (_server, port):
+        page = _open_stream(port)
+        _read_messages(page, 1)
+        app.state.services.config_revision = "changed"
+        time.sleep(2)  # reload と ping が、この順に送信を待つ
+        assert b"data: settings changed\r\n" in page.read()
+    assert [r for r in caplog.records if r.levelno >= logging.ERROR] == []
+
+
+def test_a_waiting_page_is_pinged_even_while_the_query_runs(monkeypatch, loop):
+    """途中の機器は、しばらく何も流れない接続を切る。"""
+    app = _view_app()
+    release = threading.Event()
+
+    class SlowService:
+        def get_snapshot(self, name):
+            release.wait(10)
+            return app.state.view_service.get_snapshot(name)
+
+    monkeypatch.setattr(views_router, "_PING_INTERVAL", 0.1)
+    app.dependency_overrides[get_view_service] = SlowService
+    with _embedded_server(app, loop) as (_server, port):
+        page = _open_stream(port)
+        assert page.readline() == b": ping\r\n"
+        release.set()
+        _read_messages(page, 1)
 
 
 def test_batch_skips_empty_names():
