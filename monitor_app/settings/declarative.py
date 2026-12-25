@@ -32,6 +32,9 @@ _IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 #: ``datetime`` は日時(時刻つき)。時系列データの並べ替え・期間指定を正しく行える。
 ColumnType = Literal["int", "float", "str", "bool", "date", "datetime"]
 
+#: ダッシュボードのカードの幅(グラフ 1 つ分・2 つ分・横いっぱい)。
+CardWidth = Literal["normal", "wide", "full"]
+
 
 # ---------------------------------------------------------------------------
 # 未知のキー(綴りの誤り)の警告
@@ -545,11 +548,32 @@ class SourceDef(_ConfigModel):
         return self
 
 
+class DashboardCard(_ConfigModel):
+    """ダッシュボードのカード 1 枚(ビュー 1 つ)の見せ方。"""
+
+    view: str  # views のキー
+    hidden: bool = False  # ダッシュボードに出さない
+    as_table: bool = False  # グラフのあるビューを表で出す
+    width: CardWidth = "normal"
+
+
+class DashboardKpi(_ConfigModel):
+    """ダッシュボードの KPI カード 1 枚の見せ方。"""
+
+    kpi: str  # kpis のキー
+    hidden: bool = False  # ダッシュボードに出さない
+
+
 class DashboardConfig(_ConfigModel):
-    """トップページのミニチャートグリッド設定。"""
+    """トップページ(ダッシュボード)に並べるカードの設定。"""
 
     views: list[str] = Field(default_factory=list)  # 空なら chart 付き全ビュー
     columns: int = Field(default=3, ge=1, le=4)  # 1〜4
+    #: カードの並びと見せ方。書いた順に先頭へ並べ、書かなかったものはその後ろに続く
+    #: (読むのは layout.dashboard_layout だけ)。config.py からビュー・KPI を消しても
+    #: 残りの並びが使えるように、無い名前は誤りにせず読み飛ばす。
+    cards: list[DashboardCard] = Field(default_factory=list)
+    kpis: list[DashboardKpi] = Field(default_factory=list)
 
 
 class MonitorConfig(_ConfigModel):

@@ -429,7 +429,7 @@ config = MonitorConfig(
 | `kpis` | `{}` | KPI name → `KpiCard` |
 | `kiosk` | (unset) | `KioskConfig`. Without it `/kiosk` still works and rotates all views every 15 seconds in the dark theme |
 | `sources` | `{}` | Source name → `SourceDef` |
-| `dashboard` | `DashboardConfig()` | Mini charts on the home page: `DashboardConfig` |
+| `dashboard` | `DashboardConfig()` | Cards on the home page: `DashboardConfig` |
 
 **`TableDef`** (values of `tables`)
 
@@ -543,6 +543,24 @@ config = MonitorConfig(
 |---|---|---|
 | `views` | `[]` | Views with a mini chart on the home page (only views with a `chart`). Empty: every view with a `chart` |
 | `columns` | `3` | Charts per row (1–4) |
+| `cards` | `[]` | Order and look of the cards: a list of `DashboardCard`. The cards you list come first, in that order; views you do not list follow by the rule of `views`, so a view with a `chart` that you add later still appears |
+| `kpis` | `[]` | Order of the KPI cards: a list of `DashboardKpi`. The KPIs you list come first; the rest follow |
+
+**`DashboardCard`** (items of `cards` in `dashboard`)
+
+| Key | Default | Description |
+|---|---|---|
+| `view` | (required) | View to show. A view without a `chart` works too and is shown as a table. A name that is not in `views` is skipped (`monitor-app check` reports it) |
+| `hidden` | `False` | `True` removes the card. The view stays reachable from the list of views on the home page and from the sidebar |
+| `as_table` | `False` | `True` shows a view that has a `chart` as a table |
+| `width` | `"normal"` | `"normal"` (one column), `"wide"` (two columns) or `"full"` (the whole row) |
+
+**`DashboardKpi`** (items of `kpis` in `dashboard`; the wallboard and `/api/kpis` ignore it)
+
+| Key | Default | Description |
+|---|---|---|
+| `kpi` | (required) | Name of a KPI in `kpis`. An unknown name is skipped (`monitor-app check` reports it) |
+| `hidden` | `False` | `True` removes the KPI from the home page |
 
 **`SourceDef`** (values of `sources`: read-only import from files of other tools; the rules are in [docs/design/integrations_v2_2.md](https://github.com/mikawa-bushi/monitor-app/blob/main/docs/design/integrations_v2_2.md), Japanese)
 

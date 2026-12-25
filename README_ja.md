@@ -312,7 +312,7 @@ config = MonitorConfig(
 | `kpis` | `{}` | KPI の名前 → `KpiCard` |
 | `kiosk` | (未設定) | `KioskConfig`。未設定でも `/kiosk` は開け、すべてのビューを 15 秒ごとにダークテーマで切り替える |
 | `sources` | `{}` | ソースの名前 → `SourceDef` |
-| `dashboard` | `DashboardConfig()` | ホーム画面のミニグラフ。`DashboardConfig` |
+| `dashboard` | `DashboardConfig()` | ホーム画面に並べるカード。`DashboardConfig` |
 
 **`TableDef`**(`tables` の値)
 
@@ -426,6 +426,24 @@ config = MonitorConfig(
 |---|---|---|
 | `views` | `[]` | ホーム画面にミニグラフを出すビュー(`chart` のあるビューだけ書ける)。空なら `chart` のあるすべてのビュー |
 | `columns` | `3` | 1 行に並べる数(1〜4) |
+| `cards` | `[]` | カードの並びと見せ方(`DashboardCard` のリスト)。書いた順に先頭へ並べ、書かなかったビューは `views` の決まりで後ろに続く(後から足した `chart` のあるビューも自動で出る) |
+| `kpis` | `[]` | KPI カードの並び(`DashboardKpi` のリスト)。書いた順に先頭へ並べ、書かなかった KPI は後ろに続く |
+
+**`DashboardCard`**(`dashboard` の `cards` の要素)
+
+| キー | 既定値 | 説明 |
+|---|---|---|
+| `view` | (必須) | カードにするビュー。`chart` の無いビューも書ける(表で出す)。`views` に無い名前は読み飛ばす(`monitor-app check` が知らせる) |
+| `hidden` | `False` | `True` ならカードを出さない。ビューはホーム画面の「ビュー一覧」とサイドバーから開ける |
+| `as_table` | `False` | `True` なら `chart` のあるビューも表で出す |
+| `width` | `"normal"` | カードの幅。`"normal"`(1 列分)・`"wide"`(2 列分)・`"full"`(横いっぱい) |
+
+**`DashboardKpi`**(`dashboard` の `kpis` の要素。大型表示と `/api/kpis` には効かない)
+
+| キー | 既定値 | 説明 |
+|---|---|---|
+| `kpi` | (必須) | `kpis` にある KPI の名前。無い名前は読み飛ばす(`monitor-app check` が知らせる) |
+| `hidden` | `False` | `True` ならホーム画面に出さない |
 
 **`SourceDef`**(`sources` の値。外部のファイルを読み取り専用で取り込む。決まりの詳細は [docs/design/integrations_v2_2.md](https://github.com/mikawa-bushi/monitor-app/blob/main/docs/design/integrations_v2_2.md))
 

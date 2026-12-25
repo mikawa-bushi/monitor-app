@@ -17,6 +17,7 @@
 - **セキュリティ** … API キーなしで LAN に公開している・未知の ``MONITOR_*``
   (``.env`` の綴りの誤りで認証が無効のままになる — #CRIT-04)。
 - **通知** … アラートの通知先(notify)のチャネルが未知・未設定(通知が届かない)。
+- **ダッシュボード** … カードの並び(cards・kpis)に書いた、無いビュー・KPI の名前。
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ from typing import TYPE_CHECKING, Literal
 
 from .security import is_loopback_host
 from .settings.declarative import MonitorConfig, SourceDef, TableDef
+from .settings.layout import dashboard_layout
 from .settings.runtime import AppSettings, database_url_error, unknown_env_problems
 
 if TYPE_CHECKING:
@@ -231,6 +233,26 @@ def _notify_issues(cfg: MonitorConfig, settings: AppSettings) -> list[Issue]:
                         "通知先の設定は .env.example の「アラート通知」を参照してください",
                     )
                 )
+    return issues
+
+
+def _dashboard_issues(cfg: MonitorConfig) -> list[Issue]:
+    """ダッシュボードの並び(cards・kpis)に書いた名前のうち、設定に無いもの。"""
+    layout = dashboard_layout(cfg)
+    issues: list[Issue] = []
+    for where, names, known in (
+        ("dashboard.cards のビュー", layout.unknown_views, cfg.views),
+        ("dashboard.kpis の KPI", layout.unknown_kpis, cfg.kpis),
+    ):
+        for name in names:
+            issues.append(
+                Issue(
+                    "warning",
+                    "dashboard-unknown-name",
+                    f"{where} '{name}' がありません(表示では読み飛ばします)",
+                    _did_you_mean(name, list(known)),
+                )
+            )
     return issues
 
 
@@ -1113,6 +1135,7 @@ def run_checks(
         ("接続 URL", lambda: _database_url_issues(settings)),
         ("実行時設定", lambda: _settings_issues(settings, env_files)),
         ("通知", lambda: _notify_issues(cfg, settings)),
+        ("ダッシュボード", lambda: _dashboard_issues(cfg)),
         ("ソース", lambda: _source_issues(cfg)),
         ("静的ファイル", lambda: _static_issues(cfg)),
         ("SQL", lambda: _SqlChecker(cfg, settings).check()),
@@ -1148,14 +1171,18 @@ def _run_stages(
 def check_ui_settings(
     cfg: MonitorConfig, settings: AppSettings
 ) -> tuple[list[Issue], dict[str, list[str]]]:
-    """画面で編集した設定の点検(ビュー・KPI の SQL の空実行、列の照合、通知先)。
+    """画面で編集した設定の点検(ビュー・KPI の SQL の空実行、列の照合、通知先、並び)。
 
     ``monitor-app check`` と同じ判定。戻り値は (重要度の順の問題, ビュー名 → 結果の
     列名)。列名は画面の入力欄の候補に使う。
     """
     checker = _SqlChecker(cfg, settings)
     issues = _run_stages(
-        [("SQL", checker.check), ("通知", lambda: _notify_issues(cfg, settings))]
+        [
+            ("SQL", checker.check),
+            ("通知", lambda: _notify_issues(cfg, settings)),
+            ("ダッシュボード", lambda: _dashboard_issues(cfg)),
+        ]
     )
     return issues, checker.view_columns
 
