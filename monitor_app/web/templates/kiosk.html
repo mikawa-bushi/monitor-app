@@ -4,7 +4,7 @@
   base.html は継承しない(全画面・独自テーマのため独立した HTML)。
   受け取るコンテキスト(api/routers/pages.py の kiosk() が渡す):
     app_title          : str
-    kiosk_json         : str  — {"views": [{name, title, chart|null}]} の JSON
+    kiosk_json         : str  — {"views": [{name, title, chart|null}], "alert_display": {...}} の JSON
     has_kiosk_charts   : bool — chart 付きビューが 1 つでもあるか(Chart.js 読込判定)
     has_kpis           : bool — 数字のカード(KPI)を表示するか
     rotate_seconds     : int  — 切替間隔(秒)

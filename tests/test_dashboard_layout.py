@@ -256,6 +256,7 @@ def test_page_without_a_layout_shows_what_it_did_before():
             for name in ("a", "b")
         ],
         "kpis": ["x", "y"],
+        "alert_display": config.alert_display.model_dump(),
     }
     assert _listed(html) == ["log"]
 

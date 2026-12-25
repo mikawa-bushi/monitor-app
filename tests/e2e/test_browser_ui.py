@@ -643,6 +643,31 @@ def test_kiosk_goes_to_the_view_with_a_critical_alert_and_stays(server, tab):
         _reset_settings(server)
 
 
+def test_kiosk_follows_the_alert_display(server, tab):
+    """重大なアラートの間も、設定で切り替えを続け、枠とランプを点いたままにできる。"""
+    title = 'document.getElementById("kiosk-title").textContent'
+    try:
+        _change_alert(server, level="critical")
+        _save(server, alert_display={"hold_kiosk": False, "blink": False})
+        tab.goto(_url(server, "/kiosk"))
+        tab.wait_for('document.body.classList.contains("alert-critical")')
+        frame, shadow, light = tab.eval("""(() => {
+            const style = (id) => getComputedStyle(document.getElementById(id));
+            return [style("kiosk").animationName, style("kiosk").boxShadow,
+                    style("status-light").animationName]; })()""")
+        assert (frame, light) == ("none", "none")
+        assert "inset" in shadow, shadow
+        seen = set()
+        deadline = time.monotonic() + 7
+        while time.monotonic() < deadline:
+            seen.add(tab.eval(title))
+            tab.cdp.pump(0.25)
+        assert len(seen) >= 3, seen
+        assert tab.errors() == []
+    finally:
+        _reset_settings(server)
+
+
 def test_kiosk_uses_the_full_screen_width(server, tab):
     tab.send(
         "Emulation.setDeviceMetricsOverride",
@@ -999,6 +1024,41 @@ def test_dashboard_says_no_alerts_only_while_it_can_tell(server, tab):
         assert tab.eval(shown) is False
         tab.eval("window.fetch = window.__fetch; 1")
         tab.wait_for(f'{shown} && {status}.startsWith("最終更新")', timeout=15)
+    finally:
+        _reset_settings(server)
+
+
+def test_dashboard_and_table_follow_the_alert_display(server, tab):
+    """まとめる設定では 1 行に、出さない設定では「出していない」ことだけを書いた 1 行にする。"""
+    banner = 'document.getElementById("alert-banner").innerText'
+    price = {"view": "products_view", "column": "price", "op": ">", "value": 0}
+    try:
+        [rule] = _settings(server)["settings"]["alerts"]
+        _save(
+            server,
+            alerts=[rule, {**price, "message": "価格の確認"}],
+            alert_display={"warning": "summary"},
+        )
+        tab.goto(_url(server, "/"))
+        tab.wait_for(f'{banner}.includes("ほか 1 件")')
+        rows = 'document.querySelectorAll("#alert-banner > ul > li").length'
+        assert tab.eval(rows) == 1
+        tab.eval('document.querySelector("#alert-banner summary").click(); 1')
+        assert ALERT_MESSAGE in tab.eval(banner) and "価格の確認" in tab.eval(banner)
+
+        _save(server, alert_display={"warning": "off"})
+        tab.wait_for(
+            "document.body.innerText"
+            '.includes("画面に出さない設定のアラートが 2 件あります")',
+            timeout=15,
+        )
+        assert tab.eval(banner) == ""
+        assert tab.eval('document.getElementById("no-alerts").hidden') is True
+
+        tab.goto(_url(server, "/table/users_view"))
+        tab.wait_for('document.querySelectorAll("#tbody tr").length > 0')
+        assert tab.eval(banner) == ""
+        assert tab.errors() == []
     finally:
         _reset_settings(server)
 

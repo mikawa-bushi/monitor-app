@@ -521,12 +521,12 @@ config = MonitorConfig(
 | `notify` | `[]` | Channels (`"console"`, `"webhook"`, `"email"`). The pages show the alert without any channel |
 | `enabled` | `True` | `False` keeps the rule in the settings but switches it off: it is not evaluated and sends nothing |
 
-**`AlertDisplay`** (`alert_display`; only how alerts look. Evaluation, notifications and `/api/alerts` ignore it)
+**`AlertDisplay`** (`alert_display`; only how alerts look. Evaluation, the channels in `notify` and `/api/alerts` ignore it)
 
 | Key | Default | Description |
 |---|---|---|
-| `critical` | `"rows"` | How `"critical"` alerts are shown: `"rows"` (one by one) or `"summary"` (folded into one row). They cannot be hidden: switch a rule off with `enabled=False` or lower its `level` instead |
-| `warning` | `"rows"` | How `"warning"` alerts are shown: `"rows"`, `"summary"` or `"off"` (not shown) |
+| `critical` | `"rows"` | How `"critical"` alerts are shown: `"rows"` (one by one) or `"summary"` (folded into one row that opens to the single alerts). They cannot be hidden: switch a rule off with `enabled=False` or lower its `level` instead |
+| `warning` | `"rows"` | How `"warning"` alerts are shown: `"rows"`, `"summary"` or `"off"` (no row and no browser notification; while such alerts are active, the home page only gives their number). The notice that some alerts cannot be checked, because their data cannot be read, is shown even with `"off"` |
 | `info` | `"rows"` | How `"info"` alerts are shown: `"rows"`, `"summary"` or `"off"` |
 | `blink` | `True` | The frame and the light of a `"critical"` alert blink. `False` keeps them steady |
 | `hold_kiosk` | `True` | While a `"critical"` alert is active, the wallboard stays on its view. `False` keeps the rotation going |

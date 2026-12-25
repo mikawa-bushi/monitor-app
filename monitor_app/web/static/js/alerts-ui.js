@@ -1,15 +1,20 @@
-// アラートの表示。ダッシュボード・表のページ・大型表示で共通に使う。
+// アラートの表示。ダッシュボード・表のページ・大型表示・設定ページの試し見で共通に使う。
 // window.MonitorAlerts として公開する。core.js(MonitorCore)の後に読み込む。
 //
 // 使い方:
 //   const ui = MonitorAlerts.create(bannerElement, opts);
-//   ui.update(payload.alerts);   // いま出ているすべてのアラート
+//   ui.update(payload.alerts);   // いま出ているすべてのアラート。返り値は、見せない設定の件数
+//   MonitorAlerts.row(alert, opts) … 1 件の行(<li>)だけ
+//   MonitorAlerts.chip(level)      … 重大さの絵と言葉だけ
 //
 // アラート 1 件の形(/api/alerts・ビューの応答・SSE で同じ):
 //   { view, view_title, column, level, message, count }
 //
 // 1 件を 1 行に、重い順に描く: 重大さの絵と言葉 | 文と件数 | もとの画面へのリンク。
 // 6 行目からは「ほか N 件を見る」にたたむ。
+//   opts.display         … 重大さごとの見せ方(config.py の alert_display)。"rows" は 1 件ずつ、
+//                          "summary" は 1 行にまとめ、開くと 1 件ずつ、"off" は画面にも
+//                          ブラウザ通知にも出さない(「確認できない」だけは、いつも出す)
 //   opts.view            … このページが表示しているビュー。その行にはリンクを付けない
 //   opts.links === false … リンクにせず、画面の名前だけを書く(大型表示)
 //
@@ -40,12 +45,7 @@
   }
 
   function makeRow(alert, opts) {
-    const row = make(
-      "li",
-      "alert-item level-" + alert.level,
-      make("span", "alert-level", Core.icon(alert.level), WORDS[alert.level]),
-      make("span", "alert-text", alert.message + " ", make("span", "alert-count", alert.count + " 件"))
-    );
+    const row = makeLine("li", alert, alert.count + " 件");
     if (opts.links === false) {
       row.append(make("span", "alert-source", alert.view_title));
     } else if (alert.view !== opts.view) {
@@ -56,10 +56,41 @@
     return row;
   }
 
+  function makeLine(tag, alert, count) {
+    return make(
+      tag,
+      "alert-item level-" + alert.level,
+      chip(alert.level),
+      make("span", "alert-text", alert.message + " ", make("span", "alert-count", count))
+    );
+  }
+
+  function chip(level) {
+    return make("span", "alert-level", Core.icon(level), WORDS[level]);
+  }
+
+  // 同じ重大さの 2 件以上を 1 行にまとめ、開くと 1 件ずつの行が出るようにする
+  function makeGroup(alerts, opts) {
+    const line = makeLine("summary", alerts[0], "ほか " + (alerts.length - 1) + " 件");
+    if (opts.links !== false) line.append(Core.icon("down")); // 大型表示は、だれも押さない
+    const rows = alerts.map((a) => makeRow(a, opts));
+    return make(
+      "li",
+      "",
+      make("details", "alert-group level-" + alerts[0].level, line, make("ul", "alert-rows", ...rows))
+    );
+  }
+
   // ブラウザ通知(許可済みのときだけ)。
   function notify(alert) {
     if (!("Notification" in window) || Notification.permission !== "granted") return;
-    new Notification("異常検知", { body: alert.message });
+    new Notification(WORDS[alert.level], { body: alert.message });
+  }
+
+  // 「確認できないアラートがあります」。列が空なのは、これだけ。重大なアラートも確かめられて
+  // いないかもしれないので、「出さない」設定に従わない
+  function isUnchecked(alert) {
+    return alert.column === "";
   }
 
   function alertKey(alert) {
@@ -68,6 +99,7 @@
 
   function create(bannerEl, opts) {
     opts = opts || {};
+    const display = opts.display || {};
     // null = 初回描画前。ページを開いた時点で既に継続中のアラートはバナー表示のみとし、
     // 表示後に「増えた」アラートだけをブラウザ通知の対象にする。
     let known = null;
@@ -84,24 +116,29 @@
       else bannerEl.removeAttribute("role");
       bannerEl.setAttribute("aria-live", critical ? "assertive" : "polite");
 
-      const rows = alerts.map((a) => makeRow(a, opts));
-      const folded = rows.splice(MAX_ROWS);
-      const wasOpen = bannerEl.querySelector("details[open]") !== null;
+      // 1 行に出すアラートの組。まとめる重大さは全部で 1 組、ほかは 1 件で 1 組
+      const lines = LEVELS.flatMap(([level]) => {
+        const group = alerts.filter((a) => a.level === level);
+        return display[level] === "summary" && group.length ? [group] : group.map((a) => [a]);
+      });
+      const draw = (line) => (line.length > 1 ? makeGroup(line, opts) : makeRow(line[0], opts));
+      const folded = lines.splice(MAX_ROWS);
+      const open = Array.from(bannerEl.querySelectorAll("details[open]"), (d) => d.className);
       bannerEl.replaceChildren();
-      if (rows.length) bannerEl.append(make("ul", "alert-rows", ...rows));
+      if (lines.length) bannerEl.append(make("ul", "alert-rows", ...lines.map(draw)));
       if (folded.length) {
-        const summary = document.createElement("summary");
-        summary.textContent = "ほか " + folded.length + " 件を見る";
-        const more = make("details", "alert-more", summary, make("ul", "alert-rows", ...folded));
-        more.open = wasOpen; // 開いて読んでいる途中に、件数の更新で閉じない
-        bannerEl.append(more);
+        const summary = make("summary", "", "ほか " + folded.flat().length + " 件を見る");
+        bannerEl.append(make("details", "alert-more", summary, make("ul", "alert-rows", ...folded.map(draw))));
       }
+      // 開いて読んでいる途中に、件数の更新で閉じない
+      bannerEl.querySelectorAll("details").forEach((d) => (d.open = open.includes(d.className)));
       bannerEl.hidden = false; // 空のライブリージョンとしても残す(上の説明)
     }
     render([]);
 
     function update(alerts) {
-      alerts = bySeverity(alerts || []);
+      const all = alerts || [];
+      alerts = bySeverity(all.filter((a) => display[a.level] !== "off" || isUnchecked(a)));
       render(alerts);
 
       // 新規アラートが増えていれば、一番重いものをブラウザ通知(初回描画は対象外)。
@@ -109,6 +146,7 @@
       const fresh = known && alerts.find((a) => known.indexOf(alertKey(a)) === -1);
       if (fresh) notify(fresh);
       known = alerts.map(alertKey);
+      return all.length - alerts.length;
     }
 
     return { update: update };
@@ -132,5 +170,11 @@
     document.body.appendChild(btn);
   }
 
-  window.MonitorAlerts = { LEVELS: LEVELS, create: create, requestPermission: requestPermission };
+  window.MonitorAlerts = {
+    LEVELS: LEVELS,
+    chip: chip,
+    row: makeRow,
+    create: create,
+    requestPermission: requestPermission,
+  };
 })();

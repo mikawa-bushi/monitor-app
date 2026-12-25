@@ -82,6 +82,10 @@ body.alert-critical #kiosk {
   50% { box-shadow: inset 0 0 0 1.2vmin var(--andon-critical); }
 }
 
+/* 点滅させない設定(alert_display の blink=False)では、枠もランプも点いたままにする */
+body.alert-steady.alert-critical #kiosk { animation: none; box-shadow: inset 0 0 0 1.2vmin var(--andon-critical); }
+body.alert-steady .status-light.critical { animation: none; }
+
 /* 全体ステータス信号灯。JS が ok/warning/critical を付け替える。 */
 .status-light {
   width: 4vmin;

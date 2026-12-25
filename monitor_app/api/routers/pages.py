@@ -137,7 +137,12 @@ def index(
     ]
     dashboard_json = _escape_json_for_script(
         json.dumps(
-            {"columns": layout.columns, "views": dash_views, "kpis": layout.kpis},
+            {
+                "columns": layout.columns,
+                "views": dash_views,
+                "kpis": layout.kpis,
+                "alert_display": config.alert_display.model_dump(),
+            },
             ensure_ascii=False,
         )
     )
@@ -255,7 +260,13 @@ def kiosk(
         _ctx(
             config,
             kiosk_json=_escape_json_for_script(
-                json.dumps({"views": kiosk_views}, ensure_ascii=False)
+                json.dumps(
+                    {
+                        "views": kiosk_views,
+                        "alert_display": config.alert_display.model_dump(),
+                    },
+                    ensure_ascii=False,
+                )
             ),
             has_kiosk_charts=any(v["chart"] for v in kiosk_views),
             has_kpis=bool(config.kpis),
@@ -387,6 +398,7 @@ def show_table(
             view_description=vdef.description,
             refresh_interval_ms=config.refresh_interval_ms,
             refresh_mode=config.refresh_mode,
+            alert_display_json=config.alert_display.model_dump_json(),
             has_chart=vdef.chart is not None,
             chart_json=chart_json,
             current_view=view_name,

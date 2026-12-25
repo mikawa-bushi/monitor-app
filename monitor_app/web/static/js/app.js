@@ -3,7 +3,8 @@
 // SSE(差分配信)を優先し、使えない/切れた場合はポーリングにフォールバックする。
 //
 // 依存する DOM(table.html が用意する。id を変えるなら両方直すこと):
-//   #app-data[data-view-name|data-refresh-interval|data-refresh-mode] … 設定の受け取り口
+//   #app-data[data-view-name|data-refresh-interval|data-refresh-mode|data-alert-display]
+//                                       … 設定の受け取り口
 //   #view-title                         … 見出しの差し替え先
 //   #status / #status-text              … 接続状態インジケータ(class を live/error に変える)
 //   #thead-row / #tbody                 … テーブルの見出し行 / データ行の挿入先
@@ -58,7 +59,10 @@
   // アラート表示(alerts-ui.js)。要素が無い場合も動くようにフォールバック。
   const alertUi =
     bannerEl && window.MonitorAlerts
-      ? window.MonitorAlerts.create(bannerEl, { view: viewName })
+      ? window.MonitorAlerts.create(bannerEl, {
+          view: viewName,
+          display: JSON.parse(root.dataset.alertDisplay),
+        })
       : { update: function () {} };
   if (window.MonitorAlerts) window.MonitorAlerts.requestPermission();
 

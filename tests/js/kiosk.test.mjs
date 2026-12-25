@@ -8,7 +8,7 @@ import { FakeElement, fakeClock, fakeDocument, flush, run } from "./fakes.mjs";
 // 10 秒ごとに切り替え、1 秒ごとに取得する大型表示を開く。wall.alerts を書き換えると、
 // 次の取得からその内容が届く(実際の API と同じく、どのビューの応答にも全部のアラートが入る)。
 // wall.broken に入れた名前のビューは、取得に失敗する
-async function openWall({ names = ["a", "b", "c", "d"], alerts = [] } = {}) {
+async function openWall({ names = ["a", "b", "c", "d"], alerts = [], display = {} } = {}) {
   const ids = {};
   for (const id of [
     "kiosk",
@@ -33,6 +33,7 @@ async function openWall({ names = ["a", "b", "c", "d"], alerts = [] } = {}) {
   ids.kiosk.dataset = { rotateSeconds: "10", refreshInterval: "1000" };
   ids["kiosk-config"].textContent = JSON.stringify({
     views: names.map((name) => ({ name, title: name, chart: null })),
+    alert_display: { blink: true, hold_kiosk: true, ...display },
   });
   ids["kiosk-stale"].hidden = true;
   const clock = fakeClock();
@@ -174,6 +175,17 @@ test("重大なアラートが収まったら、いつもの切り替えに戻�
   assert.equal(await wall.watch(15), "a c");
   wall.alerts = [];
   assert.equal(await wall.watch(30), "c d a b");
+});
+
+test("留まらない設定なら、重大なアラートの間も切り替えを続ける", async () => {
+  const wall = await openWall({ alerts: [alert("critical", "c")], display: { hold_kiosk: false } });
+  assert.equal(await wall.watch(45), "a b c d a");
+  assert.equal(wall.light(), "status-light critical");
+});
+
+test("出さない重大さのアラートの間も、ランプは「問題なし」の色にしない", async () => {
+  const wall = await openWall({ alerts: [alert("warning", "c")], display: { warning: "off" } });
+  assert.equal(wall.light(), "status-light warning");
 });
 
 test("アラートの間に押したビューは、次の切り替えまで映す", async () => {

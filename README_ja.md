@@ -402,12 +402,12 @@ config = MonitorConfig(
 | `notify` | `[]` | 通知先(`"console"`・`"webhook"`・`"email"`)。画面には通知先が無くても出る |
 | `enabled` | `True` | `False` なら、設定に残したまま止める(評価も通知もしない) |
 
-**`AlertDisplay`**(`alert_display`。画面での見せ方だけを決める。評価・通知・`/api/alerts` には効かない)
+**`AlertDisplay`**(`alert_display`。画面での見せ方だけを決める。評価・通知先(`notify`)への送信・`/api/alerts` には効かない)
 
 | キー | 既定値 | 説明 |
 |---|---|---|
-| `critical` | `"rows"` | `"critical"` のアラートの出し方。`"rows"`(1 件ずつ)か `"summary"`(1 行にまとめる)。出さない設定は無い。要らないルールは `enabled=False` で止めるか、`level` を下げる |
-| `warning` | `"rows"` | `"warning"` のアラートの出し方。`"rows"`・`"summary"`・`"off"`(出さない) |
+| `critical` | `"rows"` | `"critical"` のアラートの出し方。`"rows"`(1 件ずつ)か `"summary"`(1 行にまとめ、押すと 1 件ずつ開く)。出さない設定は無い。要らないルールは `enabled=False` で止めるか、`level` を下げる |
+| `warning` | `"rows"` | `"warning"` のアラートの出し方。`"rows"`・`"summary"`・`"off"`(画面の行にも、ブラウザの通知にも出さない。出ている間は、ホーム画面に件数だけを書く)。データを取れずに確かめられないアラートがあることは、`"off"` でも出す |
 | `info` | `"rows"` | `"info"` のアラートの出し方。`"rows"`・`"summary"`・`"off"` |
 | `blink` | `True` | `"critical"` のアラートの枠とランプを点滅させる。`False` なら点いたままにする |
 | `hold_kiosk` | `True` | `"critical"` のアラートの間、大型表示はそのビューに留まる。`False` なら切り替えを続ける |

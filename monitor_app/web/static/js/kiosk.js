@@ -5,7 +5,8 @@
 //
 // 依存する DOM(kiosk.html):
 //   #kiosk[data-rotate-seconds|data-refresh-interval]
-//   #kiosk-config(type="application/json"、{views: [{name, title, chart|null}]})
+//   #kiosk-config(type="application/json"、{views: [{name, title, chart|null}],
+//     alert_display: config.py の AlertDisplay})
 //   #kiosk-title #kiosk-stale #kiosk-clock #status-light #alert-banner
 //   #kiosk-progress-fill #kiosk-charts #kiosk-table-wrap
 //   #kiosk-main #kiosk-table #thead-row #tbody #kiosk-more #kiosk-dots
@@ -22,8 +23,9 @@
 
   const Core = window.MonitorCore;
   const root = document.getElementById("kiosk");
-  const cfgEl = document.getElementById("kiosk-config");
-  const views = cfgEl ? (JSON.parse(cfgEl.textContent).views || []) : [];
+  const config = JSON.parse(document.getElementById("kiosk-config").textContent);
+  const views = config.views;
+  const display = config.alert_display;
   const allViews = views.map(function (v, i) { return i; });
   const rotateMs = parseInt(root.dataset.rotateSeconds || "15", 10) * 1000;
   const refreshMs = parseInt(root.dataset.refreshInterval || "2000", 10);
@@ -43,7 +45,8 @@
   const tableWrapEl = document.getElementById("kiosk-table-wrap");
   const progressEl = document.getElementById("kiosk-progress-fill");
 
-  const alertUi = window.MonitorAlerts.create(bannerEl, { links: false });
+  const alertUi = window.MonitorAlerts.create(bannerEl, { links: false, display: display });
+  document.body.classList.toggle("alert-steady", !display.blink); // 点滅させず、点いたままにする
 
   let current = 0;
   let critical = []; // critical アラートが出ているビューの番号
@@ -208,12 +211,13 @@
     return ring[(ring.indexOf(current) + 1) % ring.length];
   }
 
-  // 順に映すビューを決める。critical アラートのビューがあればそれだけ、無ければすべて。
-  // アラートはどのビューの応答にも全部入っているが、取得できないビューに留まると 1 件も
-  // 届かなくなる。critical のビューがどれも取得できない間は、すべてのビューを順に映す
+  // 順に映すビューを決める。critical アラートのビューがあればそれだけ(留まらない設定なら、
+  // いつもどおり)、無ければすべて。アラートはどのビューの応答にも全部入っているが、取得できない
+  // ビューに留まると 1 件も届かなくなる。critical のビューがどれも取得できない間は、すべての
+  // ビューを順に映す
   function follow() {
     const reachable = critical.some(function (i) { return !failing.has(i); });
-    const next = reachable ? critical : allViews;
+    const next = display.hold_kiosk && reachable ? critical : allViews;
     const changed = next.join() !== ring.join();
     ring = next;
     // 移らないときは時計を戻さない(ほかのアラートが出入りするたびに番が延びないように)

@@ -7,6 +7,7 @@
     view_description  : str — 補足説明(空なら表示しない)
     refresh_interval_ms : int — 再取得の間隔(ミリ秒)
     refresh_mode      : str — "sse"(差分配信)または "polling"
+    alert_display_json : str — AlertDisplay の JSON 文字列(アラートの見せ方)
     has_chart         : bool — chart 設定があれば True
     chart_json        : str — ChartDef の JSON 文字列(has_chart のときのみ使用)
 
@@ -25,7 +26,8 @@
     #row-count       … 「表で見る」に添える行数(chart 付き時のみ)
     #chart           … グラフを作る場所(chart 付き時のみ)
     #chart-config    … ChartDef JSON(chart 付き時のみ)
-    #app-data[data-view-name|data-refresh-interval|data-refresh-mode] … JS への設定受け渡し
+    #app-data[data-view-name|data-refresh-interval|data-refresh-mode|data-alert-display]
+                     … JS への設定受け渡し
 #}
 {% extends "base.html" %}
 
@@ -87,6 +89,7 @@
      data-view-name="{{ view_name }}"
      data-refresh-interval="{{ refresh_interval_ms }}"
      data-refresh-mode="{{ refresh_mode }}"
+     data-alert-display="{{ alert_display_json }}"
      hidden></div>
 {% endblock %}
 
