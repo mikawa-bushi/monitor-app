@@ -178,7 +178,7 @@ def test_csv_export_link_requests_a_bom(client):
 
 
 def test_alert_banner_is_a_live_region(client):
-    for page in ("/table/items_view", "/kiosk"):
+    for page in ("/", "/table/items_view", "/kiosk"):
         assert re.search(
             r'id="alert-banner"[^>]*aria-live="polite"', client.get(page).text
         )

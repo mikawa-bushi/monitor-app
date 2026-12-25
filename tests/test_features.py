@@ -107,6 +107,29 @@ class TestAlerts:
         alerts = fclient.get("/api/alerts").json()["alerts"]
         assert alerts and alerts[0]["level"] == "critical"
 
+    def test_alerts_carry_the_title_of_their_view(self):
+        """画面に出す名前。見出しの無いビューはビュー名で示す。"""
+        cfg = MonitorConfig(
+            tables={"readings": TableDef(columns={"id": "int", "temp": "float"})},
+            views={
+                "furnace": ViewDef(query="SELECT temp FROM readings", title="炉の温度"),
+                "raw": ViewDef(query="SELECT temp FROM readings"),
+            },
+            alerts=[
+                AlertRule(view=view, column="temp", op=">", value=80)
+                for view in ("furnace", "raw")
+            ],
+        )
+        client = TestClient(create_app(cfg, AppSettings(database_url="sqlite://")))
+        client.post("/api/ingest/readings", json={"id": 1, "temp": 90})
+        batch = client.get("/api/views/batch?names=furnace,raw").json()["views"]
+        for alerts in (
+            client.get("/api/alerts").json()["alerts"],
+            batch["raw"]["alerts"],
+        ):
+            titles = {a["view"]: a["view_title"] for a in alerts}
+            assert titles == {"furnace": "炉の温度", "raw": "raw"}
+
     def test_edge_detection(self):
         cfg = MonitorConfig(
             views={"v": ViewDef(query="SELECT 1")},

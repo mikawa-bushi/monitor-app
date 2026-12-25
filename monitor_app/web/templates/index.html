@@ -7,14 +7,27 @@
     nav_groups          : list — 全ビューのグループ一覧
     has_kiosk           : bool
     has_kpis            : bool
+    has_alert_rules     : bool — アラートのルールが 1 つでもあるか
     refresh_interval_ms : int
     form_tables         : list — [{name, heading}](heading は FormDef.heading())
 #}
 {% extends "base.html" %}
 
 {% block content %}
-{# ステータスサマリー行(U00 §6 の契約どおり。dashboard.js が /api/alerts を描画) #}
-<div id="status-bar" class="status-bar" data-refresh-interval="{{ refresh_interval_ms }}"></div>
+{# 接続の状態だけを示す行。dashboard.js が、最終更新の時刻か、更新できないことを書く #}
+<div id="status-bar" class="status-bar" data-refresh-interval="{{ refresh_interval_ms }}">
+    <span class="sb-dot"></span>
+    <span id="status-text">読み込み中</span>
+</div>
+
+{# アラート。dashboard.js が /api/alerts を alerts-ui.js で描く(表のページと同じライブリージョン) #}
+<div id="alert-banner" class="alert-banner" aria-live="polite" hidden></div>
+{# 何も監視していないのに「ありません」と言わないよう、ルールがあるときだけ置く #}
+{% if has_alert_rules %}
+<p id="no-alerts" class="no-alerts" hidden>
+    <svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>アラートはありません
+</p>
+{% endif %}
 
 {# KPIサマリーカード(フェーズ2・E)。has_kpis 時のみ #}
 {% if has_kpis %}
@@ -78,6 +91,7 @@
 {% endblock %}
 
 {% block scripts %}
+<script src="{{ static_url('js/alerts-ui.js') }}"></script>
 {% if has_kpis %}
 <script src="{{ static_url('js/kpis.js') }}"></script>
 {% endif %}

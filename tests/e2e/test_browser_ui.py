@@ -35,6 +35,7 @@ pytestmark = pytest.mark.e2e
 CHROME = os.environ.get("MONITOR_TEST_CHROME")
 #: E2E のサーバーの管理者の鍵(MONITOR_ADMIN_KEY)。
 ADMIN_KEY = "e2e-admin-key-0123456789"
+ADMIN = {"X-API-Key": ADMIN_KEY}
 CONTRAST_JS = (Path(__file__).parent / "browser_contrast.js").read_text(
     encoding="utf-8"
 )
@@ -793,9 +794,120 @@ def test_empty_alert_banner_stays_in_the_accessibility_tree(server, tab):
 
 
 # ---------------------------------------------------------------------------
+# アラートの行(ダッシュボード・表のページ・大型表示で共通)
+# ---------------------------------------------------------------------------
+ALERT_MESSAGE = "注文数量が上限を超えました"
+
+
+def _change_alert(server: int, **changes) -> None:
+    """注文サマリーのアラートのルールを変える。後で _reset_settings を呼んで戻す。"""
+    _, body = _request(server, "GET", ROOT + "/api/settings", headers=ADMIN)
+    loaded = json.loads(body)
+    loaded["settings"]["alerts"][0].update(changes)
+    status, _ = _request(server, "PUT", ROOT + "/api/settings", loaded, headers=ADMIN)
+    assert status == 200
+
+
+def test_dashboard_shows_an_alert_with_its_severity_and_a_link(server, tab):
+    tab.goto(_url(server, "/"))
+    tab.wait_for('document.querySelector("#alert-banner .alert-item") !== null')
+    row = tab.eval(
+        """(() => { const row = document.querySelector("#alert-banner .alert-item");
+        const link = row.querySelector("a");
+        return [row.innerText, link.innerText, link.getAttribute("href")]; })()"""
+    )
+    assert "注意" in row[0] and ALERT_MESSAGE in row[0]
+    assert row[1:] == ["注文サマリー", ROOT + "/table/orders_summary"]
+    assert tab.eval('document.getElementById("no-alerts").hidden') is True
+    status = tab.eval('document.getElementById("status-bar").innerText')
+    assert status.startswith("最終更新") and ALERT_MESSAGE not in status
+
+    # アラートのもとの画面では、自分へのリンクを出さない
+    tab.goto(_url(server, "/table/orders_summary"))
+    tab.wait_for('document.querySelector("#alert-banner .alert-item") !== null')
+    assert tab.eval('document.querySelector("#alert-banner a")') is None
+    assert tab.errors() == []
+
+
+def test_dashboard_says_no_alerts_only_while_it_can_tell(server, tab):
+    """アラートが無いときの 1 行は、データを取れなくなったら消す。"""
+    shown = '!document.getElementById("no-alerts").hidden'
+    status = 'document.getElementById("status-bar").innerText'
+    try:
+        _change_alert(server, value=999999)
+        tab.goto(_url(server, "/"))
+        tab.wait_for(shown)
+        assert tab.eval('document.getElementById("no-alerts").innerText.trim()') == (
+            "アラートはありません"
+        )
+        tab.eval("""window.__fetch = window.fetch;
+            window.fetch = () => Promise.reject(new Error("offline")); 1""")
+        tab.wait_for(f'{status}.includes("データを更新できません")')
+        assert tab.eval(shown) is False
+        tab.eval("window.fetch = window.__fetch; 1")
+        tab.wait_for(f'{shown} && {status}.startsWith("最終更新")', timeout=15)
+    finally:
+        _reset_settings(server)
+
+
+#: すべての重大さと、6 行目からのたたみを含むアラート
+MANY_ALERTS = [
+    {
+        "view": f"view_{i}",
+        "view_title": "画面の名前",
+        "column": "c",
+        "level": level,
+        "message": "長めの文でも 390px の幅に収まることを確かめるためのアラートの文",
+        "count": 3,
+    }
+    for i, level in enumerate(["critical", "warning", "info"] * 3)
+]
+
+
+def _draw_many_alerts(tab: Tab, page: str) -> None:
+    tab.wait_for('document.querySelector("#alert-banner .alert-item") !== null')
+    opts = "{ links: false }" if page == "/kiosk" else "{}"
+    tab.eval(f"""MonitorAlerts.create(document.getElementById("alert-banner"), {opts})
+        .update({json.dumps(MANY_ALERTS)});
+        document.querySelector("#alert-banner details").open = true; 1""")
+
+
+@pytest.mark.parametrize("theme", ["light", "dark"])
+@pytest.mark.parametrize("page", ["/", "/kiosk"])
+def test_alert_rows_are_readable_in_both_themes(server, tab, page, theme):
+    tab.goto(_url(server, page))
+    tab.eval(f'document.documentElement.setAttribute("data-theme", "{theme}")')
+    _draw_many_alerts(tab, page)
+    result = tab.eval(CONTRAST_JS)
+    assert result["theme"] == theme
+    assert result["failing"] == [], result["failing"]
+
+
+@pytest.mark.parametrize(
+    ("page", "width", "height"),
+    [("/", 390, 844), ("/kiosk", 390, 844), ("/kiosk", 768, 1024)],
+)
+def test_alert_rows_take_two_lines_on_a_narrow_screen(server, tab, page, width, height):
+    """スマホと縦長の大型表示: 重大さと画面の名前の下に文が来る。横にはみ出さない。"""
+    tab.send(
+        "Emulation.setDeviceMetricsOverride",
+        {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": True},
+    )
+    tab.goto(_url(server, page))
+    _draw_many_alerts(tab, page)
+    level, text, source, page_width = tab.eval("""(() => {
+        const row = document.querySelector("#alert-banner .alert-item");
+        const box = (name) => row.querySelector(name).getBoundingClientRect().toJSON();
+        return [box(".alert-level"), box(".alert-text"), box(".alert-source"),
+                document.documentElement.scrollWidth]; })()""")
+    assert source["left"] > level["right"] and source["top"] < level["bottom"]
+    assert text["top"] >= max(level["bottom"], source["bottom"])
+    assert page_width <= width
+
+
+# ---------------------------------------------------------------------------
 # 管理の画面(設定ページ・CSV の取り込み)
 # ---------------------------------------------------------------------------
-ADMIN = {"X-API-Key": ADMIN_KEY}
 
 
 def _login_as_admin(tab: Tab, server: int, page: str) -> None:
@@ -883,6 +995,8 @@ def test_settings_page_adds_an_alert_from_the_alert_tab(server, tab):
         _settings_loaded(tab)
         tab.eval('document.querySelector("[data-tab=alerts]").click(); 1')
         before = tab.eval('document.querySelectorAll(".settings-alert").length')
+        words = tab.eval('document.querySelector(".settings-alert").textContent')
+        assert "重大注意お知らせ" in words  # 画面の行と同じ言葉で選ぶ
         tab.eval(
             "[...document.querySelectorAll('[data-panel=alerts] > button')]"
             ".pop().click(); 1"

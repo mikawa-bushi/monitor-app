@@ -39,7 +39,7 @@
   const tableWrapEl = document.getElementById("kiosk-table-wrap");
   const progressEl = document.getElementById("kiosk-progress-fill");
 
-  const alertUi = window.MonitorAlerts.create(bannerEl);
+  const alertUi = window.MonitorAlerts.create(bannerEl, { links: false });
 
   let current = 0;
   let shownIndex = -1; // 最後に描いたビュー(進行バーを流し直すかの判定に使う)
@@ -86,8 +86,9 @@
   }
 
   function setLight(alerts) {
-    const worst = Core.worstLevel(alerts);
-    const level = worst === "critical" || worst === "warning" ? worst : "ok";
+    const level = ["critical", "warning"].find(function (l) {
+      return alerts.some(function (a) { return a.level === l; });
+    }) || "ok";
     lightEl.className = "status-light " + level;
     // アンドン動作: critical 中は画面全体を点滅枠で強調
     document.body.classList.toggle("alert-critical", level === "critical");

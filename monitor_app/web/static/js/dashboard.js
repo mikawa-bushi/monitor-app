@@ -1,19 +1,19 @@
 // ダッシュボードの描画(U03)。
-// #dashboard-config の JSON を読み、ミニチャートグリッドと
-// ステータスサマリー(#status-bar)を描画する。core.js(MonitorCore)の後に読み込む。
+// #dashboard-config の JSON を読んでミニチャートグリッドを、/api/alerts を読んでアラートの行
+// (#alert-banner)と接続の状態(#status-bar)を描画する。core.js(MonitorCore)と
+// alerts-ui.js(MonitorAlerts)の後に読み込む。
 //
 // dashboard_json: { columns: int, views: [{name, title, chart}] }
-// /api/alerts: { alerts: [{view, column, level, message, count}] }
 //
 // 取得は MonitorCore.poll(前回の取得が終わるまで次を始めない。失敗時は間隔を伸ばす)。
-// 応答が前回と同じなら描き直さない(ステータスバーは「最終更新」の時刻だけ進める)。
+// 応答が前回と同じなら描き直さない(「最終更新」の時刻だけ進める)。
 
 (function () {
   "use strict";
 
   var Core = window.MonitorCore;
 
-  // ---- ステータスバー ------------------------------------------------
+  // ---- アラートと接続の状態 ------------------------------------------
   var statusBar = document.getElementById("status-bar");
   var grid = document.getElementById("dashboard-grid");
   var interval = parseInt(
@@ -21,88 +21,34 @@
     10
   );
 
-  // 最終取得アラートと最終成功時刻を保持(取得失敗時は前回表示を維持しつつ stale 表示)
-  var lastAlerts = null;
-  var lastOkTime = null;
-  var timeEl = null; // 「最終更新」の表示先(変化がないときはここだけ書き換える)
-  var shownStale = null; // 描画中のステータスバーが stale 表示か
+  var statusText = document.getElementById("status-text");
+  var noAlertsEl = document.getElementById("no-alerts"); // ルールが 1 つも無ければ、要素も無い
+  var alertUi = window.MonitorAlerts.create(document.getElementById("alert-banner"));
   var alertTracker = Core.tracker();
+  var lastUpdate = ""; // 最後に成功した時刻(失敗中に時刻だけ進まないように)
 
-  function timeText(stale) {
-    // 「最終更新」は最後に成功した時刻を表示する(失敗中に時刻だけ進まないように)。
-    var ts = (lastOkTime || new Date()).toLocaleTimeString("ja-JP", {
-      hour12: false,
-    });
-    return (stale ? "⚠ 接続エラー — " : "") + "最終更新 " + ts;
-  }
-
-  function renderStatusBar(alerts, stale) {
-    if (!statusBar) return;
-
-    var dot = document.createElement("span");
-    dot.className = "sb-dot";
-
-    var summary = document.createElement("span");
-    summary.className = "sb-summary";
-
-    var right = document.createElement("span");
-    right.className = "sb-right";
-    right.textContent = timeText(stale);
-    timeEl = right;
-    shownStale = stale;
-
-    if (stale) {
-      dot.classList.add("stale");
-      summary.textContent = "データを更新できません";
-    } else if (!alerts || alerts.length === 0) {
-      dot.classList.add("ok");
-      summary.textContent = "すべて正常";
-    } else {
-      dot.classList.add(Core.worstLevel(alerts));
-
-      var count = document.createElement("span");
-      count.className = "sb-alert-count";
-      count.textContent = "アラート " + alerts.length + "件";
-      summary.appendChild(count);
-
-      // 各メッセージをリンクとして列挙
-      alerts.forEach(function (a) {
-        var sep = document.createElement("span");
-        sep.textContent = " / ";
-        sep.className = "sb-sep";
-        var link = document.createElement("a");
-        link.href = Core.url("/table/" + encodeURIComponent(a.view));
-        link.textContent = a.message || a.view + " " + a.column;
-        link.className = "sb-alert-link";
-        summary.appendChild(sep);
-        summary.appendChild(link);
-      });
-    }
-
-    statusBar.replaceChildren(dot, summary, right);
+  function setStatus(state, text) {
+    statusBar.className = "status-bar " + state;
+    statusText.textContent = text;
   }
 
   async function loadAlerts() {
-    var body;
     try {
-      body = await Core.getJson("/api/alerts", alertTracker);
+      var body = await Core.getJson("/api/alerts", alertTracker);
+      if (body !== Core.UNCHANGED) {
+        alertUi.update(body.alerts);
+        if (noAlertsEl) noAlertsEl.hidden = body.alerts.length > 0;
+      }
     } catch (e) {
-      // 取得失敗時は前回表示を残しつつ stale を示す(#E9)
-      if (shownStale !== true) renderStatusBar(lastAlerts || [], true);
+      // 取得・描画の失敗時は、出ているアラートを残しつつ stale を示す(#E9)。「アラートは
+      // ありません」は、確かめられないので消す。描けなかった応答も次の取得で描き直す
+      alertTracker.reset();
+      if (noAlertsEl) noAlertsEl.hidden = true;
+      setStatus("stale", "データを更新できません" + (lastUpdate && "(" + lastUpdate + ")"));
       return false;
     }
-    lastOkTime = new Date();
-    if (body === Core.UNCHANGED && shownStale === false && timeEl) {
-      timeEl.textContent = timeText(false); // 内容は同じ: 時刻だけ進める
-      return true;
-    }
-    if (body !== Core.UNCHANGED) lastAlerts = body.alerts || [];
-    try {
-      renderStatusBar(lastAlerts || [], false);
-    } catch (e) {
-      alertTracker.reset(); // 描けなかった応答は、次の取得で描き直す
-      return false;
-    }
+    lastUpdate = "最終更新 " + new Date().toLocaleTimeString("ja-JP", { hour12: false });
+    setStatus("ok", lastUpdate);
     return true;
   }
 
@@ -185,7 +131,7 @@
 
   // ---- 初期化 ---------------------------------------------------------
   function init() {
-    // ステータスバー(初期描画 + 定期更新)
+    // アラートと接続の状態(初期描画 + 定期更新)
     Core.poll(loadAlerts, interval);
 
     // ダッシュボードグリッド構築

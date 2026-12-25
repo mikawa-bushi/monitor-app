@@ -28,6 +28,7 @@
     <link href="{{ static_url('css/kiosk.css') }}" rel="stylesheet">
 </head>
 <body class="kiosk">
+    {% include "_icons.html" %}
     <div id="kiosk"
          data-rotate-seconds="{{ rotate_seconds }}"
          data-refresh-interval="{{ refresh_interval_ms }}">
