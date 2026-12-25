@@ -64,7 +64,9 @@ jobs:
       - name: Tests with the coverage gate
         # 下限(fail_under)は pyproject.toml の [tool.coverage.report]。
         if: runner.os == 'Linux'
-        run: uv run --no-sync python -m pytest -q --cov=monitor_app --cov-report=term-missing
+        run: |
+          uv run --no-sync coverage run -m pytest -q
+          uv run --no-sync coverage report
       - name: Tests
         if: runner.os != 'Linux'
         run: uv run --no-sync python -m pytest -q

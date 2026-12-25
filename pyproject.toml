@@ -67,7 +67,7 @@ monitor-app = "monitor_app.cli:app"
 [dependency-groups]
 dev = [
     "pytest>=9.0.3,<10",
-    "pytest-cov>=7.0,<8",
+    "coverage>=7.10.6,<8",
     "httpx2>=2.0,<3",  # starlette の TestClient 用
     # 0.17 から BLE001 が exc_info=True でログに残す except を対象外にした。どの except に
     # `# noqa: BLE001` が要るかが版で変わるため、0.17 系に固定する
@@ -98,7 +98,7 @@ source = ["monitor_app"]
 [tool.coverage.report]
 show_missing = true
 # 品質ゲート: ここを下回ると CI が落ちる。テスト追加に合わせて引き上げる
-# ラチェット値(現状の総カバレッジ約 91% に対し、3.11〜3.14 の差を見込んだ下限)。
+# ラチェット値(現状の総カバレッジ約 95.5% に対し、3.11〜3.14 の差を見込んだ下限)。
 fail_under = 88
 
 [tool.ruff]

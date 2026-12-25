@@ -92,7 +92,8 @@ JavaScript or CSS, restart the server (or reload the page with Ctrl+Shift+R).
 
 ```bash
 uv run pytest -q                       # the whole suite (tests that need a service skip themselves)
-uv run pytest -q --cov=monitor_app     # with coverage; CI fails below 88 % (pyproject.toml)
+uv run coverage run -m pytest -q       # the whole suite, measuring the coverage
+uv run coverage report                 # show it; CI fails below 88 % (pyproject.toml)
 uv run pytest -q -m "not e2e"          # without the tests that start real server processes
 uv run pytest -q tests/test_view_cache.py
 uv run --python 3.11 --isolated --all-extras --with-editable . --group dev python -m pytest -q
