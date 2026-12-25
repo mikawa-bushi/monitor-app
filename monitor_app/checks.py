@@ -69,6 +69,10 @@ class Issue:
     message: str
     #: 直し方の案内(任意)。
     hint: str | None = None
+    #: 設定を変える前と後で同じ問題かを見分ける名前(無ければ文言で見分ける)。文言に
+    #: アラートの番号や列の一覧が入る問題は、関係のない変更でも文言が変わるため付ける。
+    #: SQL の誤りは逆で、別の書き方で壊しても同じ文言になり得るため、SQL を付ける。
+    key: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -599,6 +603,7 @@ class _SqlChecker:
                 "sql-error",
                 f"{label} の SQL を実行できません: {run.error}{self._dialect_note()}",
                 _sql_hint(run.error or "", self.cfg),
+                key=f"{label}: {query}",
             )
         )
         return None
@@ -675,6 +680,7 @@ class _SqlChecker:
                                 f"ビュー '{name}' の chart.{axis} '{col}' は"
                                 f"クエリ結果の列にありません(列: {listed}){note}",
                                 _did_you_mean(col, columns),
+                                key=f"{name}/{axis}/{col}",
                             )
                         )
             for kind, keys in (("styles", view.styles), ("labels", view.labels)):
@@ -702,6 +708,7 @@ class _SqlChecker:
                         f"結果にありません。このアラートは発火しません"
                         f"(列: {_listing(columns)}){note}",
                         _did_you_mean(rule.column, columns),
+                        key=f"{rule.view}/{rule.column}",
                     )
                 )
 

@@ -4,9 +4,11 @@
 
 ### Added
 - `config.py` の `dashboard` に、ホーム画面のカードの並びと見せ方を書く `cards`(`DashboardCard`)と、KPI カードの並びを書く `kpis`(`DashboardKpi`)を足した。カードは、並べ替え・非表示(`hidden`)・グラフのあるビューの表での表示(`as_table`)・幅(`width` の `"normal"`・`"wide"`・`"full"`)を書ける。グラフの無いビューもカードにできる。書かなかったビューと KPI は後ろに続くので、後から `config.py` に足したものも自動で出る。無い名前は読み飛ばし、`monitor-app check` が近い名前を添えて警告する(`dashboard-unknown-name`)。大型表示(`/kiosk`)と `/api/kpis`・`/api/alerts` には効かない
+- 画面で変えられる設定のうち、送った項目だけを変えて保存する `PATCH /api/settings` を足した(JSON Merge Patch。`null` はその項目を消し、リストは丸ごと置き換わる)。`revision` は必須。点検・応答・反映は `PUT` と同じで、画面で変えられない項目を送ると `422 INVALID_SETTINGS`
 - `GET /api/views/batch` に `head` を足した。`?names=a,b&head=b` で、`b` は先頭の 10 行だけを返す(一部の行なので、アラートは評価しない)
 
 ### Changed
+- 設定ページと `PUT /api/settings` は、その保存で増えるエラーがあるときだけ保存を止める。これまでは、使っている設定に前からあるエラー(`config.py` に書いた、実行できない SQL のビューなど)が 1 つでもあると、関係の無い変更も保存できなかった。前からあるエラーは、保存した後も知らせる。応答の `issues` の各項目に、保存を止めたかを示す `blocking` が付く。前からあるエラーが残っているときの保存の応答は `200` で、`ok` は `false`
 - ホーム画面の「ビュー一覧」に、カードになっていないビューをすべて出す。これまではグラフの無いビューだけで、`dashboard.views` に書かなかったグラフのビューはサイドバーからしか開けなかった
 - 同梱の Chart.js を 4.5.1 から 4.6.3 に、API ドキュメント(`/docs`)が読み込む Swagger UI を 5.33.1 から 5.36.0 に更新した。`/redoc` の ReDoc は 2.5.4 のまま(3.x は利用状況の送信が既定で有効なため)
 - 依存から pydantic-settings と python-dotenv を外し、環境変数と `.env` を monitor-app が自分で読むようにした。`.env` の書き方(引用符・コメント・`${名前}`)、値の優先順位、変数名の大文字・小文字の扱いは変わらない(`MONITOR_CORS_ORIGINS` だけは、環境変数が `null` のときも環境変数を優先する。これまでは `.env` の値を使っていた)。`MONITOR_BACKUP_DIR='D:\backup\'` のように `'` で囲んだ値が `\` で終わる行は、最新の python-dotenv では読み飛ばされるか、次の行までを値に含めていたが、読めるようにした。表示は 2 つ変わる。書き方の誤った行(引用符の閉じ忘れなど)を読み飛ばすときの警告は、ファイル名と行番号を示す日本語の文になった。`MONITOR_CORS_ORIGINS` が JSON の書き方でないときのエラーは、ほかの設定の誤りも一緒に並べる。`config.py` で `dotenv` や `pydantic_settings` を import しているときと、`uvicorn` を `--env-file` を付けて自分で起動しているときは、`pip install python-dotenv pydantic-settings` で別に入れる。自分のプログラムで `AppSettings` を作るとき、pydantic-settings の引数で使えるのは `_env_file` だけになった(ほかはエラーになる)

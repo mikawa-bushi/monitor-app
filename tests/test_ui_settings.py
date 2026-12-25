@@ -14,9 +14,19 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, inspect, text
 
-from monitor_app import AlertRule, KpiCard, MonitorConfig, TableDef, ViewDef
+from monitor_app import (
+    AlertRule,
+    ChartDef,
+    DashboardCard,
+    DashboardConfig,
+    KpiCard,
+    MonitorConfig,
+    TableDef,
+    ViewDef,
+)
 from monitor_app.api.routers.views import _sse_event_stream
 from monitor_app.main import CONFIG_REVISION_HEADER, create_app
+from monitor_app.services import settings_service
 from monitor_app.services.alert_scheduler import AlertScheduler
 from monitor_app.settings.overrides import (
     apply_overrides,
@@ -24,6 +34,8 @@ from monitor_app.settings.overrides import (
     merge_patch,
 )
 from monitor_app.settings.runtime import AppSettings
+
+_RULE = {"view": "hot", "column": "temp", "op": ">", "value": 60}
 
 
 def _config(**extra) -> MonitorConfig:
@@ -61,6 +73,15 @@ def _save(client: TestClient, body: dict, settings: dict, **headers):
     return client.put(
         "/api/settings",
         json={"settings": settings, "revision": body["revision"]},
+        headers=headers,
+    )
+
+
+def _patch(client: TestClient, change: dict, revision: str | None = None, **headers):
+    revision = revision or _load(client)["revision"]
+    return client.patch(
+        "/api/settings",
+        json={"settings": change, "revision": revision},
         headers=headers,
     )
 
@@ -213,6 +234,78 @@ def test_saving_the_config_py_values_removes_the_stored_difference():
     res = _save(client, body, body["settings"])
     assert res.json()["customized"] is False
     assert _stored(app) is None
+
+
+def test_patch_changes_only_what_it_names():
+    app = _app()
+    client = TestClient(app)
+    assert _patch(client, {"app_title": "ライン 1"}).status_code == 200
+    change = {"dashboard": {"columns": 2, "cards": [{"view": "hot", "width": "wide"}]}}
+    res = _patch(client, change)
+    assert res.status_code == 200, res.text
+    assert res.json() == _load(client)
+    assert app.state.config.app_title == "ライン 1"
+    assert app.state.config.dashboard == DashboardConfig(
+        columns=2, cards=[DashboardCard(view="hot", width="wide")]
+    )
+    assert _stored(app) == {
+        "app_title": "ライン 1",
+        "dashboard": {
+            "columns": 2,
+            "cards": [
+                {"view": "hot", "hidden": False, "as_table": False, "width": "wide"}
+            ],
+        },
+    }
+
+
+def test_patch_null_deletes_and_a_list_replaces_the_list():
+    config = _config(alerts=[AlertRule(view="hot", column="temp", op=">", value=60)])
+    app = _app(config)
+    client = TestClient(app)
+    rule = {"view": "latest", "column": "temp", "op": "<", "value": 0}
+    res = _patch(client, {"views": {"hot": None}, "alerts": [rule]})
+    assert res.status_code == 200, res.text
+    assert list(app.state.config.views) == ["latest"]
+    assert [r.view for r in app.state.config.alerts] == ["latest"]
+
+
+@pytest.mark.parametrize("name", ["tables", "favicon_path", "app_titel"])
+def test_patch_refuses_what_the_screen_cannot_change(name):
+    app = _app()
+    client = TestClient(app)
+    res = _patch(client, {"app_title": "x", name: "y"})
+    assert res.status_code == 422
+    assert res.json()["detail"]["code"] == "INVALID_SETTINGS"
+    [issue] = res.json()["issues"]
+    assert f"'{name}'" in issue["message"] and issue["blocking"] is True
+    assert app.state.config.app_title == "Monitor App"
+    assert _stored(app) is None
+
+
+def test_patch_needs_the_current_revision():
+    client = TestClient(_app())
+    old = _load(client)["revision"]
+    assert _patch(client, {"app_title": "A"}, old).status_code == 200
+    res = _patch(client, {"app_title": "B"}, old)
+    assert res.status_code == 409
+    assert res.json()["detail"]["code"] == "STALE_SETTINGS"
+    res = client.patch("/api/settings", json={"settings": {"app_title": "B"}})
+    assert res.status_code == 422
+    assert _load(client)["settings"]["app_title"] == "A"
+
+
+def test_put_without_the_layout_as_older_clients_send_it_means_the_defaults():
+    config = _config(
+        dashboard=DashboardConfig(columns=2, cards=[DashboardCard(view="hot")])
+    )
+    app = _app(config)
+    client = TestClient(app)
+    body = _load(client)
+    body["settings"]["dashboard"] = {"views": [], "columns": 2}
+    res = _save(client, body, body["settings"])
+    assert res.status_code == 200, res.text
+    assert app.state.config.dashboard == DashboardConfig(columns=2)
 
 
 def test_reset_returns_to_config_py():
@@ -371,6 +464,150 @@ def test_config_py_queries_are_trusted_even_if_the_screen_would_refuse_them():
 
 
 # ---------------------------------------------------------------------------
+# 前からあるエラーは保存を止めない
+# ---------------------------------------------------------------------------
+_BAD_RULE = {"view": "hot", "column": "tmp", "op": ">", "value": 60}
+
+
+def _broken_app():
+    """config.py に、実行できない SQL のビューと、無い列を使うグラフ・アラートがある。"""
+    config = _config(alerts=[AlertRule(**_RULE), AlertRule(**_BAD_RULE)])
+    config.views["old"] = ViewDef(query="SELECT nope FROM readings")
+    config.views["latest"].chart = ChartDef(x="line", y="humidity")
+    return _app(config)
+
+
+def _errors(res) -> list[tuple[str, bool]]:
+    issues = res.json()["issues"]
+    return [(i["code"], i["blocking"]) for i in issues if i["level"] == "error"]
+
+
+KNOWN_ERRORS = [("sql-error", False), ("chart-column", False), ("alert-column", False)]
+
+
+def test_errors_that_were_there_before_do_not_stop_a_save():
+    app = _broken_app()
+    client = TestClient(app)
+    res = _patch(client, {"app_title": "ライン 1"})
+    assert res.status_code == 200, res.text
+    assert _errors(res) == KNOWN_ERRORS
+    assert res.json() == _load(client)
+    body = res.json()
+    body["settings"]["views"]["old"]["title"] = "古いビュー"  # 壊れたビューの題名
+    assert _save(client, body, body["settings"]).status_code == 200
+    assert app.state.config.app_title == "ライン 1"
+    assert app.state.config.views["old"].title == "古いビュー"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param({"alerts": [_BAD_RULE]}, id="上のルールを消して番号がずれる"),
+        pytest.param({"alerts": [_BAD_RULE, _RULE, _RULE]}, id="並べ替えて足す"),
+        pytest.param({"alerts": [{**_BAD_RULE, "value": 99}]}, id="値を変える"),
+        pytest.param(
+            {
+                "views": {
+                    "latest": {"query": "SELECT line, temp FROM readings"},
+                    "hot": {"query": "SELECT line, temp, id FROM readings"},
+                }
+            },
+            id="ビューの列の一覧が変わる",
+        ),
+    ],
+)
+def test_an_old_error_is_recognised_when_its_message_changes(change):
+    client = TestClient(_broken_app())
+    res = _patch(client, change)
+    assert res.status_code == 200, res.text
+    assert _errors(res) == KNOWN_ERRORS
+
+
+@pytest.mark.parametrize(
+    ("change", "added"),
+    [
+        pytest.param(
+            {"alerts": [_RULE, _BAD_RULE, _BAD_RULE]},
+            "alert-column",
+            id="同じ無い列を見るルールをもう 1 つ足す",
+        ),
+        pytest.param(
+            {"views": {"old": {"query": "SELECT 1 FROM missing"}}},
+            "sql-error",
+            id="壊れたビューを別の書き方で壊す",
+        ),
+        pytest.param(
+            {"views": {"old": {"query": "SELECT nope, line FROM readings"}}},
+            "sql-error",
+            id="別の SQL でも DB の文言は同じ",
+        ),
+        pytest.param(
+            {"views": {"hot": {"query": "SELECT line FROM readings"}}},
+            "alert-column",
+            id="ルールが見ている列を SQL から消す",
+        ),
+    ],
+)
+def test_an_error_that_the_save_adds_stops_it(change, added):
+    app = _broken_app()
+    before = app.state.config
+    client = TestClient(app)
+    for res in (
+        _patch(client, change),
+        _save(client, _load(client), merge_patch(_load(client)["settings"], change)),
+    ):
+        assert res.status_code == 422
+        assert res.json()["detail"]["code"] == "INVALID_SETTINGS"
+        assert [code for code, blocking in _errors(res) if blocking] == [added]
+    assert app.state.config is before
+    assert _stored(app) is None
+
+
+def test_check_tells_what_would_stop_the_save():
+    client = TestClient(_broken_app())
+    settings = _load(client)["settings"]
+    res = client.post("/api/settings/check", json={"settings": settings})
+    assert _errors(res) == KNOWN_ERRORS
+    settings["alerts"].append({**_RULE, "column": "lien"})
+    res = client.post("/api/settings/check", json={"settings": settings})
+    assert _errors(res) == [*KNOWN_ERRORS, ("alert-column", True)]
+
+
+def test_a_view_that_nobody_has_stops_a_save_even_next_to_old_errors():
+    client = TestClient(_broken_app())
+    res = _patch(client, {"alerts": [{**_RULE, "view": "missing"}]})
+    assert res.status_code == 422
+    assert _errors(res) == [("invalid-setting", True)]
+
+
+def test_unknown_names_in_the_layout_are_only_warnings():
+    client = TestClient(_app())
+    res = _patch(client, {"dashboard": {"cards": [{"view": "latst"}]}})
+    assert res.status_code == 200, res.text
+    [issue] = res.json()["issues"]
+    assert (issue["level"], issue["code"]) == ("warning", "dashboard-unknown-name")
+    assert "'latest'" in issue["hint"]
+
+
+def test_the_running_settings_are_checked_again_only_after_an_error(monkeypatch):
+    checked = []
+    original = settings_service.check_ui_settings
+
+    def spy(config, settings):
+        checked.append(config)
+        return original(config, settings)
+
+    monkeypatch.setattr(settings_service, "check_ui_settings", spy)
+    client = TestClient(_app())
+    assert _patch(client, {"app_title": "x"}).status_code == 200
+    assert len(checked) == 2  # _patch が版を読む GET と、保存
+    checked.clear()
+    client = TestClient(_broken_app())
+    _load(client)
+    assert len(checked) == 1  # 今の設定そのものの点検
+
+
+# ---------------------------------------------------------------------------
 # アラートの差し替え
 # ---------------------------------------------------------------------------
 def test_first_alert_added_on_the_screen_starts_the_scheduler():
@@ -489,6 +726,7 @@ def test_no_keys_when_exposed_disables_the_editor(settings_kw):
 def test_api_key_protects_the_editor_when_no_admin_key():
     client = TestClient(_app(api_key="user-key-123456789"))
     assert client.get("/api/settings").status_code == 401
+    assert _patch(client, {"app_title": "x"}, "r").status_code == 401
     ok = client.get("/api/settings", headers={"X-API-Key": "user-key-123456789"})
     assert ok.status_code == 200
     page = client.get("/settings", follow_redirects=False)
@@ -579,6 +817,8 @@ def test_cross_site_requests_are_refused_for_cookie_or_keyless_access(headers):
     res = _save(client, body, body["settings"], **headers)
     assert res.status_code == 403
     assert res.json()["detail"]["code"] == "CROSS_SITE_REQUEST"
+    res = _patch(client, {"app_title": "x"}, body["revision"], **headers)
+    assert res.status_code == 403
     upload = client.post(
         "/api/upload/readings",
         files={"file": ("r.csv", b"id,line,temp\n1,A,1\n")},

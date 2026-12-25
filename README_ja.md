@@ -494,7 +494,7 @@ v0.x の dict 形式の `config.py`(`ALLOWED_TABLES` など。アプリのメッ
 
 - テーブルの定義・外部ソース(`sources`)・favicon は画面では変えられません(表の作り替えや、サーバーのファイルの読み取りになるため)。`config.py` で変えます。
 - 画面で変えた値は、`config.py` との差分だけを DB(内部テーブル `_settings`)に保存し、再起動しても残ります。画面で変えた項目は `config.py` の同じ項目より優先し、変えていない項目は今までどおり `config.py` の値を使います(アラートの一覧のようなリストは丸ごと画面の値になります)。「config.py の設定に戻す」で差分を消せます。SQLite のバックアップにも含まれます。
-- 保存の前に `monitor-app check` と同じ点検(SQL の空実行・アラートとグラフの列・通知先)を行い、エラーがあれば保存しません。「点検」ボタンで保存せずに確かめられます。画面から入れる SQL は `SELECT` 文 1 つだけで、`;` は書けません(文字列・コメントの中も。末尾の `;` は書けます)。読み取り専用で実行します。`;` が要る SQL は `config.py` に書いてください。
+- 保存の前に `monitor-app check` と同じ点検(SQL の空実行・アラートとグラフの列・通知先)を行い、その保存で増えるエラーがあれば保存しません。使っている設定に前からあるエラーは、知らせるだけで保存を止めません。「点検」ボタンで保存せずに確かめられます。画面から入れる SQL は `SELECT` 文 1 つだけで、`;` は書けません(文字列・コメントの中も。末尾の `;` は書けます)。読み取り専用で実行します。`;` が要る SQL は `config.py` に書いてください。
 - ほかの人が先に保存していたら上書きせず、読み込み直すよう知らせます。`MONITOR_AUDIT_ENABLED=true` なら、変更を監査ログ(`/api/audit?table=_settings`)に残します。
 - `config.py` からビューを消したなどで、保存してある差分を重ねられなくなったときは、`config.py` の設定だけで起動し、設定ページで知らせます。
 
@@ -724,7 +724,8 @@ DB が `SELECT 1` に応答すれば `200`、応答しなければ `503`(`"statu
 | `GET /api/views/{view}/export` | `?format=csv`(既定)か `xlsx`。`xlsx` の extra が無いときの `xlsx` と、ほかの値では CSV を返す。`?bom=1` で UTF-8 の BOM を付ける(Excel で日本語が化けない)。`=` `+` `-` `@` で始まる文字列は、表計算ソフトが数式として実行しない形で書き出す。`?raw=1` なら保存した値そのまま |
 | `GET /api/kpis`、`/api/alerts`、`/api/schema` | KPI の値・発生中のアラート・表定義 |
 | `GET /api/audit` | 変更履歴(`?table=`、`?limit=`)。`MONITOR_AUDIT_ENABLED=true` のとき |
-| `GET/PUT/DELETE /api/settings` | 画面で編集できる設定の取得 / 点検して保存(`{"settings": {...}, "revision": "..."}`。エラーは `422`、ほかの人が先に保存していたら `409`)/ `config.py` の設定に戻す。管理の機能 |
+| `GET/PUT/DELETE /api/settings` | 画面で編集できる設定の取得 / 点検して保存(`{"settings": {...}, "revision": "..."}`。この保存で増えるエラーは `422`、ほかの人が先に保存していたら `409`)/ `config.py` の設定に戻す。管理の機能。`issues` は見つかった問題で、保存を止めるものは `blocking` が `true`。`ok` はエラーが 1 つも無いか(前からあるエラーがあれば、保存できても `false`) |
+| `PATCH /api/settings` | 送った項目だけを変えて保存する。例: `{"settings": {"dashboard": {"columns": 2}}, "revision": "..."}`(JSON Merge Patch。`null` はその項目を消し、リストは丸ごと置き換わる)。`revision` は必須。点検と応答は `PUT` と同じで、画面で変えられない項目は `422`。管理の機能 |
 | `POST /api/settings/check` | 保存せずに点検する(`monitor-app check` と同じ判定)。管理の機能 |
 | `POST /api/upload/{table}` | CSV の取り込み(multipart の `file`、`mode=append` か `replace`、`force`)。管理の機能 |
 | `POST /api/login` | ログイン(フォームの `key` と、戻り先の `next`)。キーが合えばセッションの Cookie を付けて `next`(既定は `/`)へ、合わなければ `/login?error=1` へ移動する(`303`) |
@@ -746,7 +747,7 @@ curl -X POST "http://127.0.0.1:9990/api/ingest/readings?on_conflict=ignore" \
 - `403 ADMIN_DISABLED`(管理の機能を使えない設定)、`403 CROSS_SITE_REQUEST`(ほかのサイトのページから送られた要求)
 - `404`(`TABLE_NOT_FOUND`・`VIEW_NOT_FOUND`・`RECORD_NOT_FOUND`)
 - `409 CONFLICT`(主キーの重複。PostgreSQL / MySQL では、参照先の無い行と、ほかの行から参照されている行の削除も。SQLite は外部キーを確かめません)、`409 STALE_SETTINGS`(ほかの人が先に設定を保存した)
-- `422 INVALID_PAYLOAD`(形式の誤った値と、64 ビットに収まらない整数。PostgreSQL / MySQL では、長すぎる文字列と列の範囲外の数値も)、`422 INVALID_SETTINGS`(設定にエラーがあるため保存しない)
+- `422 INVALID_PAYLOAD`(形式の誤った値と、64 ビットに収まらない整数。PostgreSQL / MySQL では、長すぎる文字列と列の範囲外の数値も)、`422 INVALID_SETTINGS`(この保存で増えるエラーがあるため保存しない)
 - `503 DATABASE_BUSY`(大きな取り込みなどで DB がロックされている。`Retry-After` の秒数の後にやり直す)
 - `500`(`DB_SCHEMA_MISMATCH`・`DATABASE_ERROR`・`INTERNAL_ERROR`・`QUERY_EXECUTION_ERROR`)。サーバーのログの詳細を探すための `ref=` が付く
 
