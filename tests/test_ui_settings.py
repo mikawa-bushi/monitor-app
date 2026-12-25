@@ -522,6 +522,41 @@ def test_alert_display_is_changed_field_by_field_and_survives_a_restart(tmp_path
     assert _stored(app) == {"alert_display": {"info": "off", "blink": False}}
 
 
+@pytest.mark.parametrize("value", ["nan", "inf", "-Infinity"])
+@pytest.mark.parametrize(
+    ("change", "where"),
+    [
+        (lambda v: {"alerts": [{**_RULE, "value": v}]}, "alerts → 0 → value"),
+        (lambda v: {"kpis": {"count": {"target": v}}}, "kpis → count → target"),
+        (
+            lambda v: {
+                "views": {"hot": {"chart": {"x": "line", "y": "temp", "ucl": v}}}
+            },
+            "views → hot → chart → ucl",
+        ),
+    ],
+)
+def test_a_number_that_json_cannot_say_is_refused(change, where, value):
+    app = _app()
+    client = TestClient(app)
+    res = _patch(client, {"app_title": "A", **change(value)})
+    assert res.status_code == 422
+    [issue] = res.json()["issues"]
+    assert issue["message"] == f"{where}: 数値を指定してください(指定値: {value!r})"
+    assert _stored(app) is None
+    assert _load(client)["settings"]["app_title"] != "A"
+
+
+def test_a_nan_that_2_7_0_saved_does_not_lock_the_settings_page(tmp_path):
+    """2.7.0 は保存してしまい、その後は設定ページを開けなくなった。"""
+    url = f"sqlite:///{tmp_path / 'db.sqlite'}"
+    _store(url, {"alerts": [{**_RULE, "value": float("nan")}]})
+    client = TestClient(_app(database_url=url))
+    body = _load(client)
+    assert "config.py の設定だけで動いています" in body["load_error"]
+    assert _save(client, body, body["settings"]).json()["load_error"] is None
+
+
 def test_critical_alerts_cannot_be_hidden():
     client = TestClient(_app())
     res = _patch(client, {"alert_display": {"critical": "off"}})

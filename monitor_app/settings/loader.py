@@ -190,6 +190,7 @@ _TYPE_NAMES = {
     "int_from_float": "整数",
     "float_type": "数値",
     "float_parsing": "数値",
+    "finite_number": "数値",
     "bool_type": "True / False",
     "bool_parsing": "True / False",
     "list_type": "リスト [...]",
