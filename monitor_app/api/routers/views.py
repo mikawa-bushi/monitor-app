@@ -12,13 +12,13 @@ GET と一括取得は ``ETag`` を返し、``If-None-Match`` が一致すれば
 
 from __future__ import annotations
 
+import asyncio
 import csv
 import hashlib
 import io
 import re
-import signal
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from urllib.parse import quote
 
 import anyio
@@ -26,6 +26,7 @@ from anyio.lowlevel import RunVar
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import Response, StreamingResponse
 from fastapi.sse import EventSourceResponse, ServerSentEvent
+from uvicorn import Server
 
 from ...exceptions import ViewNotFoundError
 from ...security import neutralize_formula
@@ -361,6 +362,7 @@ async def _next_frame(
     engine: AlertEngine,
     view_name: str,
     last_key: tuple | None,
+    servers: Sequence[Server] = (),
 ) -> tuple | None:
     """次の SSE フレームをスレッドで作る(SSE 用の枠 ``SSE_THREADS`` の中で)。
 
@@ -369,15 +371,27 @@ async def _next_frame(
     埋まらず、計算が終わればすぐ全員に届く。
     """
     limiter = _sse_thread_limiter()
+
+    def unless_stopping(make: Callable[..., tuple | None], *args) -> tuple | None:
+        """枠を待つ間に停止が始まっていたら、クエリを始めない。"""
+        return None if _stopping(servers) else make(*args)
+
     try:
         return await anyio.to_thread.run_sync(
-            _sse_frame, service, engine, view_name, last_key, limiter=limiter
+            unless_stopping,
+            _sse_frame,
+            service,
+            engine,
+            view_name,
+            last_key,
+            limiter=limiter,
         )
     except ComputationPending as pending:
         with anyio.move_on_after(_FLIGHT_WAIT):
-            while not pending.done.is_set():
+            while not pending.done.is_set() and not _stopping(servers):
                 await anyio.sleep(_FLIGHT_POLL)
         return await anyio.to_thread.run_sync(
+            unless_stopping,
             _joined_frame,
             pending,
             service,
@@ -388,16 +402,42 @@ async def _next_frame(
         )
 
 
-def _server_stopping() -> bool:
-    """uvicorn が停止の処理を始めたか。
+def _uvicorn_servers() -> list[Server]:
+    """このイベントループで動いている uvicorn の Server。ほかのサーバーなら空。
+
+    uvicorn はアプリに Server を渡さないため、タスクが実行中のコルーチンをたどって探す。
+    シグナルハンドラからは、スレッドで動かすプログラムや、ハンドラを自分の関数で包む
+    プログラムの Server が見つからない。組み込んだプログラムは、同じループで Server を
+    2 つ動かすことも、止めた後に次を動かすこともあるため、配信を始めるたびに全部を探す。
+    """
+    try:
+        tasks = asyncio.all_tasks()
+    except RuntimeError:  # asyncio でないループ(hypercorn の trio)
+        return []
+    servers = []
+    for task in tasks:
+        coro = task.get_coro()
+        while frame := getattr(coro, "cr_frame", None):
+            owner = frame.f_locals.get("self")
+            if isinstance(owner, Server):
+                servers.append(owner)
+                break
+            coro = coro.cr_await
+    return servers
+
+
+def _stopping(servers: Sequence[Server]) -> bool:
+    """uvicorn が停止の処理を始めたか(接続を受けるのをやめたか)。
 
     uvicorn は配信中の応答が終わるのを待ってから止まる。SSE を自分で終えないと、停止が
     数秒遅れ、打ち切られた応答が ERROR としてログに残る。ASGI の停止の合図
-    (lifespan.shutdown)は接続がすべて閉じた後に届くため、uvicorn が登録した
-    シグナルハンドラの持ち主(Server)を見る。
+    (lifespan.shutdown)は接続がすべて閉じた後に届くため、使えない。``should_exit`` は、
+    リクエスト数の上限(``limit_max_requests``)で止まるときには立たない。
+
+    同じループに Server が 2 つあるときは、どちらかが止まり始めたら真にする。動き続ける
+    Server の画面はすぐにつなぎ直すので、接続を受けた Server の見分けまではしない。
     """
-    server = getattr(signal.getsignal(signal.SIGTERM), "__self__", None)
-    return getattr(server, "should_exit", False)
+    return any(not s.is_serving() for server in servers for s in server.servers)
 
 
 async def _sse_event_stream(
@@ -419,18 +459,19 @@ async def _sse_event_stream(
     """
     last_key: tuple | None = None
     started = revision() if revision is not None else None
+    servers = _uvicorn_servers()
     while True:
-        if _server_stopping() or await is_disconnected():
+        if _stopping(servers) or await is_disconnected():
             break
         if revision is not None and revision() != started:
             yield {"event": "reload", "data": "settings changed"}
             break
-        frame = await _next_frame(service, engine, view_name, last_key)
+        frame = await _next_frame(service, engine, view_name, last_key, servers)
         if frame is not None:
             last_key, data = frame
             yield {"event": "message", "data": data}
         rest = interval
-        while rest >= 0 and not _server_stopping():
+        while rest >= 0 and not _stopping(servers):
             await anyio.sleep(min(rest, _STOP_POLL))
             rest -= _STOP_POLL
 

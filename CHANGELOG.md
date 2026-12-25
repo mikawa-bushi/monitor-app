@@ -5,9 +5,10 @@
 ### Changed
 - 同梱の Chart.js を 4.5.1 から 4.6.3 に、API ドキュメント(`/docs`)が読み込む Swagger UI を 5.33.1 から 5.36.0 に更新した。`/redoc` の ReDoc は 2.5.4 のまま(3.x は利用状況の送信が既定で有効なため)
 - fastapi は 0.165.2 以上を使う(それに合わせて、pydantic は 2.9 以上、starlette は 1.6.0 以上)。2.7.0 で opentelemetry-api を 1.46 より前に限っていた指定は外した(fastapi 0.165.2 以上は、`500` の原因だった opentelemetry-api 1.46.0 とも動く)。同じ環境で OpenTelemetry のトレースを自分で設定しているときは、`pip install -U opentelemetry-api` で 1.45.2 以上にする(それより前の版には、細工したヘッダで応答が止まる脆弱性がある。monitor-app の更新だけでは上がらないことがある。トレースを設定していなければ影響はない)
-- リアルタイム更新(SSE)の配信を、sse-starlette から FastAPI に含まれる機能に替えた(入るパッケージが 1 つ減る)。画面の動き、イベントの名前と中身、15 秒ごとの接続の維持、サーバーを止めたときの終わり方は変わらない。`GET /api/views/{view}/stream` を自分で読むプログラムには、行末が CRLF から LF に変わり、`: ping` の行に時刻が付かなくなる(どちらも SSE の仕様どおりで、ブラウザの `EventSource` では差が出ない)。OpenAPI には、この応答の種類を実際どおり `text/event-stream` と書くようにした(これまでは `application/json`)
+- リアルタイム更新(SSE)の配信を、sse-starlette から FastAPI に含まれる機能に替えた(入るパッケージが 1 つ減る)。画面の動き、イベントの名前と中身、15 秒ごとの接続の維持、サーバーを止めたときの終わり方は変わらない。`GET /api/views/{view}/stream` を自分で読むプログラムには、行末が CRLF から LF に変わり、`: ping` の行に時刻が付かなくなる(どちらも SSE の仕様どおりで、ブラウザの `EventSource` では差が出ない)。配信の途中でクエリが失敗したときは、接続を途中で切らずに正常に閉じる(ログに ERROR が残るのは同じ)。OpenAPI には、この応答の種類を実際どおり `text/event-stream` と書くようにした(これまでは `application/json`)
 
 ### Fixed
+- リアルタイム更新の画面が開いていても、サーバーが止まるようにした。次の 2 つの止め方では、画面を閉じるまで止まらなかった。`create_app()` のアプリを別のスレッドの uvicorn で動かし、`server.should_exit = True` で止めたとき。uvicorn を `--limit-max-requests` を付けて起動し、リクエスト数の上限に達したとき
 - `monitor-app migrate --dry-run` は、接続先のデータベースにつながらないとき、`migrate` と同じく「データベースエラー: …」と接続先を確かめる案内を出して終了コード 1 で終わる(これまでは `check` 向けの「表定義を読めないため、config.py との照合を省きました」を案内なしで出していた)
 
 ## [2.7.0] - 2026-12-04

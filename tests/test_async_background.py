@@ -10,13 +10,21 @@ pytest-asyncio は導入していないため、ループ系は ``asyncio.run`` 
 from __future__ import annotations
 
 import asyncio
+import http.client
 import signal
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 
+import pytest
 import uvicorn
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from monitor_app import AlertRule, MonitorConfig, TableDef, ViewDef
+from monitor_app.api.deps import get_view_service
+from monitor_app.api.routers import views as views_router
 from monitor_app.api.routers.views import _sse_event_stream
 from monitor_app.db.engine import Database
 from monitor_app.db.registry import TableRegistry
@@ -200,10 +208,11 @@ def test_evaluate_rule_skips_none_and_nonnumeric():
 # ===========================================================================
 # views: SSE ストリーム + batch
 # ===========================================================================
-def _view_app():
+def _view_app(**options):
     config = MonitorConfig(
         tables={"t": TableDef(columns=["id", "v"], primary_key="id")},
         views={"v1": ViewDef(query="SELECT 1 AS id, 2 AS v", title="v1")},
+        **options,
     )
     return create_app(config, AppSettings(database_url="sqlite:///:memory:"))
 
@@ -232,25 +241,93 @@ def test_sse_event_stream_yields_then_stops():
     assert '"alerts"' in events[0]["data"]
 
 
-def test_sse_event_stream_ends_when_uvicorn_starts_to_stop():
-    """停止が始まったら、次の確認(ここでは 60 秒後)を待たずに配信を終える。"""
-    app = _view_app()
-    server = uvicorn.Server(uvicorn.Config(app))
+@pytest.fixture
+def loop():
+    """monitor-app を組み込んだプログラムのイベントループ。別のスレッドで動かす。"""
+    loop = asyncio.new_event_loop()
+    thread = threading.Thread(target=loop.run_forever, daemon=True)
+    thread.start()
+    yield loop
+    loop.call_soon_threadsafe(loop.stop)
+    thread.join(10)
+    loop.close()
 
-    async def is_disconnected():
-        return False
 
-    async def drive():
-        async for _ in _sse_event_stream(
-            app.state.view_service, app.state.alert_engine, "v1", 60.0, is_disconnected
-        ):
-            server.should_exit = True
-
-    previous = signal.signal(signal.SIGTERM, server.handle_exit)  # uvicorn と同じ登録
+@contextmanager
+def _embedded_server(app, loop):
+    server = uvicorn.Server(uvicorn.Config(app, port=0, log_level="warning"))
+    stopped = asyncio.run_coroutine_threadsafe(server.serve(), loop)
+    assert _wait_until(lambda: server.started, 10)
     try:
-        asyncio.run(asyncio.wait_for(drive(), timeout=10))
+        yield server, server.servers[0].sockets[0].getsockname()[1]
     finally:
-        signal.signal(signal.SIGTERM, previous)
+        server.should_exit = True
+        stopped.result(10)  # 止まらなければ TimeoutError
+
+
+def _open_stream(port):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    conn.request("GET", "/api/views/v1/stream")
+    return conn.getresponse()
+
+
+@pytest.mark.parametrize("stop", ["should_exit", "handle_exit"])
+def test_streams_end_when_an_embedding_program_stops_the_server(stop, loop):
+    """停止が始まったら、次の確認(ここでは 60 秒後)を待たずに配信を終える。"""
+    app = _view_app(refresh_interval_ms=60_000)
+    with _embedded_server(app, loop) as (server, port):
+        response = _open_stream(port)
+        assert response.readline() == b"event: message\n"
+        if stop == "should_exit":
+            server.should_exit = True
+        else:
+            server.handle_exit(signal.SIGTERM, None)
+        response.read()  # 途中で切れた応答なら IncompleteRead、終わらなければ時間切れ
+
+
+def test_streams_work_on_a_server_started_after_another_one_stopped(loop):
+    for _ in range(2):
+        with _embedded_server(_view_app(), loop) as (_server, port):
+            assert _open_stream(port).readline() == b"event: message\n"
+
+
+def test_streams_end_with_their_server_when_the_loop_runs_others_too(loop):
+    app = _view_app(refresh_interval_ms=60_000)
+    a, b, c, d = (_embedded_server(FastAPI(), loop) for _ in range(4))
+    with a, b, _embedded_server(app, loop) as (server, port), c, d:
+        response = _open_stream(port)
+        assert response.readline() == b"event: message\n"
+        server.should_exit = True
+        response.read()
+
+
+def test_a_stream_waiting_for_its_turn_starts_no_query_once_the_server_stops(
+    monkeypatch, loop
+):
+    app = _view_app()
+    requests, started, release = [], [], threading.Event()
+
+    class SlowService:
+        def __init__(self):
+            requests.append(self)
+
+        def get_snapshot(self, name):
+            started.append(name)
+            release.wait(10)
+            return app.state.view_service.get_snapshot(name)
+
+    monkeypatch.setattr(views_router, "SSE_THREADS", 1)
+    app.dependency_overrides[get_view_service] = SlowService
+    with ThreadPoolExecutor(2) as pool, _embedded_server(app, loop) as (server, port):
+        streams = [pool.submit(lambda: _open_stream(port).read()) for _ in range(2)]
+        assert _wait_until(lambda: started and len(requests) == 2, 10)
+        time.sleep(0.3)  # もう 1 本が、枠が空くのを待ち始めるまで
+        server.should_exit = True
+        assert _wait_until(lambda: not server.servers[0].is_serving(), 10)
+        release.set()
+        for stream in streams:
+            stream.result()
+    assert started == ["v1"]
 
 
 def test_batch_skips_empty_names():
