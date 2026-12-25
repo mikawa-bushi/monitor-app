@@ -166,8 +166,10 @@ table.kiosk-table tbody td {
   padding-top: 1.2vmin;
 }
 .kiosk-dots .view-pill {
+  position: relative;
+  min-width: 36px;
   font-size: max(11px, 1.7vmin);
-  padding: 0.6vmin 1.2vw;
+  padding: max(4px, 0.6vmin) 1.2vw;
   border: none;
   border-radius: 999px;
   background: var(--surface);
@@ -176,6 +178,8 @@ table.kiosk-table tbody td {
   cursor: pointer;
   white-space: nowrap;
 }
+/* 上下のすき間も押せるようにする。画面の下の余白(1.5vmin)からは、はみ出さない */
+.kiosk-dots .view-pill::before { content: ""; position: absolute; inset: max(-8px, -1.5vmin) 0; }
 .kiosk-dots .view-pill:hover { color: var(--text); }
 .kiosk-dots .view-pill.active {
   background: var(--text);

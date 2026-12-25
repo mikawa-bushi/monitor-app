@@ -218,6 +218,7 @@ textarea:focus {
 }
 
 .sidebar-brand a {
+  padding: 8px 0;
   font-weight: 650;
   font-size: 15px;
   color: var(--text);
@@ -244,7 +245,7 @@ textarea:focus {
   align-items: center;
   gap: 9px;
   margin: 1px 0;
-  padding: 7px 10px;
+  padding: 8px 10px;
   border-radius: var(--radius);
   color: var(--text);
   text-decoration: none;
@@ -284,11 +285,16 @@ textarea:focus {
 .hamburger-btn {
   display: none;
   flex-direction: column;
+  align-items: center;
+  justify-content: center;
   gap: 4px;
+  width: 40px;
+  height: 40px;
+  margin-left: -9px; /* 線の左端を、下の中身とそろえる */
+  padding: 0;
   background: none;
   border: none;
   cursor: pointer;
-  padding: 4px;
 }
 
 .hamburger-btn span {
@@ -373,8 +379,8 @@ textarea:focus {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 34px;
-  height: 34px;
+  width: 40px;
+  height: 40px;
   padding: 0;
   background: none;
   border: none;
@@ -402,6 +408,8 @@ textarea:focus {
 }
 
 .page-narrow { max-width: calc(960px + 2 * var(--page-gutter)); }
+.page-narrow,
+.page-head { word-break: auto-phrase; } /* 日本語の文を、言葉の途中で折り返さない(対応するブラウザで) */
 
 .page-head {
   display: flex;
@@ -464,6 +472,18 @@ textarea:focus {
 .back-link:hover,
 .notify-enable-btn:hover,
 .settings-btn:hover:not(:disabled) { background-image: var(--hover-layer); }
+
+/* 文字だけのリンクは低いので、文字の外側 8px まで押せるようにする */
+a.alert-source,
+.dash-card-title a,
+.dash-card-all { position: relative; }
+a.alert-source::before,
+.dash-card-title a::before,
+.dash-card-all::before {
+  content: "";
+  position: absolute;
+  inset: -8px;
+}
 
 /* --- 6. カード ----------------------------------------------------------- */
 .card,
@@ -688,8 +708,8 @@ a.alert-source::after { content: " →"; }
 .chart-message.failed,
 .empty.failed { font-weight: 600; color: var(--warning-text); }
 
-/* 凡例。最初のボタンの余白の分だけ左へずらし、見本をグラフの左端にそろえる */
-.chart-legend { display: flex; flex-wrap: wrap; margin: -4px 0 0 -0.5em; }
+/* 凡例。ボタンの余白を、まわりのすき間に重ねる。左は、見本がグラフの左端にそろう */
+.chart-legend { display: flex; flex-wrap: wrap; margin: -4px 0 -4px -0.5em; }
 .chart-legend:empty { display: none; }
 .chart-key {
   display: inline-flex;
@@ -702,7 +722,7 @@ a.alert-source::after { content: " →"; }
   border: none;
   border-radius: 6px;
 }
-button.chart-key { cursor: pointer; }
+button.chart-key { min-height: 36px; cursor: pointer; }
 button.chart-key:hover { background: var(--hover); }
 .chart-key[aria-pressed="false"] { color: var(--muted); text-decoration: line-through; }
 .chart-key[aria-pressed="false"] .chart-mark { opacity: 0.35; }
@@ -807,7 +827,7 @@ a.kpi-card:hover { background-image: var(--hover-layer); }
   padding: 8px 12px;
   font-size: 15px;
 }
-.form-row input[type="checkbox"] { width: 1.4rem; height: 1.4rem; }
+.form-grid input[type="checkbox"] { width: 36px; height: 36px; }
 .btn-submit {
   width: 100%;
   min-height: 48px;
@@ -838,8 +858,8 @@ details.table-collapse > summary {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 8px;
-  padding: 4px 0;
+  margin-bottom: 4px;
+  padding: 8px 0;
   color: var(--text);
   font-size: 13.5px;
   font-weight: 500;
