@@ -50,10 +50,9 @@ body.kiosk .kpi-grid {
   margin-bottom: 1.5vmin;
   font-size: max(12px, 1.8vmin);
 }
-body.kiosk .kpi-card { padding: 0.7em 1em; }
+body.kiosk .kpi-card { --unit-size: 0.45em; padding: 0.7em 1em; }
 body.kiosk .kpi-title { font-size: 1em; }
 body.kiosk .kpi-value { margin-top: 0; font-size: 2.2em; line-height: 1.2; }
-body.kiosk .kpi-unit { font-size: 0.45em; }
 body.kiosk .kpi-foot { padding-top: 0.2em; font-size: 1em; }
 
 /* --- チャート表示(ビューごとのカードを切り替え) --- */

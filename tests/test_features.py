@@ -179,6 +179,41 @@ class TestKpiChart:
         [kpi] = client.get("/api/kpis").json()["kpis"]
         assert (kpi["higher_is_better"], kpi["status"]) == (higher, status)
 
+    @pytest.mark.parametrize(
+        ("fmt", "target", "higher", "value", "written"),
+        [
+            # "75" と丸めると、目標 75 との関係が逆に見える
+            ("{:.0f}", 75, True, "74.6", ("74.6", "75", "bad")),
+            ("{:.0f}", 75, True, "74.996", ("74.996", "75", "bad")),
+            ("{:.0f}", 75, False, "75.4", ("75.4", "75", "bad")),
+            ("約 {:.0%}", 0.75, True, "0.746", ("約 74.6%", "約 75%", "bad")),
+            # 丸めても、届いたかどうかは変わらない
+            ("{:.0f}", 75, True, "75.3", ("75", "75", "good")),
+            ("{:,.0f}", 1500000, False, "1234567", ("1,234,567", "1,500,000", "good")),
+            # 目標の方が、書式より細かい
+            ("{:.0f}", 98.5, True, "98.5", ("98.5", "98.5", "good")),
+            # 計算の誤差だけの違い
+            ("{:.0f}", 75, True, "74.99999999999999", ("75", "75", "good")),
+            # 桁数の無い書式と、目標の無い KPI
+            ("{}", 75, True, "74.6", ("74.6", "75.0", "bad")),
+            ("{:.0f}", None, True, "74.6", ("75", None, "neutral")),
+        ],
+    )
+    def test_number_and_target_are_written_to_match_the_status(
+        self, fmt, target, higher, value, written
+    ):
+        card = KpiCard(
+            title="保管率",
+            query=f"SELECT {value}",
+            target=target,
+            higher_is_better=higher,
+            format=fmt,
+        )
+        config = MonitorConfig(kpis={"usage": card})
+        client = TestClient(create_app(config, AppSettings(database_url="sqlite://")))
+        [kpi] = client.get("/api/kpis").json()["kpis"]
+        assert (kpi["display"], kpi["target_display"], kpi["status"]) == written
+
     def test_chart_embedded_in_page(self, fclient):
         html = fclient.get("/table/products_view").text
         assert 'id="chart"' in html and "chart-config" in html

@@ -34,10 +34,23 @@
     return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   }
 
-  // 軸の日付と日時を短くする: "2026-12-19" は "12/19"、"2026-12-19 08:00:00" は "08:00"
-  function shortenLabel(value) {
-    const m = /^\d{4}-(\d\d)-(\d\d)(?:$|[ T](\d\d:\d\d))/.exec(value);
-    return m ? m[3] || m[1] + "/" + m[2] : value;
+  // 軸の日付と日時("2026-12-19"、"2026-12-19 08:00:00")を、見分けられる範囲で短くする。年は、違う
+  // 年があるときだけ書く。時刻があれば時刻だけにし、24 時間より長ければ日付も書く
+  function shorten(labels) {
+    const dates = labels.map((label) => /^(\d{4})-(\d\d)-(\d\d)(?:$|[ T](\d\d:\d\d))/.exec(label));
+    const known = dates.filter(Boolean);
+    const times = known
+      .map(([, y, m, d, time]) => Date.parse(y + "-" + m + "-" + d + "T" + (time || "00:00") + "Z"))
+      .sort((a, b) => a - b);
+    const withYear = known.some((date) => date[1] !== known[0][1]);
+    const withTime = known.some((date) => (date[4] || "00:00") !== "00:00");
+    const withDate = !withTime || times[times.length - 1] - times[0] > 24 * 60 * 60 * 1000;
+    return labels.map((label, i) => {
+      if (!dates[i]) return label;
+      const [, year, month, day, time] = dates[i];
+      const date = (withYear ? year + "/" : "") + month + "/" + day;
+      return [withDate && date, withTime && (time || "00:00")].filter(Boolean).join(" ");
+    });
   }
 
   function create(parent, cfg, opts) {
@@ -74,6 +87,7 @@
 
     let chart = null; // Chart.js のグラフ。最初のデータが届いたときに作る
     let payload = null; // 描いているデータ
+    let ticks = []; // 横軸の文字
 
     // 列の見出し(無ければ列名)
     function heading(column) {
@@ -174,9 +188,7 @@
                 maxTicksLimit: compact && !isBar ? 6 : 12, // 棒の名前は、入るだけ出す
                 maxRotation: 0,
                 autoSkipPadding: 12,
-                callback: function (value) {
-                  return shortenLabel(this.getLabelForValue(value));
-                },
+                callback: (i) => ticks[i],
               },
             },
             y: {
@@ -199,8 +211,10 @@
 
     function draw() {
       const radius = font().size / 4;
+      const labels = payload.data.map((row) => row[cfg.x]);
+      ticks = shorten(labels);
       chart.data = {
-        labels: payload.data.map((row) => row[cfg.x]),
+        labels: labels,
         datasets: series.map((line) => {
           const color = cssColor(line.color);
           const values = payload.data.map((row) => row[line.column]);

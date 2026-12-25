@@ -12,6 +12,7 @@ const KPI = {
   display: "5",
   unit: "",
   target: null,
+  target_display: null,
   higher_is_better: true,
   status: "neutral",
   failed: false,
@@ -51,18 +52,24 @@ const lines = (card) => card.children.map((line) => line.textContent);
 const icons = (card) => card.querySelectorAll("use").map((use) => use.getAttribute("href"));
 
 test("目標に届いたかを、絵と言葉と目標の値で示す", async () => {
-  const met = await draw({ target: 75, unit: "%", status: "good" });
-  assert.deepEqual(lines(met), ["在庫", "5%", "達成 目標 75%以上"]);
+  const met = await draw({ target: 75, target_display: "75.0", unit: "%", status: "good" });
+  assert.deepEqual(lines(met), ["在庫", "5%", "達成 目標 75.0%以上"]);
   assert.deepEqual(icons(met), ["#i-check"]);
 
-  const missed = await draw({ target: 0, unit: "品目", higher_is_better: false, status: "bad" });
+  const missed = await draw({
+    target: 0,
+    target_display: "0",
+    unit: "品目",
+    higher_is_better: false,
+    status: "bad",
+  });
   assert.deepEqual(lines(missed), ["在庫", "5品目", "未達 目標 0 品目以下"]);
   assert.deepEqual(icons(missed), ["#i-cross"]);
 });
 
 test("単位の無い目標は、数字だけで書く", async () => {
-  const card = await draw({ target: 2.5, status: "good" });
-  assert.equal(lines(card)[2], "達成 目標 2.5以上");
+  const card = await draw({ target: 1500, target_display: "1,500", status: "good" });
+  assert.equal(lines(card)[2], "達成 目標 1,500以上");
 });
 
 test("目標が無ければ、達成も未達も書かない", async () => {

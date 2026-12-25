@@ -611,6 +611,67 @@ def test_kpi_cards_say_in_words_whether_the_target_is_met(server, tab, page):
         _reset_settings(server)
 
 
+@pytest.mark.parametrize(
+    ("page", "width", "height"),
+    [
+        ("/", 1440, 900),
+        ("/", 1024, 768),
+        ("/", 768, 1024),
+        ("/", 390, 844),
+        ("/?edit=1", 390, 844),
+        ("/kiosk", 1920, 1080),
+        ("/kiosk", 1080, 1920),
+    ],
+)
+def test_long_numbers_stay_on_one_line_inside_their_cards(
+    board, tab, page, width, height
+):
+    """途中で折り返すと、桁の少ない数に見える。"""
+    numbers = [
+        ("1,234", "円"),
+        ("12,345,678", "円"),
+        ("-123,456,789,012", "円"),
+        ("1,234,567", "個(先月との差)"),
+        ("987,654", ""),
+    ]
+    kpis = {
+        f"n{i}": {
+            "title": "売上",
+            "query": f"SELECT {number.replace(',', '')}",
+            "unit": unit,
+            "format": "{:,.0f}",
+        }
+        for i, (number, unit) in enumerate(numbers)
+    }
+    _save(board, kpis=dict.fromkeys(("shipped", "received", "short")) | kpis)
+    _screen(tab, width, height, mobile=width < 600)
+    if "edit" in page:
+        _login_as_admin(tab, board, page)
+    else:
+        tab.goto(_url(board, page))
+    tab.wait_for(f"document.querySelectorAll('.kpi-value').length === {len(numbers)}")
+    # [文字, 数字も単位も 1 行でカードに収まるか, 単位が数字の横にあるか, 数字の大きさ(比)]
+    seen = tab.eval("""[...document.querySelectorAll(".kpi-value")].map((value) => {
+        const edge = value.getBoundingClientRect().right;
+        const boxes = [...value.children].map((part) => [...part.getClientRects()]);
+        const size = (el) => parseFloat(getComputedStyle(el).fontSize);
+        return [value.textContent,
+                boxes.every((lines) => lines.length === 1 && lines[0].right <= edge),
+                boxes.length === 1 || boxes[1][0].left >= boxes[0][0].right,
+                size(value.firstChild) / size(value)]; })""")
+    assert [card[:2] for card in seen] == [[n + unit, True] for n, unit in numbers]
+    assert all(card[2] for card in seen if "先月との差" not in card[0])
+    sizes = [card[3] for card in seen]
+    assert sizes[0] == 1  # 収まる数字は、小さくしない
+    assert min(sizes) * (30 if page != "/kiosk" else 40) > 11
+    assert tab.eval("document.documentElement.scrollWidth") <= width
+    # 見積もりより幅の広い書体でも、数字の途中では折り返さない
+    lines = """[...document.querySelectorAll(".kpi-value")].map((value) =>
+        value.firstChild.getClientRects().length)"""
+    tab.eval("document.body.style.letterSpacing = '0.2em'; 1")
+    assert tab.eval(lines) == [1] * len(numbers)
+
+
 def test_kiosk_rotates_through_the_views(server, tab):
     tab.goto(_url(server, "/kiosk"))
     seen = []
