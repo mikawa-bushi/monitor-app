@@ -611,6 +611,15 @@ class DashboardConfig(_ConfigModel):
     kpis: list[DashboardKpi] = Field(default_factory=list)
 
 
+def _check_page_name(where: str, name: str) -> None:
+    """ページの URL に入る名前か。入らないと、その名前へのリンクがあるページをどれも開けない。"""
+    if not name or "/" in name:
+        raise ValueError(
+            f"{where}: 名前は 1 文字以上で、/ を含まないようにしてください"
+            "(ページの URL に使うため)。画面に出す名前は title に書けます"
+        )
+
+
 class MonitorConfig(_ConfigModel):
     """アプリ全体の宣言的設定。"""
 
@@ -631,7 +640,11 @@ class MonitorConfig(_ConfigModel):
 
     @model_validator(mode="after")
     def _validate_relations(self) -> MonitorConfig:
+        for vname in self.views:
+            _check_page_name(f"views['{vname}']", vname)
         for tname, tdef in self.tables.items():
+            if tdef.form:
+                _check_page_name(f"tables['{tname}']", tname)
             for col, ref in tdef.foreign_keys.items():
                 if col not in tdef.column_names:
                     raise ValueError(

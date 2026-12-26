@@ -34,17 +34,21 @@
     return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   }
 
-  // 軸の日付と日時("2026-12-19"、"2026-12-19 08:00:00")を、見分けられる範囲で短くする。年は、違う
-  // 年があるときだけ書く。時刻があれば時刻だけにし、24 時間より長ければ日付も書く
+  // 軸の日付と日時("2026-12-19"、"2026-12-19 08:00:00")を、見分けられる範囲で短くする。年は、今年で
+  // ないものがあるときだけ書く。時刻があれば時刻だけにし、24 時間より長いか、今日のものが無ければ
+  // 日付も書く
   function shorten(labels) {
     const dates = labels.map((label) => /^(\d{4})-(\d\d)-(\d\d)(?:$|[ T](\d\d:\d\d))/.exec(label));
     const known = dates.filter(Boolean);
     const times = known
       .map(([, y, m, d, time]) => Date.parse(y + "-" + m + "-" + d + "T" + (time || "00:00") + "Z"))
       .sort((a, b) => a - b);
-    const withYear = known.some((date) => date[1] !== known[0][1]);
+    const now = new Date();
+    const isToday = ([, y, m, d]) => new Date(y, m - 1, d).toDateString() === now.toDateString();
+    const withYear = known.some(([, y]) => Number(y) !== now.getFullYear());
     const withTime = known.some((date) => (date[4] || "00:00") !== "00:00");
-    const withDate = !withTime || times[times.length - 1] - times[0] > 24 * 60 * 60 * 1000;
+    const isLong = times[times.length - 1] - times[0] > 24 * 60 * 60 * 1000;
+    const withDate = !withTime || isLong || !known.some(isToday);
     return labels.map((label, i) => {
       if (!dates[i]) return label;
       const [, year, month, day, time] = dates[i];
@@ -88,6 +92,7 @@
     let chart = null; // Chart.js のグラフ。最初のデータが届いたときに作る
     let payload = null; // 描いているデータ
     let ticks = []; // 横軸の文字
+    let drawnOn = ""; // 描いた日
 
     // 列の見出し(無ければ列名)
     function heading(column) {
@@ -213,6 +218,7 @@
       const radius = font().size / 4;
       const labels = payload.data.map((row) => row[cfg.x]);
       ticks = shorten(labels);
+      drawnOn = new Date().toDateString();
       chart.data = {
         labels: labels,
         datasets: series.map((line) => {
@@ -263,6 +269,10 @@
     document.addEventListener("monitor:themechange", () => {
       if (chart) draw();
     });
+    // 横軸の文字は、今日かどうかで変わる。日付が変わったら、同じデータでも描き直す
+    setInterval(() => {
+      if (chart && drawnOn !== new Date().toDateString()) draw();
+    }, 60000);
     say("読み込み中");
     return { update: update, fail: fail };
   }

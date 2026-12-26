@@ -51,12 +51,15 @@
   // 間に、時刻だけが進まないように)。class と data-updated は MonitorCore.poll が付ける
   function watchUpdates(areas) {
     function show() {
+      var stale = areas.some((area) => area.classList.contains("stale"));
       var oldest = Math.min(...areas.map((area) => Number(area.dataset.updated || 0)));
       var last = "";
       if (oldest > 0) {
-        last = "最終更新 " + new Date(oldest).toLocaleTimeString("ja-JP", { hour12: false });
+        var time = new Date(oldest);
+        // 取れない間は日付も書く(時刻だけでは、昨日から止まっていても、今日の時刻に見える)
+        var day = stale ? time.toLocaleDateString("ja-JP", { month: "numeric", day: "numeric" }) + " " : "";
+        last = "最終更新 " + day + time.toLocaleTimeString("ja-JP", { hour12: false });
       }
-      var stale = areas.some((area) => area.classList.contains("stale"));
       if (!stale) statusBar.textContent = last || "読み込み中";
       else if (last) statusBar.textContent = "データを更新できません(" + last + ")";
       else statusBar.textContent = "データを取得できません";

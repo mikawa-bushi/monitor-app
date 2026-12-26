@@ -27,6 +27,7 @@ import sys
 import threading
 import time
 from collections.abc import Iterator
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -1273,6 +1274,8 @@ def test_alert_rows_take_two_lines_on_a_narrow_screen(server, tab, page, width, 
 # ---------------------------------------------------------------------------
 #: デモに無い状態(下限・1 行だけ・日付の軸・壊れた SQL・0 行・長い表)を 1 つずつ持つ設定
 CHART_CONFIG = """
+from datetime import date
+
 from monitor_app import ChartDef, MonitorConfig, TableDef, ViewDef
 
 
@@ -1281,7 +1284,7 @@ def rows(*values):
 
 
 usage = rows(*zip("ABCDEFGH", [70, 98, 60, 80, 75, 85, 66, 72]))
-days = rows(("2026-12-19", 90), ("2026-12-20", 90), ("2026-12-21", 50))
+days = rows(*((f"{date.today().year}-12-{day}", a) for day, a in ((19, 90), (20, 90), (21, 50))))
 bar = ChartDef(type="bar", x="x", y="a", ucl=90)
 config = MonitorConfig(
     tables={"t": TableDef(columns={"id": "int"}, primary_key="id")},
@@ -1506,6 +1509,8 @@ def test_dashboard_tells_the_time_of_its_oldest_data(charts, tab):
             ? Promise.reject(new Error("offline")) : window.__real(url, init); 1""")
     tab.wait_for(f'{status}.startsWith("データを更新できません(最終更新")')
     told = tab.eval(status)
+    today = tab.eval("(new Date().getMonth() + 1) + '/' + new Date().getDate()")
+    assert told.startswith(f"データを更新できません(最終更新 {today} ")
     tab.cdp.pump(2.5)  # この間も、アラートは取れている
     assert tab.eval(status) == told
     tab.eval("window.fetch = window.__real; 1")
@@ -1587,6 +1592,20 @@ def _open_wall(tab: Tab, port: int, width: int, height: int) -> None:
         {"width": width, "height": height, "deviceScaleFactor": 1, "mobile": False},
     )
     _open_chart(tab, port, "/kiosk")
+
+
+def test_expired_login_leads_to_the_login_page_and_back_to_the_wall(tmp_path, tab):
+    (tmp_path / "config.py").write_text(CHART_CONFIG, encoding="utf-8")
+    env = helpers.child_env(
+        MONITOR_ROOT_PATH=ROOT, MONITOR_API_KEY=ADMIN_KEY, MONITOR_PROTECT_READS="true"
+    )
+    with _running(tmp_path, env) as port:
+        _login_as_admin(tab, port, "/kiosk")
+        tab.eval("performance.now = () => 60001; 1")  # 開いてから 1 分たった
+        tab.send("Network.clearBrowserCookies")
+        tab.wait_for(f'location.pathname === "{ROOT}/login"')
+        tab.wait_for("document.readyState === 'complete'")
+        _send_admin_key(tab, "/kiosk")
 
 
 def test_wall_chart_text_grows_with_the_screen(charts, tab):
@@ -1901,7 +1920,7 @@ def test_tooltip_has_the_full_date_and_only_the_values(charts, tab):
     title, lines = tab.eval(
         f"[{CHART}.tooltip.title, {CHART}.tooltip.body.map((item) => item.lines)]"
     )
-    assert title == ["2026-12-20"]
+    assert title == [f"{date.today().year}-12-20"]
     assert lines == [["a: 90"]]
 
 
@@ -2809,6 +2828,29 @@ def test_someone_elses_layout_is_not_overwritten(board, tab, noticed):
     _click(tab, "読み込み直す(今の変更は捨てる)")
     tab.wait_for(f"{ORDER_JS}('#edit-cards')[0] === '在庫一覧'")
     assert _status(tab) == "変更はありません"
+
+
+def test_untouched_editor_moves_on_to_someone_elses_layout(board, tab):
+    """まだ何も変えていなければ、失うものは無いので、聞かずに新しい並びにする。"""
+    _open_editor(tab, board)
+    _save(board, dashboard={"columns": 2, "cards": [{"view": "stock"}]})
+    tab.wait_for(f"{ORDER_JS}('#edit-cards')[0] === '在庫一覧'")
+    assert _status(tab) == "変更はありません"
+
+
+def test_warning_goes_away_when_someone_undoes_their_layout(board, tab):
+    before = _dashboard(board)
+    _open_editor(tab, board)
+    _click(tab, "前へ", "棚列別の保管率")
+    mine = _order(tab)
+    text = 'document.getElementById("edit-status").innerText'
+    _save(board, dashboard={"columns": 1})
+    tab.wait_for(f'{text}.includes("今の変更は保存できません")')
+    _save(board, dashboard=before)
+    tab.wait_for(f'{text} === "保存していない変更があります"')
+    _click(tab, "保存")
+    _wait_for_board(tab)
+    assert _texts(tab, ".dash-card-title") == mine
 
 
 @pytest.mark.parametrize("more", [False, True], ids=["same", "changed-further"])

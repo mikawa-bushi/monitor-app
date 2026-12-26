@@ -75,7 +75,9 @@ class KpiService:
             with fetch_gate(self.db):
                 row = result.first()
             if row is not None and row[0] is not None:
-                value = float(row[0])
+                number = float(row[0])
+                # NaN と無限大は JSON で送れない。ビューのセルと同じく、値が無いことにする
+                value = number if math.isfinite(number) else None
         except (SQLAlchemyError, TypeError, ValueError):
             failed = True
             logger.exception("KPI '%s' の評価に失敗しました", key)

@@ -756,16 +756,17 @@ def test_new_view_names_must_be_safe_for_urls(name):
     assert "invalid-name" in {i["code"] for i in payload.json()["issues"]}
 
 
-def test_config_py_queries_are_trusted_even_if_the_screen_would_refuse_them():
-    # config.py に書いた SQL(サーバーの管理者が書いたもの)は画面の制限の対象外
+def test_config_py_is_trusted_even_if_the_screen_would_refuse_the_same():
+    # config.py に書いた名前と SQL(サーバーの管理者が書いたもの)は画面の制限の対象外
     config = _config(
-        views={"odd": ViewDef(query="SELECT 'a\\' AS v FROM readings")},  # 'a\'
-        kpis={"k": KpiCard(title="K", query="SELECT 1", format="{0.real:.0f}")},
+        views={"odd?": ViewDef(query="SELECT 'a\\' AS v FROM readings")},  # 'a\'
+        kpis={"k,1": KpiCard(title="K", query="SELECT 1", format="{0.real:.0f}")},
     )
     client = TestClient(_app(config))
     body = _load(client)
     codes = {i["code"] for i in body["issues"]}
-    assert not codes & {"sql-multiple-statements", "kpi-format-fields"}
+    refused = {"sql-multiple-statements", "kpi-format-fields", "invalid-name"}
+    assert not codes & refused
     body["settings"]["app_title"] = "x"
     assert _save(client, body, body["settings"]).status_code == 200
 
@@ -1163,6 +1164,10 @@ def test_admin_session_cookie_cannot_be_replayed_after_logout():
         "/settings?view=//evil.example",
         "/settings?view=a&next=b",
         "/settings?next=/upload",
+        "/table/%2E%2E/x",
+        "/%2F%2Fevil.example",
+        "/%5C%5Cevil",
+        "/x%0D%0ASet-Cookie:a",
     ],
 )
 def test_login_next_only_returns_inside_the_app(target):

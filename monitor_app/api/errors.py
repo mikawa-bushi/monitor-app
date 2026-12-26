@@ -131,6 +131,6 @@ def register_exception_handlers(app: FastAPI) -> None:
         # 未認証の HTML ページアクセスはログインページへ誘導する(#11)。
         # サブパス配信(MONITOR_ROOT_PATH)ではサブパスの内側のログインページへ。
         url = app_root_path(request) + "/login"
-        if exc.next_path:
+        if exc.next_path != "/":
             url += "?next=" + quote(exc.next_path)
         return RedirectResponse(url=url, status_code=303)

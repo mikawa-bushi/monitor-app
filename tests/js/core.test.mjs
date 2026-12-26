@@ -26,6 +26,7 @@ function load({ root = "/monitor", revision = null, fetchImpl, abort = false } =
     setTimeout: clock.setTimeout,
     clearTimeout: clock.clearTimeout,
     Date: { now: clock.now },
+    performance: { now: clock.now },
     Promise,
     Error,
     Object,
@@ -340,8 +341,32 @@ test("checkRevision() does nothing on pages without the revision meta", async ()
     fetchImpl: async () => response("{}", { config: "other" }),
   });
   await core.getJson("/api/views/x");
-  assert.equal(core.checkRevision(response("{}", { config: "x" })), false);
+  core.checkRevision(response("{}", { config: "x" }));
   assert.equal(reloads.length, 0);
+});
+
+test("getJson() reloads the page once when the login has expired, but not a page just opened", async () => {
+  const refused = { revision: "rev1", fetchImpl: async () => response("{}", { status: 401 }) };
+  const { core, clock, reloads } = load(refused);
+  const ask = () => assert.rejects(core.getJson("/api/alerts"));
+  await ask();
+  assert.equal(reloads.length, 0); // 読み直しても変わらないときに、繰り返さない
+  await clock.advance(60001);
+  await ask();
+  await ask();
+  assert.equal(reloads.length, 1);
+});
+
+test("an expired login does not reload a page that is being edited", async () => {
+  const fetchImpl = async () => response("{}", { status: 401, config: "rev1" });
+  for (const revision of ["rev1", null]) {
+    const { core, clock, reloads } = load({ revision, fetchImpl });
+    const changes = [];
+    if (revision) core.holdReload(() => changes.push(1));
+    await clock.advance(60001);
+    await assert.rejects(core.getJson("/api/settings"));
+    assert.deepEqual([reloads, changes], [[], []]);
+  }
 });
 
 test("send() posts JSON and returns the status and body without rejecting on HTTP errors", async () => {
