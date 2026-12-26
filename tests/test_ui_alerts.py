@@ -52,7 +52,7 @@ def test_the_link_leads_through_the_login_to_the_same_view():
     target = f"/settings?view={QUOTED}"
     login = client.get(target)  # ログインの画面へ移る
     assert login.url.path == "/login" and login.url.params["next"] == target
-    assert "管理者の鍵" in login.text and f'value="{target}"' in login.text
+    assert "管理者用のキー" in login.text and f'value="{target}"' in login.text
     wrong = client.post("/api/login", data={"key": "x" * 16, "next": target})
     assert wrong.url.params["next"] == target
     done = client.post("/api/login", data={"key": key, "next": target})

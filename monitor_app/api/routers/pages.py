@@ -373,7 +373,12 @@ def upload_page(
             current_page="upload",
             admin_disabled=_admin_page_problem(request, "/upload"),
             tables=[
-                {"name": name, "columns": tdef.column_names}
+                {
+                    "name": name,
+                    "columns": tdef.column_names,
+                    "key": tdef.primary_key,
+                    "numbered": tdef.numbers_own_keys,
+                }
                 for name, tdef in config.tables.items()
             ],
         ),

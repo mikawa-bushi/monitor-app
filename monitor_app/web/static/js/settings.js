@@ -9,7 +9,7 @@
 //                              アドレスの # の後ろにもなる: /settings#alerts)
 //   #settings-issues         … 点検の結果
 //   #settings-status         … 保存の状態
-//   #btn-check / #btn-save / #btn-discard / #btn-reset
+//   #btn-check / #btn-save / #btn-discard
 //
 // 編集中の内容は画面用の形(model)で持ち、送るときに API の形(settings)へ戻す
 // (ビュー・KPI は名前の付いた辞書、列の見出し・色分けは列名をキーにした辞書)。
@@ -30,7 +30,14 @@
     check: document.getElementById("btn-check"),
     save: document.getElementById("btn-save"),
     discard: document.getElementById("btn-discard"),
-    reset: document.getElementById("btn-reset"),
+    // 変えた設定があるときだけ、その知らせ(#settings-notice)の中に出す
+    reset: h("button", {
+      type: "button",
+      id: "btn-reset",
+      className: "settings-btn settings-btn--danger",
+      text: "変えた設定をすべて消す",
+      onclick: reset,
+    }),
   };
   const panels = {};
   root.querySelectorAll("[data-panel]").forEach(function (panel) {
@@ -434,31 +441,36 @@
   function localIssues(m) {
     const issues = [];
     [
-      ["ビュー", m.views],
-      ["KPI", m.kpis],
+      ["表とグラフ", m.views],
+      ["数字のカード", m.kpis],
     ].forEach(function (pair) {
       const seen = {};
       pair[1].forEach(function (item, i) {
         const name = item.name.trim();
         if (!name) {
-          issues.push({ level: "error", message: pair[0] + "の " + (i + 1) + " 番目に名前がありません" });
+          issues.push({ level: "error", message: "「" + pair[0] + "」の " + (i + 1) + " 番目に名前がありません" });
         } else if (UNSAFE_NAME.test(name)) {
           issues.push({
             level: "error",
-            message: pair[0] + " '" + name + "' の名前に使えない文字があります",
+            message: "「" + pair[0] + "」の名前 " + name + " に、使えない文字があります",
             hint: "' \" / \\ , : # ? % は使えません",
           });
         } else if (seen[name]) {
-          issues.push({ level: "error", message: pair[0] + " '" + name + "' が 2 つあります(名前は重ならないようにします)" });
+          issues.push({ level: "error", message: "「" + pair[0] + "」に、同じ名前 " + name + " が 2 つあります" });
         }
         seen[name] = true;
       });
     });
     m.alerts.forEach(function (rule) {
       if (rule.column && rule.value !== null) return;
-      const view = m.views.find((v) => v.name.trim() === rule.view);
-      issues.push({ level: "error", message: "「" + ((view && view.title) || rule.view) + "」のアラートの、列か値が空です" });
+      issues.push({ level: "error", message: "「" + viewTitle(rule.view) + "」のアラートの、列か値が空です" });
     });
+    if (m.general.refresh_interval_ms === null) {
+      issues.push({ level: "error", message: "「全般」の、更新の間隔が空です" });
+    }
+    if (m.kiosk.enabled && m.kiosk.rotate_seconds === null) {
+      issues.push({ level: "error", message: "大型表示の、切り替えの間隔が空です" });
+    }
     return issues;
   }
 
@@ -466,26 +478,44 @@
     return model.views.map((v) => v.name.trim()).filter(Boolean);
   }
 
+  function viewOf(name) {
+    return model.views.find((v) => v.name.trim() === name);
+  }
+
+  function viewTitle(name) {
+    const view = viewOf(name);
+    return view ? view.title || name : name + "(この画面はありません)";
+  }
+
   // ---------------------------------------------------------------------------
   // 全般
   // ---------------------------------------------------------------------------
   function renderGeneral(panel) {
     const g = model.general;
+    // 設定はミリ秒の整数。画面では秒で見せて、秒で受け取る
+    const interval = {
+      get seconds() {
+        return g.refresh_interval_ms === null ? null : g.refresh_interval_ms / 1000;
+      },
+      set seconds(value) {
+        g.refresh_interval_ms = value === null ? null : Math.round(value * 1000);
+      },
+    };
     panel.appendChild(
       h("div", { className: "card settings-card" }, [
         field("アプリの名前", textInput(g, "app_title"), "ブラウザのタブに表示します"),
         field("画面上部の見出し", textInput(g, "header_text")),
         field("画面下部の文言", textInput(g, "footer_text")),
         field(
-          "更新の間隔(ミリ秒)",
-          numberInput(g, "refresh_interval_ms", { step: 100, min: 250 }),
-          "画面のデータとアラートを確かめる間隔。2000 で 2 秒ごと"
+          "更新の間隔(秒)",
+          numberInput(interval, "seconds", { min: 0.25 }),
+          "データとアラートを、この間隔で確かめます"
         ),
         field(
-          "更新の方式",
+          "画面を更新するとき",
           selectInput(g, "refresh_mode", [
-            ["sse", "変わったときに届ける(SSE。おすすめ)"],
-            ["polling", "一定の間隔で取りに行く(ポーリング)"],
+            ["sse", "データが変わったとき(おすすめ)"],
+            ["polling", "変わっていなくても、毎回"],
           ])
         ),
       ])
@@ -512,7 +542,7 @@
       return h("p", { className: "settings-name" }, ["名前: ", h("code", { text: item.name })]);
     }
     return field(
-      "名前(URL に使います。あとから変えられません)",
+      "名前(アドレスに使います。あとから変えられません)",
       textInput(item, "name", { placeholder: kind === "view" ? "例: line_status" : "例: today_count" }),
       "英数字と _ をおすすめします"
     );
@@ -615,7 +645,7 @@
     const box = h("div", { className: "settings-sub" }, [h("h4", { text: "グラフ" })]);
     const toggle = { on: !!v.chart };
     box.appendChild(
-      checkInput(toggle, "on", "グラフで表示する(トップページのダッシュボードにも並びます)", function (on) {
+      checkInput(toggle, "on", "グラフも出す(ダッシュボードにも並びます)", function (on) {
         v.chart = on
           ? { type: "line", x: "", y: "", x_label: null, y_label: null, ucl: null, lcl: null, target: null }
           : null;
@@ -637,9 +667,9 @@
         field("縦軸の列", textInput(c, "y", { list: cols.id, placeholder: "例: temp" }), "複数ならカンマで区切ります"),
         field("横軸の名前", textInput(c, "x_label", { nullable: true })),
         field("縦軸の名前・単位", textInput(c, "y_label", { nullable: true, placeholder: "例: 温度 (℃)" })),
-        field("管理上限線(UCL)", numberInput(c, "ucl")),
-        field("管理下限線(LCL)", numberInput(c, "lcl")),
-        field("目標線", numberInput(c, "target")),
+        field("上限の線(UCL)", numberInput(c, "ucl")),
+        field("下限の線(LCL)", numberInput(c, "lcl")),
+        field("目標の線", numberInput(c, "target")),
       ])
     );
     return box;
@@ -656,7 +686,7 @@
     panel.appendChild(
       h("p", {
         className: "form-hint",
-        text: "ビューは SQL の SELECT 文の結果を表やグラフで表示します。SQL は読み取り専用で実行されます。",
+        text: "メニューから開く画面の一覧です。それぞれが、SQL(SELECT 文)の結果を表やグラフで見せます。SQL は読むだけで、データを変えません。",
       })
     );
     model.views.forEach(function (v, i) {
@@ -665,11 +695,11 @@
       });
       const known = viewColumns[v.name.trim()];
       const summary = [
-        h("span", { className: "settings-item__title", text: v.title || v.name || "(新しいビュー)" }),
+        h("span", { className: "settings-item__title", text: v.title || v.name || "(新しい画面)" }),
         v.name ? h("code", { text: v.name }) : null,
         v.chart ? h("span", { className: "settings-badge", text: "グラフ" }) : null,
         v.isNew || !(v.name in loaded.config_py.views)
-          ? h("span", { className: "settings-badge settings-badge--new", text: "画面で追加" })
+          ? h("span", { className: "settings-badge settings-badge--new", text: "このページで追加" })
           : null,
       ];
       panel.appendChild(
@@ -685,21 +715,21 @@
           field(
             "SQL",
             sqlInput(v, "query"),
-            known ? "結果の列: " + known.join(", ") : "「点検」を押すと、結果の列を確かめられます"
+            known ? "結果の列: " + known.join(", ") : "「保存せずに確かめる」を押すと、結果の列が分かります"
           ),
           renderLabels(v, cols),
           renderStyles(v, cols),
           renderChart(v, cols),
           h("div", { className: "settings-item__footer" }, [
-            removeButton("このビューを削除", model.views, i, function () {
-              return "ビュー「" + (v.title || v.name) + "」を削除します。よろしいですか?";
+            removeButton("この画面を削除", model.views, i, function () {
+              return "画面「" + (v.title || v.name) + "」を削除します。よろしいですか?";
             }),
           ]),
         ])
       );
     });
     panel.appendChild(
-      addButton("ビューを追加", model.views, function () {
+      addButton("画面を追加", model.views, function () {
         return {
           name: "",
           isNew: true,
@@ -730,15 +760,15 @@
     panel.appendChild(
       h("p", {
         className: "form-hint",
-        text: "KPI はトップページと大型表示に、1 つの値を大きく表示します。SQL は値を 1 つ返す SELECT 文にします。",
+        text: "ダッシュボードと大型表示の上に並ぶ、大きな数字です。SQL は、値を 1 つ返す SELECT 文にします。",
       })
     );
     model.kpis.forEach(function (k, i) {
       const summary = [
-        h("span", { className: "settings-item__title", text: k.title || k.name || "(新しい KPI)" }),
+        h("span", { className: "settings-item__title", text: k.title || k.name || "(新しいカード)" }),
         k.name ? h("code", { text: k.name }) : null,
         k.isNew || !(k.name in loaded.config_py.kpis)
-          ? h("span", { className: "settings-badge settings-badge--new", text: "画面で追加" })
+          ? h("span", { className: "settings-badge settings-badge--new", text: "このページで追加" })
           : null,
       ];
       panel.appendChild(
@@ -750,24 +780,24 @@
             field("目標値", numberInput(k, "target", { placeholder: "なし" })),
             field("表示形式", textInput(k, "format", { list: formats.id }), "{:.0f} は整数、{:.1f} は小数 1 桁、{:,.0f} は桁区切り"),
             field(
-              "クリックで開くビュー",
-              selectInput(k, "link_view", [["", "(なし)"]].concat(viewNames().map((n) => [n, n])), {
+              "押すと開く画面",
+              selectInput(k, "link_view", [["", "(なし)"]].concat(viewNames().map((n) => [n, viewTitle(n)])), {
                 nullable: true,
               })
             ),
           ]),
-          checkInput(k, "higher_is_better", "値が大きいほど良い(目標値以上で緑。外すと目標値以下で緑)"),
+          checkInput(k, "higher_is_better", "値が大きいほど良い(目標値以上で達成。外すと、目標値以下で達成)"),
           field("SQL", sqlInput(k, "query")),
           h("div", { className: "settings-item__footer" }, [
-            removeButton("この KPI を削除", model.kpis, i, function () {
-              return "KPI「" + (k.title || k.name) + "」を削除します。よろしいですか?";
+            removeButton("このカードを削除", model.kpis, i, function () {
+              return "数字のカード「" + (k.title || k.name) + "」を削除します。よろしいですか?";
             }),
           ]),
         ])
       );
     });
     panel.appendChild(
-      addButton("KPI を追加", model.kpis, function () {
+      addButton("カードを追加", model.kpis, function () {
         return {
           name: "",
           isNew: true,
@@ -807,18 +837,18 @@
       );
       kioskBody.appendChild(
         h("div", { className: "form-row" }, [
-          h("span", { className: "settings-label", text: "表示するビュー(何も選ばなければすべて)" }),
+          h("span", { className: "settings-label", text: "映す画面(何も選ばなければすべて)" }),
           viewNames().length
-            ? checklist(k.views, viewNames().map((n) => [n, [n]]))
-            : h("p", { className: "form-hint", text: "ビューがありません" }),
+            ? checklist(k.views, viewNames().map((n) => [n, [viewTitle(n)]]))
+            : h("p", { className: "form-hint", text: "画面がありません" }),
         ])
       );
     }
     fillKiosk();
     panel.appendChild(
       h("div", { className: "card settings-card" }, [
-        h("h3", { text: "大型表示(Andon)" }),
-        checkInput(k, "enabled", "大型表示を設定する(しなければ、すべてのビューを 15 秒ごとに切り替えます)", fillKiosk),
+        h("h3", { text: "大型表示" }),
+        checkInput(k, "enabled", "映し方を決める(決めなければ、すべての画面を 15 秒ごとに切り替えます)", fillKiosk),
         kioskBody,
       ])
     );
@@ -838,6 +868,8 @@
     checklist,
     changed,
     model: () => model,
+    viewOf,
+    viewTitle,
     columns: (view) => viewColumns[view],
     channels: () => loaded.notify_channels,
   });
@@ -883,7 +915,7 @@
     buttons.check.disabled = busy || !model;
     buttons.save.disabled = busy || !model || !dirty;
     buttons.discard.disabled = busy || !dirty;
-    buttons.reset.disabled = busy || !loaded || !loaded.customized;
+    buttons.reset.disabled = busy;
   }
 
   // 点検の結果はタブの上に出す。reveal なら(点検・保存のボタンを押したとき)見える位置まで動かす。
@@ -923,20 +955,22 @@
       noticeEl.appendChild(
         h("div", { className: "settings-notice settings-notice--error" }, [
           h("p", { text: loaded.load_error }),
-          h("p", { text: "保存すると、画面で変えた設定は今の画面の内容に置き換わります。" }),
+          h("p", { text: "保存すると、画面で変えた設定は、今ここに出ている内容に置き換わります。" }),
         ])
       );
     }
     if (loaded.customized) {
-      const when = loaded.updated_at ? new Date(loaded.updated_at).toLocaleString() : "";
+      const when = new Date(loaded.updated_at).toLocaleString("ja-JP", { dateStyle: "medium", timeStyle: "short" });
       noticeEl.appendChild(
-        h("div", { className: "settings-notice" }, [
-          h("p", {
-            text:
-              "画面で変えた設定があります(" +
-              [when, loaded.updated_by].filter(Boolean).join("・") +
-              ")。config.py の同じ項目より優先されます。",
-          }),
+        h("div", { className: "settings-notice settings-notice--changed" }, [
+          h("div", {}, [
+            h("p", { text: "画面で変えた設定があります(最後の変更: " + when + ")" }),
+            h("p", {
+              className: "form-hint",
+              text: "config.py に書いた同じ項目より優先されます。変えた接続元: " + loaded.updated_by,
+            }),
+          ]),
+          buttons.reset,
         ])
       );
     }
@@ -955,7 +989,7 @@
     setStatus("ログインが必要です", "error");
     issuesEl.hidden = false;
     issuesEl.replaceChildren(
-      h("p", { text: "管理の機能を使える鍵でログインしてください。" }),
+      h("p", { text: "このページを使うには、管理者から受け取ったキーでログインしてください。" }),
       h("a", { href: Core.url("/login?next=/settings"), text: "ログインする" })
     );
   }
@@ -998,11 +1032,11 @@
       accept(r.data);
       root.setAttribute("aria-busy", "false");
       const c = counts(r.data.issues || []);
-      showIssues(r.data.issues, "今の設定の点検結果");
+      showIssues(r.data.issues, "今の設定で、確かめてほしいところ");
       setStatus(
         c.errors || c.warnings
-          ? "読み込みました(今の設定にエラー " + c.errors + " 件・警告 " + c.warnings + " 件)"
-          : "読み込みました",
+          ? "変更はありません(今の設定にエラー " + c.errors + " 件・警告 " + c.warnings + " 件)"
+          : "変更はありません",
         c.errors ? "error" : ""
       );
     });
@@ -1011,25 +1045,25 @@
   function stopOnLocalIssues() {
     const issues = localIssues(model);
     if (!issues.length) return false;
-    showIssues(issues, "点検の結果", true);
-    setStatus("足りないところを直してください", "error");
+    showIssues(issues, "直すところ", true);
+    setStatus("直すところがあります", "error");
     return true;
   }
 
   function check() {
     if (stopOnLocalIssues()) return;
-    return run("点検中", async function () {
-      const r = await request("POST", "/api/settings/check", { settings: toSettings(model) }, "点検できませんでした");
+    return run("確かめています", async function () {
+      const r = await request("POST", "/api/settings/check", { settings: toSettings(model) }, "確かめられませんでした");
       if (!r) return;
       viewColumns = Object.assign({}, viewColumns, r.data.view_columns || {});
       refreshColumnLists();
       alertEditor.render();
       const c = counts(r.data.issues);
-      showIssues(r.data.issues, "点検の結果", true);
+      showIssues(r.data.issues, "確かめた結果", true);
       setStatus(
         c.errors || c.warnings
-          ? "点検しました: エラー " + c.errors + " 件・警告 " + c.warnings + " 件"
-          : "点検しました: 問題は見つかりませんでした",
+          ? "確かめました: エラー " + c.errors + " 件・警告 " + c.warnings + " 件"
+          : "確かめました: 問題はありません",
         c.errors ? "error" : dirty ? "dirty" : ""
       );
     });
@@ -1065,7 +1099,7 @@
       h("button", {
         type: "button",
         className: "settings-btn",
-        text: "読み込み直す(今の変更は破棄)",
+        text: "読み込み直す(今の変更は消えます)",
         onclick: function () {
           dirty = false;
           load();
@@ -1075,15 +1109,18 @@
   }
 
   function reset() {
-    if (!window.confirm("画面で変えた設定をすべて消して、config.py の設定に戻します。よろしいですか?")) return;
-    return run("戻しています", async function () {
+    const ask =
+      "画面で変えた設定を、ダッシュボードの並びも含めてすべて消し、最初の設定(config.py に書いた内容)に戻します。" +
+      "消した設定は元に戻せません。よろしいですか?";
+    if (!window.confirm(ask)) return;
+    return run("消しています", async function () {
       const path = "/api/settings?revision=" + encodeURIComponent(loaded.revision);
-      const r = await request("DELETE", path, undefined, "戻せませんでした", [409]);
+      const r = await request("DELETE", path, undefined, "消せませんでした", [409]);
       if (!r) return;
       if (r.status === 409) return stale(r.data);
       accept(r.data);
-      showIssues(r.data.issues, "今の設定の点検結果");
-      setStatus("config.py の設定に戻しました", "ok");
+      showIssues(r.data.issues, "今の設定で、確かめてほしいところ");
+      setStatus("変えた設定をすべて消しました", "ok");
     });
   }
 
@@ -1103,7 +1140,6 @@
   buttons.check.addEventListener("click", check);
   buttons.save.addEventListener("click", save);
   buttons.discard.addEventListener("click", discard);
-  buttons.reset.addEventListener("click", reset);
   window.addEventListener("beforeunload", function (ev) {
     if (!dirty) return;
     ev.preventDefault();

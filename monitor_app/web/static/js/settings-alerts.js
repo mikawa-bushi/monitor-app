@@ -11,6 +11,7 @@
 //               … どのタブでも使う DOM の部品
 //   changed()   … 未保存の変更があることを伝える
 //   model()     … 編集中の内容。alerts の 1 件は config.py の AlertRule と同じ形
+//   viewOf(v)・viewTitle(v) … 編集中の画面 v と、その名前
 //   columns(v)  … 画面 v の結果の列名。SQL が動かないなどで分からなければ undefined
 //   channels()  … 知らせる先 [{ name, ready }]
 //
@@ -51,22 +52,13 @@
   const PAUSE_MS = 400; // 入力がこれだけ止まったら、いまのデータで確かめる
 
   function create(panel, ui) {
-    const h = ui.h;
+    const { h, viewOf, viewTitle } = ui;
     const opened = new WeakSet(); // カードを開いているアラート
     let redraws = []; // 各カードの結果を描き直す関数(見せ方を変えたとき)
 
     // -------------------------------------------------------------------------
     // 言葉
     // -------------------------------------------------------------------------
-    function viewOf(name) {
-      return ui.model().views.find((v) => v.name.trim() === name);
-    }
-
-    function viewTitle(name) {
-      const view = viewOf(name);
-      return view ? view.title || name : name + "(この画面はありません)";
-    }
-
     function columnTitle(viewName, column) {
       const view = viewOf(viewName);
       const label = view && view.labels.find((l) => l.column.trim() === column);
@@ -130,7 +122,7 @@
       }
       const chart = view.chart || {};
       const column = String(chart.y || "").split(",")[0].trim();
-      if (column && chart.ucl) return { column: column, op: ">", value: chart.ucl };
+      if (column && Number.isFinite(chart.ucl)) return { column: column, op: ">", value: chart.ucl };
       return { column: column || (ui.columns(viewName) || []).slice(-1)[0] || "" };
     }
 

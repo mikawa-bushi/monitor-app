@@ -6,6 +6,7 @@ monitor-app import-csv と同じ取り込み(CsvImporter)を使うこと、取�
 
 from __future__ import annotations
 
+import re
 import tempfile
 from pathlib import Path, PureWindowsPath
 
@@ -202,11 +203,27 @@ def test_upload_requires_the_admin_key_when_set():
     assert _upload(client, "lines", content, headers=admin).status_code == 200
 
 
-def test_upload_page_lists_tables_and_columns():
+def test_upload_page_lists_tables_columns_and_keys():
     html = TestClient(_app()).get("/upload").text
-    assert 'data-columns="id, name"' in html
-    assert 'data-columns="id, line_id, temp"' in html
+    assert 'data-columns="id, name" data-key="id"' in html
+    assert 'data-columns="id, line_id, temp" data-key="id"' in html
     assert "upload.js" in html
+
+
+def test_upload_page_tells_which_tables_number_their_rows():
+    # 外部キーでもある整数の主キーは、参照先の番号を CSV に書く
+    lots = TableDef(columns={"lot_no": "str"}, primary_key="lot_no")
+    notes = TableDef(
+        columns={"id": "int"}, primary_key="id", foreign_keys={"id": "moves.id"}
+    )
+    moves = TableDef(columns={"id": "int"}, primary_key="id")
+    app = create_app(
+        MonitorConfig(tables={"lots": lots, "notes": notes, "moves": moves}),
+        AppSettings(database_url="sqlite://"),
+    )
+    html = TestClient(app).get("/upload").text
+    numbered = re.findall(r'<option value="(\w+)".* data-numbered="(\w+)"', html)
+    assert numbered == [("lots", "false"), ("notes", "false"), ("moves", "true")]
 
 
 def test_upload_page_without_tables_explains():
@@ -215,7 +232,7 @@ def test_upload_page_without_tables_explains():
         AppSettings(database_url="sqlite://"),
     )
     html = TestClient(app).get("/upload").text
-    assert "取り込み先のテーブルがありません" in html
+    assert "取り込み先がまだありません" in html
     assert "upload.js" not in html
 
 

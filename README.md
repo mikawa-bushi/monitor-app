@@ -650,11 +650,11 @@ top right of the dashboard, on the real cards:
 
 | Tab | What you can change |
 |---|---|
-| General | App name, header and footer text, refresh interval and mode |
-| Views | Title, description, group, row limit, SQL, column labels, cell styles, chart (control and target lines); add and delete views |
-| KPIs | Title, SQL, unit, target, number format, linked view; add and delete KPIs |
-| Alerts | Condition (view, column, value), severity, text and channels of each alert; switch alerts off, add and delete them. How alerts look: per severity one by one, folded into one row or not shown; blinking and holding of the wallboard |
-| Wallboard | Rotation, theme and views |
+| 「全般」 General | App name, header and footer text, refresh interval (in seconds) and mode |
+| 「表とグラフ」 Tables and charts | Views: title, description, group, row limit, SQL, column labels, cell styles, chart (upper, lower and target lines); add and delete views |
+| 「数字のカード」 Number cards | KPIs: title, SQL, unit, target, number format, linked view; add and delete KPIs |
+| 「アラート」 Alerts | Condition (view, column, value), severity, text and channels of each alert; switch alerts off, add and delete them. How alerts look: per severity one by one, folded into one row or not shown; blinking and holding of the wallboard |
+| 「大型表示」 Wallboard | Rotation, theme and screens |
 
 - Tables, `sources` and the favicon stay in `config.py` (changing them would
   rebuild tables or read files on the server).
@@ -662,7 +662,8 @@ top right of the dashboard, on the real cards:
   table `_settings`), so it survives restarts and is part of SQLite backups.
   Fields changed in the browser win over the same fields in `config.py`; the
   rest still come from `config.py` (a list such as the alerts is replaced as a
-  whole). **Return to config.py** deletes the stored difference.
+  whole). 「変えた設定をすべて消す」 (delete all changed settings) deletes the
+  stored difference, so that `config.py` alone applies again.
 - The condition of an alert reads as a sentence with choices in it ("when there
   are rows whose [column] in [view] is less than [value], report them as
   [critical]"). After every change, and before anything is saved, the page shows
@@ -672,9 +673,10 @@ top right of the dashboard, on the real cards:
 - Before saving, the same checks as `monitor-app check` run (dry-run of the
   SQL, alert and chart columns, channels); an error that the save would add
   blocks it. Errors that the settings in use already have are reported but do
-  not block it. **Check** runs the checks without saving. SQL entered in the browser must be a single
-  `SELECT` with no `;` (not even inside quotes or comments; a trailing one is
-  fine) and runs read-only. Put SQL that needs `;` in `config.py`.
+  not block it. 「保存せずに確かめる」 runs the checks without saving. SQL
+  entered in the browser must be a single `SELECT` with no `;` (not even inside
+  quotes or comments; a trailing one is fine) and runs read-only. Put SQL that
+  needs `;` in `config.py`.
 - If someone else saved in the meantime, the save is refused and the page asks
   you to reload (for the dashboard layout, only if they changed the layout too).
   With `MONITOR_AUDIT_ENABLED=true` changes go to the audit log
@@ -693,8 +695,10 @@ Shift_JIS), header variants, one transaction (nothing changes when the file cann
 or a primary key repeats inside it) and refusing to replace a table from a CSV that lacks
 its columns. A row whose value cannot be converted does not fail the import. That row is
 skipped with a warning that names the line, and the other rows are imported. Choose
-**append** (rows whose key exists are skipped) or **replace** (all rows become the CSV's
-rows). The uploaded file is not kept on the server.
+whether to keep the current rows and add those of the CSV (a row whose key exists is not
+added, and the current one stays) or to delete all current rows and put the CSV's rows in
+their place (a CSV without a usable row deletes nothing). The uploaded file is not kept on
+the server.
 
 **Who can use them.** Settings, the dashboard layout and CSV upload are *admin features*:
 
