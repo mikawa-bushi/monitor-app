@@ -188,7 +188,13 @@ class Tab:
     def wait_for(self, expression: str, timeout: float = 8.0):
         deadline = time.monotonic() + timeout
         while True:
-            value = self.eval(expression)
+            try:
+                value = self.eval(expression)
+            except RuntimeError as exc:
+                # 次のページへ移る途中に重なると、評価は値を返さずに失敗する
+                if "navigated" not in str(exc):
+                    raise
+                value = None
             if value:
                 return value
             if time.monotonic() > deadline:
@@ -559,9 +565,9 @@ def test_table_shows_enough_rows_at_1440x900(server, tab):
             .map((tr) => tr.getBoundingClientRect());
         return { visible: rows.filter((r) => r.bottom <= bottom).length,
                  height: rows[0].height }; })()""")
-    assert (
-        rows["visible"] >= MIN_VISIBLE_ROWS
-    ), f"{rows['visible']} 行しか見えない(行の高さ {rows['height']}px)"
+    assert rows["visible"] >= MIN_VISIBLE_ROWS, (
+        f"{rows['visible']} 行しか見えない(行の高さ {rows['height']}px)"
+    )
 
 
 def test_form_submit_inserts_a_row(server, tab):
@@ -677,7 +683,8 @@ def test_polling_redraws_after_a_failed_render(server, tab):
     """描画に失敗した応答を「変化なし」扱いにせず、次の取得で描き直す。"""
     tab.send(
         "Page.addScriptToEvaluateOnNewDocument",
-        {"source": """
+        {
+            "source": """
             delete window.EventSource;
             window.__failures = 1;
             let table;
@@ -691,7 +698,8 @@ def test_polling_redraws_after_a_failed_render(server, tab):
                 };
                 table = value;
               } });
-            """},
+            """
+        },
     )
     tab.goto(_url(server, "/table/users_view"))
     tab.wait_for("window.__failures === 0")
@@ -704,12 +712,14 @@ def test_kiosk_progress_bar_is_not_reset_by_data_updates(server, tab):
     """進行バーはビューの切替で最初から流れる。データの更新(数秒ごと)では戻さない。"""
     tab.send(
         "Page.addScriptToEvaluateOnNewDocument",
-        {"source": """
+        {
+            "source": """
             new MutationObserver(function () {
               const el = document.getElementById("kiosk");
               if (el) el.dataset.refreshInterval = "400";  // 更新をローテーションより速く
             }).observe(document, { childList: true, subtree: true });
-            """},
+            """
+        },
     )
     stop = threading.Event()
 

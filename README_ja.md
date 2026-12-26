@@ -830,7 +830,8 @@ git clone https://github.com/mikawa-bushi/monitor-app.git
 cd monitor-app
 uv sync --all-extras                  # uv.lock から、全 extras と開発ツール入りの .venv を作る
 uv run pytest                         # 全テスト
-uv run pre-commit install             # フック(下を参照。Python 3.11 以上)
+uv tool install pre-commit            # git フックを動かすツール(PC ごとに一度)
+pre-commit install                    # フック(下を参照)
 
 # 手元のコードを別フォルダのプロジェクトで試す:
 uv run monitor-app startproject ../demo
@@ -845,12 +846,13 @@ uv run --project ../monitor-app monitor-app runserver --import-csv-if-empty
 [pre-commit](https://pre-commit.com/) 設定を同梱しており、**コードが手元を離れる前に**秘密情報スキャンと整形を行います。クローンごとに一度だけ有効化してください:
 
 ```sh
-uv run pre-commit install          # commit と pre-push の両フックを設定
-uv run pre-commit run --all-files  # 任意: いますぐ全ファイルに実行
+uv tool install pre-commit   # PC ごとに一度
+pre-commit install           # commit と pre-push の両フックを設定
+pre-commit run --all-files   # 任意: いますぐ全ファイルに実行
 ```
 
 - **gitleaks** — ハードコードされた秘密情報を検出してブロック(PyPI/AWS/GCP トークン・GitHub PAT・秘密鍵 等)
-- **detect-private-key / check-added-large-files / check-merge-conflict**、および **black / ruff**(フックのバージョンは `.pre-commit-config.yaml` で固定。CI は `uv.lock` のバージョンを使う)
+- **detect-private-key / check-added-large-files / check-merge-conflict**、および **ruff-check / ruff-format**(フックのバージョンは `.pre-commit-config.yaml` で固定。CI は `uv.lock` のバージョンを使う)
 - **check-commit-identity**(pre-push)— author/committer メールが許可リスト外のコミットを拒否し、社用/別 identity の混入を防止(`scripts/check_commit_identity.py`、`MONITOR_ALLOWED_EMAILS` 環境変数で拡張可)
 - **check-ai-traces**(commit + pre-push)— AI エージェントツールの痕跡(設定ディレクトリ・ファイル内容・コミットメタデータ)を検出し、リポジトリへの混入を防止。検出対象は `scripts/check_ai_traces.py` の `TOOLS`(データ駆動・編集可、`MONITOR_AI_TRACE_EXTRA` で追加、`.ai-trace-ignore` で除外)
 

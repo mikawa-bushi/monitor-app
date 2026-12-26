@@ -273,8 +273,7 @@ def export_view(
             return Response(
                 content=buf.getvalue(),
                 media_type=(
-                    "application/vnd.openxmlformats-officedocument."
-                    "spreadsheetml.sheet"
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                 ),
                 headers={"Content-Disposition": _attachment(view_name, "xlsx")},
             )

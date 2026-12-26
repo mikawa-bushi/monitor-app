@@ -217,13 +217,13 @@ jobs:
       with:
         version: "0.14.0"  # Same as UV_VERSION in test.yml
 
-    - name: Check code formatting with Black
+    - name: Check code formatting with Ruff
       run: |
-        echo "Running Black formatter check..."
-        if uv run --locked --only-group dev black --check --diff .; then
+        echo "Running Ruff formatter check..."
+        if uv run --locked --only-group dev ruff format --check --diff .; then
           echo "✅ Code formatting check passed."
         else
-          echo "❌ Code formatting check failed. Run 'uv run black .' to fix formatting."
+          echo "❌ Code formatting check failed. Run 'uv run ruff format .' to fix formatting."
           exit 1
         fi
 
@@ -248,12 +248,12 @@ jobs:
             repo: context.repo.repo,
             body: `## 🎨 Code Formatting Check Failed
 
-          The code in this PR doesn't follow the Black formatting standards (or Ruff reported lint findings).
+          The code in this PR isn't formatted with Ruff (or Ruff reported lint findings).
 
           **How to fix:**
           1. Install the dev tools: \`uv sync\`
-          2. Run the formatters: \`uv run black .\` and \`uv run ruff check --fix .\`
-          3. Commit the formatting changes: \`git add . && git commit -m "Format code with Black"\`
+          2. Fix the lint findings, then format: \`uv run ruff check --fix .\` and \`uv run ruff format .\`
+          3. Commit the formatting changes: \`git add . && git commit -m "Format code with Ruff"\`
           4. Push the changes: \`git push\`
 
           **Why consistent formatting?**

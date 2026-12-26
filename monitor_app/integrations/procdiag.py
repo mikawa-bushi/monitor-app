@@ -222,9 +222,7 @@ def attach(
     kpis: dict = {
         f"{prefix}_cpu_avg": KpiCard(
             title="直近 CPU 使用率(%)",
-            query=(
-                f"SELECT cpu_avg FROM {prefix}_sys" f" ORDER BY ts_min DESC LIMIT 1"
-            ),
+            query=(f"SELECT cpu_avg FROM {prefix}_sys ORDER BY ts_min DESC LIMIT 1"),
             unit="%",
             higher_is_better=False,
             format="{:.1f}",
@@ -247,8 +245,7 @@ def attach(
         kpis[f"{prefix}_critical_count"] = KpiCard(
             title="critical 所見件数",
             query=(
-                f"SELECT COUNT(*) FROM {prefix}_findings"
-                f" WHERE severity = 'critical'"
+                f"SELECT COUNT(*) FROM {prefix}_findings WHERE severity = 'critical'"
             ),
             unit="件",
             higher_is_better=False,

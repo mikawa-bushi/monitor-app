@@ -40,9 +40,10 @@ push される前に検出・ブロックされる状態にすること。バン
    （`check-commit-identity` / `check-ai-traces` / `check-ai-traces-commits`）を統合し、`.bundle` を削除する。
    既存 config に `default_install_hook_types: [pre-commit, pre-push]` が無ければ足し、`pre-commit install`
    をもう一度実行する（このキーが無いと pre-push のフックが入らない）。
-3. **バージョン整合**: `.pre-commit-config.yaml` の `black` / `ruff` の `rev` を、このリポジトリが
-   実際に使う black/ruff のバージョン（pyproject の dev 依存や CI）に**一致**させる。食い違いは
-   ローカルと CI で整形結果がズレる原因になる。
+3. **バージョン整合**: `.pre-commit-config.yaml` の `ruff` の `rev` を、このリポジトリが
+   実際に使う ruff のバージョン（pyproject の dev 依存や CI）に**一致**させる。食い違いは
+   ローカルと CI で整形結果がズレる原因になる。このリポジトリが black で整形しているなら、
+   `ruff-format` をその black と同じバージョンのフックに置き換える（整形の結果が少し違うため）。
 4. **ruff スコープの確認（重要）**: `pyproject.toml` に `[tool.ruff.lint] select` が無い場合、ruff は
    デフォルト規則を適用し、未定義名(F821)など想定外に広く失敗する。リポジトリの方針を尊重し、
    最低限 import 整列の `select = ["I"]` を設定するか、既存方針があればそれに合わせる。判断がつか
@@ -65,9 +66,10 @@ push される前に検出・ブロックされる状態にすること。バン
 
 ## 完了条件（このチェックを満たすこと）
 - [ ] `.pre-commit-config.yaml` に gitleaks / detect-private-key / check-added-large-files /
-      check-merge-conflict / black / ruff / check-commit-identity / check-ai-traces(+commits) が入っている
+      check-merge-conflict / ruff-check / ruff-format（または black）/ check-commit-identity /
+      check-ai-traces(+commits) が入っている
 - [ ] `pre-commit install` 済みで **commit と pre-push の両フック**が有効
-- [ ] black/ruff のバージョンがこのリポジトリの CI と一致している
+- [ ] ruff（使うなら black も）のバージョンがこのリポジトリの CI と一致している
 - [ ] `python3 scripts/check_ai_traces.py --all` が **exit 0**
 - [ ] 一時的に作ったテスト痕跡/コミットを残していない
 - [ ] commit / push はユーザー許可を得てから実施（または保留して報告）

@@ -1194,7 +1194,8 @@ git clone https://github.com/mikawa-bushi/monitor-app.git
 cd monitor-app
 uv sync --all-extras                  # .venv with all extras and the dev tools, from uv.lock
 uv run pytest                         # full test suite
-uv run pre-commit install             # hooks (see below; Python 3.11+)
+uv tool install pre-commit            # runs the git hooks (once per machine)
+pre-commit install                    # hooks (see below)
 
 # Try your working copy on a project in another folder:
 uv run monitor-app startproject ../demo
@@ -1211,12 +1212,13 @@ A [pre-commit](https://pre-commit.com/) config scans for **secrets** and enforce
 formatting locally, before code leaves your machine. Enable it once per clone:
 
 ```sh
-uv run pre-commit install          # installs the commit + pre-push hooks
-uv run pre-commit run --all-files  # optional: run across the repo now
+uv tool install pre-commit   # once per machine
+pre-commit install           # installs the commit + pre-push hooks
+pre-commit run --all-files   # optional: run across the repo now
 ```
 
 - **gitleaks** — blocks hard-coded secrets (PyPI/AWS/GCP tokens, GitHub PATs, private keys)
-- **detect-private-key / check-added-large-files / check-merge-conflict**, plus **black / ruff** (the hooks pin their own versions in `.pre-commit-config.yaml`; CI uses the versions in `uv.lock`)
+- **detect-private-key / check-added-large-files / check-merge-conflict**, plus **ruff-check / ruff-format** (the hooks pin their own version in `.pre-commit-config.yaml`; CI uses the version in `uv.lock`)
 - **check-commit-identity** (pre-push) — rejects commits whose author/committer e-mail is off the allowlist, keeping work/other identities out of history (`scripts/check_commit_identity.py`; extend via the `MONITOR_ALLOWED_EMAILS` env var)
 - **check-ai-traces** (commit + pre-push) — flags traces of AI-agent tools (config dirs, file content, commit metadata) so they don't leak into the repo. Tool patterns are data-driven in `scripts/check_ai_traces.py` (extend the `TOOLS` list or `MONITOR_AI_TRACE_EXTRA`; ignore paths via `.ai-trace-ignore`)
 

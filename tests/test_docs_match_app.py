@@ -162,12 +162,12 @@ def test_api_docs_show_no_internal_id(app):
 
 @pytest.mark.skipif(not BUNDLE_CONFIG.is_file(), reason="tools/ の無い配布物(sdist)")
 def test_precommit_bundle_pins_the_same_formatter_versions():
-    """ほかのリポジトリに配る一式が、このリポジトリと同じ版の black・ruff を使う。"""
+    """ほかのリポジトリに配る一式が、このリポジトリと同じ版の ruff を使う。"""
 
     def revs(path: Path) -> dict[str, str]:
         pairs = re.findall(
             r"- repo: (\S+)\n\s+rev: (\S+)", path.read_text(encoding="utf-8")
         )
-        return {repo: rev for repo, rev in pairs if "black" in repo or "ruff" in repo}
+        return {repo: rev for repo, rev in pairs if "ruff" in repo}
 
     assert revs(BUNDLE_CONFIG) == revs(ROOT / ".pre-commit-config.yaml") != {}

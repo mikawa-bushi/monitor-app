@@ -45,8 +45,6 @@ def test_suite_ignores_host_monitor_variables_and_dotenv(tmp_path):
             "-q",
             "-p",
             "no:cacheprovider",
-            "-p",
-            "no:pytest_cov",
             *(str(TESTS / name) for name in _SENSITIVE),
         ],
         cwd=tmp_path,  # 作業フォルダの .env を読ませようとする

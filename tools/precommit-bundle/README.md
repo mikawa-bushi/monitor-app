@@ -7,7 +7,7 @@ monitor-app で使っている **push 前のローカルゲート**を、他の 
 
 | ファイル | 役割 |
 |---|---|
-| `pre-commit-config.yaml` | gitleaks / detect-private-key / large-files / merge-conflict / black / ruff / 自作2フック |
+| `pre-commit-config.yaml` | gitleaks / detect-private-key / large-files / merge-conflict / ruff-check / ruff-format / 自作2フック |
 | `scripts/check_commit_identity.py` | author/committer メールの許可リスト検査（pre-push） |
 | `scripts/check_ai_traces.py` | AI エージェントツールの痕跡検出（commit + pre-push、`--all` 監査） |
 | `install.sh` | 上記を対象リポジトリへ配置し pre-commit を有効化 |
@@ -51,7 +51,9 @@ pre-push のフック（`check-commit-identity`・`check-ai-traces-commits`）�
 
 ## 導入先での調整
 
-- **black / ruff の `rev`** を対象リポジトリの CI バージョンに合わせる（食い違い防止）。
+- **ruff の `rev`** を対象リポジトリの CI バージョンに合わせる（食い違い防止）。
+  black で整形しているリポジトリでは、`ruff-format` を black のフックに置き換える
+  （整形の結果が少し違うため）。
 - **メール許可リスト**: `scripts/check_commit_identity.py` の `ALLOWED_EXACT` か、
   環境変数 `MONITOR_ALLOWED_EMAILS="you@example.com,..."`。
 - **検出対象ツール**: `scripts/check_ai_traces.py` の `TOOLS`、`MONITOR_AI_TRACE_EXTRA`、

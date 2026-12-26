@@ -22,7 +22,7 @@ env:
 
 jobs:
   lint:
-    name: lint (black, ruff, uv.lock)
+    name: lint (ruff, uv.lock)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -33,9 +33,9 @@ jobs:
           version: ${{ env.UV_VERSION }}
       - name: uv.lock is up to date with pyproject.toml
         run: uv lock --check
-      - name: black
-        run: uv run --locked --only-group dev black --check --diff .
-      - name: ruff
+      - name: ruff format
+        run: uv run --locked --only-group dev ruff format --check --diff .
+      - name: ruff check
         run: uv run --locked --only-group dev ruff check .
 
   test:
@@ -64,7 +64,9 @@ jobs:
       - name: Tests with the coverage gate
         # 下限(fail_under)は pyproject.toml の [tool.coverage.report]。
         if: runner.os == 'Linux'
-        run: uv run --no-sync python -m pytest -q --cov=monitor_app --cov-report=term-missing
+        run: |
+          uv run --no-sync coverage run -m pytest -q
+          uv run --no-sync coverage report
       - name: Tests
         if: runner.os != 'Linux'
         run: uv run --no-sync python -m pytest -q

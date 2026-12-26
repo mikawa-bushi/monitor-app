@@ -109,8 +109,7 @@ def demo_command(host: str | None, port: int | None, open_browser: bool) -> None
         )
         echo(f"  データ: {counts} 行(今日までの 7 日分)")
         echo(
-            f"  入出庫を {simulator.interval:g} 秒ごとに発生させます"
-            "(画面は自動で更新)"
+            f"  入出庫を {simulator.interval:g} 秒ごとに発生させます(画面は自動で更新)"
         )
         echo(f"  この画面の設定: {SOURCE / 'config.py'}")
         echo(

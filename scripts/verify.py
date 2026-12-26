@@ -509,8 +509,8 @@ STEPS = [
     },
     {
         "name": "format",
-        "summary": "black --check",
-        "cmd": ["uv", "run", "black", "--check", "."],
+        "summary": "ruff format --check",
+        "cmd": ["uv", "run", "ruff", "format", "--check", "."],
     },
     {
         "name": "lint",

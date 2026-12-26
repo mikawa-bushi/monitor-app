@@ -941,7 +941,7 @@ def infer_project(
 # config.py への書き出し
 # ---------------------------------------------------------------------------
 def _lit(value: str) -> str:
-    """Python の文字列リテラル(black と同じく、なるべく二重引用符)。"""
+    """Python の文字列リテラル(ruff format と同じく、なるべく二重引用符)。"""
     if '"' in value and "'" not in value:
         return repr(value)
     return json.dumps(value, ensure_ascii=False)
