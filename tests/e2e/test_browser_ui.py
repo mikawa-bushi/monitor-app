@@ -1133,6 +1133,14 @@ def test_dashboard_shows_an_alert_with_its_severity_and_a_link(server, tab):
     assert tab.errors() == []
 
 
+def test_dashboard_shows_the_alerts_even_without_its_charts(server, tab):
+    """グラフのスクリプトを読めなかったとき(読み込みがサーバーの再起動と重なったなど)。"""
+    tab.send("Network.enable")
+    tab.send("Network.setBlockedURLs", {"urls": ["*/chart-view.js*"]})
+    tab.goto(_url(server, "/"))
+    tab.wait_for('document.querySelector("#alert-banner .alert-item") !== null')
+
+
 def test_dashboard_says_no_alerts_only_while_it_can_tell(server, tab):
     """アラートが無いときの 1 行は、データを取れなくなったら消す。"""
     shown = '!document.getElementById("no-alerts").hidden'

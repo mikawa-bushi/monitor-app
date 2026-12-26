@@ -88,12 +88,13 @@
 
   // ---- 初期化 ---------------------------------------------------------
   function init() {
+    // 最初に始める(グラフのスクリプトを読めず、カードを作れなくても、アラートは出す)
+    Core.poll(loadAlerts, interval, { area: bannerEl });
     // カードが 1 枚も無ければ、要素も無い
     var kpiGrid = document.getElementById("kpi-grid");
     var grid = document.getElementById("dashboard-grid");
     var cards = grid ? showCards(grid) : [];
     watchUpdates([bannerEl, kpiGrid, grid, ...cards].filter(Boolean));
-    Core.poll(loadAlerts, interval, { area: bannerEl });
   }
 
   if (document.readyState === "loading") {
