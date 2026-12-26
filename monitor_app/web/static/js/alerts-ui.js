@@ -7,7 +7,7 @@
 //   ui.fit();                    // 画面の大きさなどが変わったときに、行の数を決め直す
 //   MonitorAlerts.watch(show, ms, onSilence)
 //                                  … アラートだけを ms ごとに取得して show に渡す。サーバーから
-//                                    応答が無ければ onSilence を呼ぶ(HTTP のエラーは応答)
+//                                    応答が無ければ(プロキシの 502 なども)onSilence を呼ぶ
 //   MonitorAlerts.row(alert, opts) … 1 件の行(<li>)だけ
 //   MonitorAlerts.chip(level)      … 重大さの絵と言葉だけ
 //
@@ -198,7 +198,8 @@
     const poller = Core.poll(async function () {
       const before = received;
       const body = await Core.getJson("/api/alerts").catch(function (error) {
-        if (onSilence && !error.status) onSilence();
+        // 502 などは、サーバーの前に置いたプロキシの応答
+        if (onSilence && (!error.status || error.status > 500)) onSilence();
         throw error;
       });
       if (received === before) receive(body.alerts);
