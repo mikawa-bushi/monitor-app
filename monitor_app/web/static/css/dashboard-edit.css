@@ -140,12 +140,12 @@
 .edit-body .dash-card-title,
 .edit-body .kpi-title .icon { display: none; }
 
-/* 数字のカードはスマホで幅が 173px しかない。1 行に 4 つ入れる */
+/* 数字のカードはスマホで幅が 173px しかない。1 行に入るように、「隠す」は文字だけにする */
 .kpi-grid .edit-tools { gap: 4px; padding: 6px 6px 0; }
 .kpi-grid .edit-grip { margin: 0; }
 .kpi-grid .edit-left { margin-left: auto; }
-.kpi-grid .edit-hide { width: 36px; padding: 0; margin: 0; color: var(--text); background: var(--bg); }
-.kpi-grid .edit-hide span { display: none; }
+.kpi-grid .edit-hide { min-width: 36px; padding: 0 4px; margin: 0; }
+.kpi-grid .edit-hide .icon { display: none; }
 .edit-body .kpi-card { min-height: 88px; padding-top: 4px; }
 
 /* つかんでいるカードと、離したときに入る場所 */
