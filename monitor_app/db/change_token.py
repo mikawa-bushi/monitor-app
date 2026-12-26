@@ -20,8 +20,6 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from sqlalchemy.pool import StaticPool
-
 if TYPE_CHECKING:
     from .engine import Database
 
@@ -136,7 +134,7 @@ def _is_transient(exc: sqlite3.Error) -> bool:
 def change_token_for(db: Database) -> SqliteDataVersion | None:
     """``db`` の変更トークンを返す。ファイル SQLite 以外では None。"""
     engine = db.engine
-    if engine.dialect.name != "sqlite" or isinstance(engine.pool, StaticPool):
+    if engine.dialect.name != "sqlite" or db.is_memory:
         return None
     try:
         # SQLAlchemy がコネクションを開くときと同じファイル名を得る

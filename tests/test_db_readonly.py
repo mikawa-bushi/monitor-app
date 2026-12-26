@@ -69,7 +69,7 @@ def test_unknown_dialect_gets_no_extra_statements():
 
 
 def test_sqlite_query_only_is_enabled_inside_and_reset_after():
-    db = Database("sqlite://")  # StaticPool: 同じコネクションを使い回す
+    db = Database("sqlite://")  # ただ 1 つのコネクションを使い回す
     try:
         with db.readonly() as conn:
             assert conn.execute(text("PRAGMA query_only")).scalar() == 1

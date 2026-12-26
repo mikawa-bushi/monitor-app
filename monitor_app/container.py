@@ -18,8 +18,6 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from sqlalchemy.pool import StaticPool
-
 from .db.change_token import change_token_for
 from .db.engine import Database
 from .db.ingest_state import IngestStateStore
@@ -170,12 +168,12 @@ class Services:
     def close(self) -> None:
         """DB エンジンのコネクションプールを破棄する(lifespan の終了時に呼ぶ)。
 
-        インメモリ SQLite(StaticPool の単一コネクションがデータベースそのもの)は
+        インメモリ SQLite(ただ 1 つのコネクションがデータベースそのもの)は
         破棄しない。破棄すると表ごと消え、lifespan の終了後や 2 回目の lifespan で
         アプリの DB が使えなくなるため(従来どおりアプリと同じ寿命にする)。
         """
         self.view_cache.close()  # 変更検知用の SQLite コネクションを閉じる
-        if isinstance(self.db.engine.pool, StaticPool):
+        if self.db.is_memory:
             return
         self.db.dispose()
 
