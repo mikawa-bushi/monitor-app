@@ -10,6 +10,7 @@ import logging
 import math
 import os
 import signal
+import socket
 import threading
 import time
 from collections.abc import Iterator
@@ -99,6 +100,16 @@ _CONNECT_TIMEOUT_ARGS: dict[str, tuple[str, bool]] = {
     "pymysql": ("connect_timeout", True),
     "mysqldb": ("connect_timeout", True),
     "mariadbconnector": ("connect_timeout", True),
+}
+#: 通信が黙って切れた(DB の機械の電源断など)接続に、OS が 25 秒で気づくための設定。既定では
+#: 2 時間かかり、その間、答えを待つ SQL は終わらない。ロックなどで長くかかるだけの SQL は、
+#: DB の機械の OS が確認に答えるので、切れない。同じビューの SQL を実行し直すまでの 30 秒
+#: (``ViewCache``)より短くして、実行し直す SQL が、切れた接続を受け取らないようにする。
+_KEEPALIVE = {
+    "TCP_KEEPIDLE": 10,  # 秒。通信が途絶えてから、確認を始めるまで
+    "TCP_KEEPALIVE": 10,  # 同じもの(macOS)
+    "TCP_KEEPINTVL": 5,  # 秒。確認の間隔
+    "TCP_KEEPCNT": 3,  # 回。答えが無いとき、あきらめるまでの確認の数
 }
 #: 起動待ちの残り時間(:meth:`Database.wait_until_ready` が設定する。スレッドごと)。
 _wait_deadline = threading.local()
@@ -396,6 +407,11 @@ class Database:
             event.listen(self.engine, "connect", self._on_sqlite_connect)
         elif self.backend in ("mysql", "mariadb"):
             event.listen(self.engine, "connect", _mysql_session_setup)
+        # URL で指定してあれば(psycopg の ?keepalives_idle= など)、その値を使う
+        if self.backend != "sqlite" and not any(
+            name.startswith("keepalives") for name in parsed.query
+        ):
+            event.listen(self.engine, "connect", _notice_lost_connection)
         #: サーバー DB へ 1 回接続するときの待ちの上限(秒。None はドライバの既定)。
         self.connect_timeout = connect_timeout if self.backend != "sqlite" else None
         timeout_arg = _CONNECT_TIMEOUT_ARGS.get(self.engine.dialect.driver)
@@ -742,6 +758,27 @@ def _pg8000_no_read_timeout(dbapi_conn: Any, _record: Any) -> None:
     settimeout = getattr(sock, "settimeout", None)
     if callable(settimeout):
         settimeout(None)
+
+
+def _notice_lost_connection(dbapi_conn: Any, _record: Any) -> None:
+    """新しい接続に :data:`_KEEPALIVE` を設定する。設定できない接続は、そのまま使う。"""
+    # pg8000 は _usock、PyMySQL は _sock に、Python のソケットを持つ
+    sock = getattr(dbapi_conn, "_usock", None) or getattr(dbapi_conn, "_sock", None)
+    # AttributeError はソケットの分からないドライバ、OSError は TCP でない接続
+    with suppress(AttributeError, OSError):
+        if sock is not None:
+            _set_keepalive(sock)
+        else:  # psycopg など、番号だけが分かるもの
+            number = dbapi_conn.fileno()
+            with socket.fromfd(number, socket.AF_INET, socket.SOCK_STREAM) as copy:
+                _set_keepalive(copy)
+
+
+def _set_keepalive(sock: socket.socket) -> None:
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+    for name, value in _KEEPALIVE.items():
+        if hasattr(socket, name):
+            sock.setsockopt(socket.IPPROTO_TCP, getattr(socket, name), value)
 
 
 def _fetch_mode(cur: Any) -> str | None:

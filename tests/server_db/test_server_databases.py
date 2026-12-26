@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import socket
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -19,6 +20,7 @@ from contract import helpers
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.exc import DBAPIError
+from test_db_lost_connection import seconds_until_noticed
 
 from monitor_app import MonitorConfig, Retention, TableDef, ViewDef
 from monitor_app.cli import app as cli_app
@@ -448,6 +450,19 @@ def test_pool_pre_ping_replaces_connections_killed_by_the_server(server_url):
         # プールに残った切断済みのコネクションは貸し出し前の確認で作り直される
         with db.connect() as conn:
             assert conn.execute(text("SELECT 1")).scalar() == 1
+    finally:
+        db.dispose()
+
+
+def test_a_lost_connection_is_noticed_by_the_system(server_url):
+    db = Database(server_url)
+    try:
+        with db.connect() as conn:
+            raw = conn.connection.dbapi_connection
+            holder = getattr(raw, "_usock", None) or getattr(raw, "_sock", None) or raw
+            sock = socket.fromfd(holder.fileno(), socket.AF_INET, socket.SOCK_STREAM)
+            with sock:
+                assert seconds_until_noticed(sock) < 30
     finally:
         db.dispose()
 

@@ -56,8 +56,6 @@ SSE_THREADS = 8
 _sse_limiter: RunVar[anyio.CapacityLimiter] = RunVar("monitor_app_sse_limiter")
 #: ほかの購読者が計算中のビューの完了を、スレッドを使わずに待つときの確認の間隔(秒)。
 _FLIGHT_POLL = 0.05
-#: その待ちの上限(秒)。超えたら通常どおり取得する(キャッシュの相乗りの待ちに任せる)。
-_FLIGHT_WAIT = 30.0
 #: SSE が次のデータを待つ上限(秒)。超えたら、取得できないと画面に知らせる。画面が自分で
 #: 取得するときの上限(core.js の REQUEST_TIMEOUT_MS)と同じにしてある。
 _FRAME_WAIT = 60.0
@@ -139,8 +137,9 @@ def get_views_batch(
     """複数ビューを 1 リクエストでまとめて返す(ダッシュボード用)。
 
     存在しないビュー名は黙って無視する。SQL が失敗したビューと、50 秒たっても終わらない
-    ビューは ``failed`` に名前を並べ、ほかのビューは返す。共有キャッシュを通すため、同一
-    ビューを各カードが個別取得するより DB 負荷が下がる。
+    ビューは ``failed`` に名前を並べ、ほかのビューは返す。前回も読めなかったビューは、
+    0.5 秒だけ待つ。共有キャッシュを通すため、同一ビューを各カードが個別取得するより
+    DB 負荷が下がる。
     """
     head_names = {name.strip() for name in head.split(",")}
     heads = {
@@ -406,9 +405,10 @@ async def _next_frame(
             abandon_on_cancel=True,
         )
     except ComputationPending as pending:
-        with anyio.move_on_after(_FLIGHT_WAIT):
-            while not pending.done.is_set() and not _stopping(servers):
-                await anyio.sleep(_FLIGHT_POLL)
+        while not pending.done.is_set() and pending.left() > 0:
+            if _stopping(servers):
+                break
+            await anyio.sleep(_FLIGHT_POLL)
         return await anyio.to_thread.run_sync(
             unless_stopping,
             _joined_frame,

@@ -1024,6 +1024,10 @@ MONITOR_DATABASE_URL=postgresql+psycopg://monitor:change-me@db-server:5432/monit
   server, so it can start together with it (at boot, for example). Establishing a
   connection gives up after 10 s, also for a host that does not answer. Neither limit
   covers a MySQL port that accepts the connection and then sends nothing.
+- When the connection dies silently while Monitor App runs (the database server loses
+  power, for example), it is noticed after about 25 s and the next query connects again.
+  A query that only takes long, because of a lock for example, is not cut. With psycopg,
+  values in the URL (`?keepalives_idle=60` and so on) are used instead.
 - Tables are created at the first start. `monitor-app check` compares `config.py` with
   the existing tables and `monitor-app migrate` adds new columns.
 - **Tables created by 2.4** store whole-number columns other than keys as `BIGINT` (Unix
@@ -1076,7 +1080,7 @@ It answers `200` when the database responds to `SELECT 1` and `503` (with
 | `GET/PUT/DELETE /api/tables/{table}/{id}` | One row |
 | `POST /api/ingest/{table}` | Bulk insert (one object or a list). `?on_conflict=error` (default: duplicate key → `409`, nothing saved), `ignore` (skip existing keys; safe to resend), `update` (overwrite) |
 | `GET /api/views/{view}` | View data (`?limit=`, `?offset=`; `?offset=` works only together with `?limit=`); sends an `ETag`, answers `304` when unchanged |
-| `GET /api/views/batch?names=a,b` | Several views in one request. With `&head=b`, `b` returns only its first 10 rows (alerts are not evaluated for it). A view whose query fails or does not end within 50 seconds is named in `failed`; the others are still returned |
+| `GET /api/views/batch?names=a,b` | Several views in one request. With `&head=b`, `b` returns only its first 10 rows (alerts are not evaluated for it). A view whose query fails or does not end within 50 seconds is named in `failed`; the others are still returned. A view that could not be read last time gets only half a second |
 | `GET /api/views/{view}/stream` | Live updates (Server-Sent Events). Sends `message` when the data or the alerts change (the same JSON as `GET /api/views/{view}`), `failed` when the data cannot be read (`message` follows once it can), and `reload` when the settings change (the stream then ends) |
 | `GET /api/views/{view}/export` | `?format=csv` (default) or `xlsx`. `xlsx` without the `xlsx` extra, and any other value, return CSV. `?bom=1` adds a UTF-8 BOM so Excel shows Japanese text correctly. Text that starts with `=` `+` `-` `@` is exported so that spreadsheets do not run it as a formula; `?raw=1` exports the values exactly as stored |
 | `GET /api/kpis`, `/api/alerts`, `/api/schema` | KPI values, active alerts, table definitions |

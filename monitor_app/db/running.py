@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import threading
 import time
+from collections import Counter
 from collections.abc import Hashable, Iterator
 from contextlib import contextmanager
 
@@ -58,10 +59,11 @@ class RunningQueries:
                 self._changed.notify_all()
 
     def _ahead(self, sql: Hashable) -> list[tuple[Hashable, float]]:
-        """どれかが終わるのを待つ、実行中の SQL。空なら、いま実行してよい。"""
+        """どれかが終われば順番が来る、実行中の SQL。空なら、いま実行してよい。"""
         if len(self._running) >= MOST:
             return self._running
-        repeats = len(self._running) - len({running for running, _ in self._running})
-        if repeats < REPEATS:
+        count = Counter(running for running, _ in self._running)
+        if sql not in count or len(self._running) - len(count) < REPEATS:
             return []
-        return [run for run in self._running if run[0] == sql]
+        # 重なりの枠は、ほかの SQL の重なりが終わっても空く
+        return [run for run in self._running if run[0] == sql or count[run[0]] > 1]
