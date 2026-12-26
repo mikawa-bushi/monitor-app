@@ -321,7 +321,7 @@ def server(tmp_path_factory):
     # 主キーを自動で採番しない(文字列の主キーの)表とそのフォーム
     text = text.replace(
         "        # 時系列データ(センサ・PLC の計測値)の例。",
-        '        "locations": TableDef(columns={"code": "str", "zone": "str"},'
+        '        "locations": TableDef(columns={"code": "str", "zone": "str", "cold": "bool"},'
         ' primary_key="code", form=FormDef(labels={"code": "棚番"})),\n'
         "        # 時系列データ(センサ・PLC の計測値)の例。",
     )
@@ -445,6 +445,64 @@ def test_theme_button_says_what_pressing_it_does(server, tab):
     assert tab.eval(state) == ["dark", to_light, to_light]
     tab.goto(_url(server, "/table/users_view"))  # 次の画面でも、いまの色に合った名前
     assert tab.eval(state) == ["dark", to_light, to_light]
+
+
+# 真ん中から上下左右に 17px ずれると、押せなくなるもの(文の中のリンクは除く)
+SMALL_TARGETS_JS = """((root) => [...document.querySelectorAll(
+        ["a", "button", "summary", "input", "select", "textarea"].map((tag) => root + tag))]
+    .filter((el) => el.checkVisibility() && !el.disabled && !el.closest("p, [inert]"))
+    .flatMap((el) => {
+        const area = el.closest("label") || el;
+        area.scrollIntoView({ block: "center", behavior: "instant" });
+        const box = area.getBoundingClientRect();
+        const pressed = ([dx, dy]) => area.contains(document.elementFromPoint(
+            box.left + box.width / 2 + dx, box.top + box.height / 2 + dy));
+        return [[0, -17], [0, 17], [-17, 0], [17, 0]].every(pressed) ? [] : [
+            [area.innerText || el.id, Math.round(box.width), Math.round(box.height)]];
+    }))(%s)"""
+
+
+@pytest.mark.parametrize("width", [360, 1440])
+def test_everything_is_big_enough_for_a_finger(server, charts, tab, width):
+    """押せるところは、どれも縦横 34px 以上ある。"""
+    _screen(tab, width, 900, mobile=width < 600)
+
+    def small(root: str = "") -> list:
+        return tab.eval(SMALL_TARGETS_JS % json.dumps(root))
+
+    for port, page, drawn in (
+        (server, "/", "!!document.querySelector('.alert-item')"),
+        (server, "/form/orders", "true"),
+        (server, "/form/locations", "true"),
+        (server, "/kiosk", "document.querySelectorAll('.view-pill').length > 1"),
+        (charts, "/", "document.querySelectorAll('button.chart-key').length > 5"),
+        (charts, "/table/usage", "!!document.querySelector('button.chart-key')"),
+    ):
+        tab.goto(_url(port, page))
+        tab.wait_for(drawn)
+        assert small() == [], page
+    if width < 600:
+        tab.goto(_url(server, "/"))
+        tab.eval('document.getElementById("hamburger").click(); 1')
+        tab.wait_for(
+            "document.getElementById('sidebar').getBoundingClientRect().left === 0"
+        )
+        assert small("#sidebar ") == []
+
+    _login_as_admin(tab, server, "/settings")
+    _settings_loaded(tab)
+    for name in tab.eval(
+        "[...document.querySelectorAll('[data-tab]')].map((el) => el.dataset.tab)"
+    ):
+        tab.eval(
+            f"document.querySelector('[data-tab={name}]').click();"
+            f"document.querySelectorAll('[data-panel={name}] :is(summary, .rule__head)')"
+            ".forEach((el) => el.click()); 1"
+        )
+        assert small() == [], name
+    for page in ("/upload", "/?edit=1"):
+        tab.goto(_url(server, page))
+        assert small() == [], page
 
 
 def test_assets_and_api_calls_stay_under_the_root_path(server, tab):
@@ -821,17 +879,19 @@ def test_form_submit_inserts_a_row(server, tab):
 def test_form_for_a_text_key_table_adds_a_row_with_that_key(server, tab):
     tab.goto(_url(server, "/form/locations"))
     labels = tab.eval('[...document.querySelectorAll("label")].map(l => l.innerText)')
-    assert labels == ["棚番 必須", "zone"]
+    assert labels == ["棚番 必須", "zone", "cold"]
     assert tab.eval('document.getElementById("f-code").required') is True
     tab.eval("""(() => { document.getElementById("f-code").value = "A-01-03";
            document.getElementById("f-zone").value = "冷蔵";
+           document.getElementById("f-cold").click();
            document.querySelector(".btn-submit").click(); return 1; })()""")
     tab.wait_for(
         'document.getElementById("form-message").textContent === "登録しました"'
     )
     status, body = _request(server, "GET", ROOT + "/api/tables/locations/A-01-03")
     assert status == 200
-    assert json.loads(body)["data"] == {"code": "A-01-03", "zone": "冷蔵"}
+    row = {"code": "A-01-03", "zone": "冷蔵", "cold": True}
+    assert json.loads(body)["data"] == row
 
 
 @pytest.mark.parametrize("theme", ["light", "dark"])
