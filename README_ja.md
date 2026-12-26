@@ -783,7 +783,7 @@ curl -X POST "http://127.0.0.1:9990/api/ingest/readings?on_conflict=ignore" \
 - `404`(`TABLE_NOT_FOUND`・`VIEW_NOT_FOUND`・`RECORD_NOT_FOUND`)
 - `409 CONFLICT`(主キーの重複。PostgreSQL / MySQL では、参照先の無い行と、ほかの行から参照されている行の削除も。SQLite は外部キーを確かめません)、`409 STALE_SETTINGS`(ほかの人が先に設定を保存した)
 - `422 INVALID_PAYLOAD`(形式の誤った値と、64 ビットに収まらない整数。PostgreSQL / MySQL では、長すぎる文字列と列の範囲外の数値も)、`422 INVALID_SETTINGS`(この保存で増えるエラーがあるため保存しない)
-- `503 DATABASE_BUSY`(大きな取り込みなどで DB がロックされている。`Retry-After` の秒数の後にやり直す)
+- `503 DATABASE_BUSY`(大きな取り込みなどで DB が使われている。`Retry-After` の秒数の後にやり直す)
 - `500`(`DB_SCHEMA_MISMATCH`・`DATABASE_ERROR`・`INTERNAL_ERROR`・`QUERY_EXECUTION_ERROR`)。サーバーのログの詳細を探すための `ref=` が付く
 
 SQL や送った値は応答に含めません。コードが付かないのは、FastAPI が要求を検証して断ったとき(`422`。`detail` はリスト)、無いパスと使えないメソッド(`404`・`405`。`{"detail": "..."}`)、断ったホスト名(`400`。本文はテキスト)です。

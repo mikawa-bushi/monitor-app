@@ -26,7 +26,7 @@ from sqlalchemy.exc import (
     OperationalError,
     SQLAlchemyError,
 )
-from sqlalchemy.pool import StaticPool
+from sqlalchemy.pool import QueuePool
 
 from ..cancel import raise_if_stop_requested, stop_requested
 from ..settings.runtime import SQLITE_JOURNAL_MODES, SQLITE_SYNCHRONOUS_MODES
@@ -308,8 +308,8 @@ def _masked_url(url: URL) -> str:
 def is_memory_url(url: URL) -> bool:
     """SQLite の URL がメモリ上の DB を指すか(``sqlite://``・``:memory:``・``mode=memory``)。
 
-    メモリ上の DB は接続ごとに別の DB になるため、:class:`Database` は StaticPool で
-    1 つの接続を共有する。check・migrate・backup も同じ判定を使う。
+    メモリ上の DB は接続ごとに別の DB になるため、:class:`Database` は 1 つの接続だけを
+    使い回す。check・migrate・backup も同じ判定を使う。
     """
     database = url.database or ""
     return not database or ":memory:" in database or url.query.get("mode") == "memory"
@@ -347,7 +347,7 @@ class Database:
     ``journal_mode=wal`` は読み取りと書き込みが互いを待たず、書き込みごとの fsync も
     大幅に減る。``synchronous=normal`` は WAL のときだけ使い(電源断で直近のコミットが
     失われ得るが DB は壊れない)、WAL 以外では SQLite 既定の ``full`` にする。
-    インメモリ DB には何も設定しない(従来どおり StaticPool の単一コネクション)。
+    インメモリ DB には何も設定しない(ただ 1 つのコネクションを、1 スレッドずつ使う)。
     """
 
     def __init__(
@@ -364,7 +364,7 @@ class Database:
         parsed = parse_url(url)
         #: バックエンド名(sqlite / postgresql / mysql / mariadb など)。
         self.backend: str = parsed.get_backend_name()
-        #: インメモリ SQLite か(StaticPool の単一コネクションがデータベースそのもの)。
+        #: インメモリ SQLite か(ただ 1 つのコネクションがデータベースそのもの)。
         self.is_memory: bool = False
         #: 実際に有効になった SQLite の journal_mode(最初の接続で確定する)。
         self.journal_mode: str | None = None
@@ -382,9 +382,9 @@ class Database:
             connect_args["check_same_thread"] = False
             database = parsed.database or ""
             if is_memory_url(parsed):
-                # インメモリ DB は接続ごとに別物になる。単一コネクションを
-                # 共有する StaticPool で全アクセスから同じ DB を見えるようにする。
-                engine_kwargs["poolclass"] = StaticPool
+                # インメモリ DB は接続ごとに別物になるため、1 本だけを使い回す。同時に
+                # 使うと、読んだ行が混ざり、書いた行も消えるので、1 スレッドずつ渡す。
+                engine_kwargs.update(poolclass=QueuePool, pool_size=1, max_overflow=0)
                 self.is_memory = True
             else:
                 if not _is_sqlite_uri(parsed):

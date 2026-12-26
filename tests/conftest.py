@@ -52,7 +52,7 @@ def _close_databases(monkeypatch):
     sqlite3 はそのコネクションが回収されるたびに「unclosed database」の ResourceWarning
     を出す(1 回の実行で 250 件以上。本物の閉じ忘れが埋もれる)。各テストで作ったものを
     覚えておき、テストの後にまとめて閉じる(閉じ済みでも害はない)。インメモリ DB
-    (StaticPool の単一の接続)も、テストの後なので破棄してよい。
+    (ただ 1 つの接続)も、テストの後なので破棄してよい。
     """
     databases: list[Database] = []
     tokens: list[SqliteDataVersion] = []
