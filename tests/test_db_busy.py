@@ -4,6 +4,7 @@
   間だけ取る(大きな CSV の解析中に画面・API の書き込みが busy_timeout で失敗しない)。
 - ロック待ちの時間切れ(SQLite の database is locked、MySQL 1205/1213、PostgreSQL
   40001/40P01/55P03)は BUSY に分類し、API は 503 と Retry-After を返す(500 ではない)。
+  接続が空くのを待ちきれなかったときも同じ。
 """
 
 from __future__ import annotations
