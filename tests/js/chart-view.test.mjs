@@ -4,7 +4,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import vm from "node:vm";
 
-import { FakeElement, fakeDocument, run } from "./fakes.mjs";
+import { FakeElement, fakeClock, fakeDocument, run } from "./fakes.mjs";
+
+const TODAY = new Date(2026, 11, 20, 9); // 2026-12-20 9:00
 
 const rows = [
   { hour: "08:00", shipped: 120, received: 300 },
@@ -13,6 +15,12 @@ const rows = [
 
 // カードの中に、系列が 2 つの折れ線グラフを作る(cfg で変える)
 function open(cfg, opts) {
+  const clock = fakeClock();
+  class Now extends Date {
+    constructor(...args) {
+      super(...(args.length ? args : [TODAY.getTime() + clock.now()]));
+    }
+  }
   const drawn = {}; // Chart.js に渡した設定とデータ
   function Chart(canvas, config) {
     Object.assign(drawn, config);
@@ -21,11 +29,18 @@ function open(cfg, opts) {
   }
   const window = {};
   const style = { fontFamily: "sans-serif", fontSize: "12px", getPropertyValue: (name) => name };
-  const context = { window, document: fakeDocument(), Chart, getComputedStyle: () => style };
+  const context = {
+    window,
+    document: fakeDocument(),
+    Chart,
+    getComputedStyle: () => style,
+    Date: Now,
+    setInterval: clock.setInterval,
+  };
   run("chart-view.js", vm.createContext(context));
   const card = new FakeElement("div");
   const config = { type: "line", x: "hour", y: ["shipped", "received"], ...cfg };
-  return { ...window.MonitorChart.create(card, config, opts), card, drawn };
+  return { ...window.MonitorChart.create(card, config, opts), card, drawn, clock };
 }
 
 const legend = (card) => card.querySelectorAll("button").map((button) => button.textContent);
@@ -101,16 +116,31 @@ test("軸の日付と日時は、見分けられる範囲で短くする。ほ�
   const cases = {
     日付: [["2026-12-19", "2026-12-20"], ["12/19", "12/20"]],
     年が違う日付: [["2025-12-31", "2026-01-01"], ["2025/12/31", "2026/01/01"]],
+    どれも去年の日付: [["2025-12-19", "2025-12-20"], ["2025/12/19", "2025/12/20"]],
     "24 時間までの日時": [["2026-12-19 08:05:00", "2026-12-20T08:05"], ["08:05", "08:05"]],
     "24 時間より長い日時": [["2026-12-19 08:05:00", "2026-12-20 08:06:00"], ["12/19 08:05", "12/20 08:06"]],
+    今日のものが無い日時: [["2026-12-19 08:05:00", "2026-12-19 09:05:00"], ["12/19 08:05", "12/19 09:05"]],
+    去年の今日の日時: [["2025-12-20 08:05:00"], ["2025/12/20 08:05"]],
     "どれも 0 時の日時": [["2026-12-19 00:00:00", "2026-12-20 00:00:00"], ["12/19", "12/20"]],
-    日付と日時: [["2026-12-19", "2026-12-19 06:00:00"], ["00:00", "06:00"]],
+    日付と日時: [["2026-12-20", "2026-12-20 06:00:00"], ["00:00", "06:00"]],
     日付でないもの: [["A-01", "2026-12", "2026-12-19-3", "08:00", 7, null], ["A-01", "2026-12", "2026-12-19-3", "08:00", 7, null]],
     日付と文字: [["2026-12-19", "合計"], ["12/19", "合計"]],
   };
   for (const [name, [labels, expected]] of Object.entries(cases)) {
     assert.deepEqual(axis(labels), expected, name);
   }
+});
+
+test("日付が変わったら、データが同じでも、軸に日付を書き足して描き直す", async () => {
+  const { drawn, update, clock } = open({ y: "shipped" });
+  await clock.advance(60000); // まだデータが無い
+  update({ data: [{ hour: "2026-12-20 08:05:00", shipped: 1 }] });
+  const first = drawn.data;
+  const tick = () => drawn.options.scales.x.ticks.callback(0);
+  await clock.advance(60 * 60000);
+  assert.deepEqual([tick(), drawn.data === first], ["08:05", true]);
+  await clock.advance(15 * 60 * 60000); // 翌日の 1 時
+  assert.deepEqual([tick(), drawn.data === first], ["12/20 08:05", false]);
 });
 
 test("点を省くカードでも、前後に値が無くて線にならない点は描く", () => {

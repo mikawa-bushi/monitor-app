@@ -218,6 +218,9 @@ class SettingsEditor:
     # ------------------------------------------------------------------
     def check(self, desired: dict[str, Any]) -> EditResult:
         """画面の内容 ``desired`` から設定を組み立てて点検する(保存はしない)。"""
+        unusable = self._unusable_names(desired)
+        if unusable:
+            return _rejected(unusable)
         with collect_config_warnings(display=False) as found:
             try:
                 config = build_config(self.base, desired)
@@ -255,16 +258,16 @@ class SettingsEditor:
                 added.append(issue)
         return added
 
-    def _untrusted_issues(self, config: MonitorConfig) -> list[Issue]:
-        """画面から入れた(config.py と違う)SQL と表示形式の問題。"""
+    def _unusable_names(self, desired: dict[str, Any]) -> list[Issue]:
+        """画面で足したビュー・KPI のうち、名前に使えない文字のあるもの。"""
         issues: list[Issue] = []
-        for kind, items, originals in (
-            ("ビュー", config.views, self.base.views),
-            ("KPI", config.kpis, self.base.kpis),
+        for kind, key, originals in (
+            ("ビュー", "views", self.base.views),
+            ("KPI", "kpis", self.base.kpis),
         ):
-            for name, item in items.items():
-                original = originals.get(name)
-                if original is None and not _usable_name(name):
+            items = desired.get(key)
+            for name in items if isinstance(items, dict) else ():
+                if name not in originals and not _usable_name(name):
                     issues.append(
                         Issue(
                             "error",
@@ -274,6 +277,17 @@ class SettingsEditor:
                             "(URL と SQL を壊すため。英数字と _ をおすすめします)",
                         )
                     )
+        return issues
+
+    def _untrusted_issues(self, config: MonitorConfig) -> list[Issue]:
+        """画面から入れた(config.py と違う)SQL と表示形式の問題。"""
+        issues: list[Issue] = []
+        for kind, items, originals in (
+            ("ビュー", config.views, self.base.views),
+            ("KPI", config.kpis, self.base.kpis),
+        ):
+            for name, item in items.items():
+                original = originals.get(name)
                 if original is not None and original.query == item.query:
                     continue
                 if may_contain_multiple_statements(item.query):

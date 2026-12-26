@@ -400,6 +400,10 @@
       revision = now.revision;
       return true;
     }
+    if (!isChanged()) {
+      window.location.reload(); // まだ何も変えていないので、新しい並びから始める
+      return false;
+    }
     const reload = button(
       "settings-btn",
       () => {
@@ -462,8 +466,10 @@
   });
 
   // 編集の途中では読み直さない。並びが変わったかだけを確かめる(確かめられなければ、保存のときに分かる)
-  Core.holdReload(() => {
-    if (!saving) catchUp().catch(() => {});
+  Core.holdReload(async () => {
+    if (saving || !(await catchUp().catch(() => false))) return;
+    problem = null; // 前に保存できなかった理由は、もう当てはまらない
+    renderBar();
   });
   const feed = window.MonitorCards.feed(cards.grid, parseInt(kpis.grid.dataset.refreshInterval, 10), () =>
     shown(draft.cards).map((entry) => itemOf(cards, entry).card(entry))

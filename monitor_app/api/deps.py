@@ -22,7 +22,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import time
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from fastapi import Depends, HTTPException, Request, Security
 from fastapi.security import APIKeyHeader
@@ -36,6 +36,7 @@ from ..services.settings_service import SettingsEditor
 from ..services.view_service import ViewService
 from ..settings.declarative import MonitorConfig
 from ..settings.runtime import AppSettings
+from ..web.serving import app_root_path
 
 _api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 
@@ -326,10 +327,11 @@ def require_admin(
 class RedirectToLogin(Exception):
     """HTML ページが未認証のとき送出。/login へのリダイレクトに変換される(#11)。
 
-    ``next`` はログインの後に戻るアプリ内のパス(``/settings`` など。サブパスは含めない)。
+    ``next_path`` はログインの後に戻るアプリ内のパス(``/settings`` など。URL に書ける形で、
+    サブパスは含めない)。
     """
 
-    def __init__(self, next_path: str | None = None) -> None:
+    def __init__(self, next_path: str) -> None:
         super().__init__(next_path)
         self.next_path = next_path
 
@@ -339,10 +341,15 @@ def page_auth_guard(
     settings: AppSettings = Depends(get_settings),
     provided: str | None = Security(_api_key_header),
 ) -> None:
-    """HTML ページ用ガード。protect_reads+api_key 有効かつ未認証なら /login へ。"""
+    """HTML ページ用ガード。protect_reads+api_key 有効かつ未認証なら /login へ。
+
+    ログインすると、開こうとしたページに戻る(大型表示が、ログインの期限が切れても大型表示に
+    戻るように)。
+    """
     if (
         settings.protect_reads
         and settings.api_key
         and not _is_authed(settings, request, provided)
     ):
-        raise RedirectToLogin()
+        path = request.scope["path"].removeprefix(app_root_path(request))
+        raise RedirectToLogin(quote(path))

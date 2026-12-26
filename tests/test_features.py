@@ -214,6 +214,20 @@ class TestKpiChart:
         [kpi] = client.get("/api/kpis").json()["kpis"]
         assert (kpi["display"], kpi["target_display"], kpi["status"]) == written
 
+    @pytest.mark.parametrize("value", ["9e999", "-9e999", "'NaN'"])
+    def test_number_that_json_cannot_hold_is_a_missing_value(self, value):
+        """これまでは、1 枚でもあると、全部のカードを取れなかった(HTTP 500)。"""
+        cards = {
+            "odd": KpiCard(title="平均", query=f"SELECT {value}", target=75),
+            "good": KpiCard(title="件数", query="SELECT 3"),
+        }
+        config = MonitorConfig(kpis=cards)
+        client = TestClient(create_app(config, AppSettings(database_url="sqlite://")))
+        odd, good = client.get("/api/kpis").json()["kpis"]
+        assert (odd["value"], odd["display"]) == (None, "—")
+        assert (odd["status"], odd["failed"]) == ("neutral", False)
+        assert good["value"] == 3
+
     def test_chart_embedded_in_page(self, fclient):
         html = fclient.get("/table/products_view").text
         assert 'id="chart"' in html and "chart-config" in html

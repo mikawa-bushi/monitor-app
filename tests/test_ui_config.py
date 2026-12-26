@@ -10,11 +10,12 @@ U01 の完了条件を網羅する:
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 from pydantic import ValidationError
 
-from monitor_app import MonitorConfig, ViewDef
+from monitor_app import FormDef, MonitorConfig, TableDef, ViewDef
 from monitor_app.api.routers.pages import _nav_groups
 from monitor_app.integrations import netdiag, network_checker, procdiag
 from monitor_app.settings.declarative import ChartDef, DashboardConfig
@@ -28,6 +29,22 @@ def _make_view(*, with_chart: bool = True) -> ViewDef:
     """テスト用 ViewDef ヘルパ。"""
     chart = ChartDef(type="line", x="ts", y="val") if with_chart else None
     return ViewDef(query="SELECT 1 AS ts, 2 AS val", chart=chart)
+
+
+@pytest.mark.parametrize("name", ["", "入荷/出荷"])
+def test_names_that_do_not_fit_in_a_page_address_are_refused(name):
+    """これまでは起動でき、ほとんどのページが HTTP 500 になっていた。"""
+    address = "ページの URL に使うため"
+    with pytest.raises(
+        ValidationError, match=re.escape(f"views['{name}']: ") + f".*{address}"
+    ):
+        MonitorConfig(views={"ok": _make_view(), name: _make_view()})
+    table = TableDef(columns=["id"], primary_key="id", form=FormDef())
+    with pytest.raises(
+        ValidationError, match=re.escape(f"tables['{name}']: ") + f".*{address}"
+    ):
+        MonitorConfig(tables={name: table})
+    MonitorConfig(tables={name: TableDef(columns=["id"], primary_key="id")})
 
 
 def test_dashboard_views_unknown_name_raises():

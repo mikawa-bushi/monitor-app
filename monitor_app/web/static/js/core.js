@@ -36,7 +36,8 @@
 //   MonitorCore.checkRevision(response)
 //       応答の X-Monitor-Config(使う設定の版)が、ページの <meta name="monitor-config"> と
 //       違えば(設定ページで保存した)ページを読み直す。getJson は自動で呼ぶ。meta の無い
-//       ページ(設定ページなど)では何もしない。
+//       ページ(設定ページなど)では何もしない。getJson は、ログインの期限が切れたとき(401)も
+//       読み直す(サーバーがログインの画面へ送る)。
 //   MonitorCore.holdReload(onChange)
 //       設定が変わっても読み直さず、変わるたびに onChange() を呼ぶようにする(編集の途中の
 //       画面が、ほかの人の保存で消えないように)。
@@ -51,19 +52,30 @@
   var reloading = false;
   var onChange = null; // holdReload で渡された関数
 
+  function reload() {
+    if (reloading) return;
+    reloading = true;
+    window.location.reload();
+  }
+
   // 設定ページで保存すると、応答の版が変わる。タイトル・グラフの管理限界線などは
   // ページを描いたときの設定なので、読み直して新しい設定にする(大型表示も自動で追従)。
   function checkRevision(res) {
     var current = res && res.headers ? res.headers.get("X-Monitor-Config") : null;
-    if (!REVISION || !current || current === REVISION || reloading) return false;
+    if (!REVISION || !current || current === REVISION) return;
     if (onChange) {
       REVISION = current; // 次に変わるまで呼ばない
       onChange();
-      return false;
+    } else {
+      reload();
     }
-    reloading = true;
-    window.location.reload();
-    return true;
+  }
+
+  // ログインの期限が切れたら読み直す。サーバーがログインの画面へ送り、ログインすると元の画面に戻る。
+  // 開いたばかりのページが 401 を受けるのは、期限のせいではない(プロキシが API だけを断っているなど)。
+  // 読み直しを繰り返さないように、開いて 1 分たつまでは読み直さない
+  function checkLogin(res) {
+    if (res.status === 401 && REVISION && !onChange && performance.now() > 60000) reload();
   }
 
   function holdReload(callback) {
@@ -156,6 +168,7 @@
       if (signal) init.signal = signal;
       var res = await fetch(url(path), init);
       checkRevision(res);
+      checkLogin(res);
       if (!res.ok) throw new HttpError(res.status);
       if (!track) return await res.json();
       // ETag(サーバーが付ける版)が前回と同じなら本文を読まずに済ませる
