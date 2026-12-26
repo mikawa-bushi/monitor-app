@@ -1139,6 +1139,7 @@ def test_dashboard_shows_the_alerts_even_without_its_charts(server, tab):
     tab.send("Network.setBlockedURLs", {"urls": ["*/chart-view.js*"]})
     tab.goto(_url(server, "/"))
     tab.wait_for('document.querySelector("#alert-banner .alert-item") !== null')
+    assert tab.eval("typeof window.MonitorChart") == "undefined"
 
 
 def test_dashboard_says_no_alerts_only_while_it_can_tell(server, tab):
