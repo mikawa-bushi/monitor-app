@@ -35,6 +35,7 @@ EDITABLE_FIELDS: tuple[str, ...] = (
     "views",
     "kpis",
     "alerts",
+    "alert_display",
     "kiosk",
     "dashboard",
 )

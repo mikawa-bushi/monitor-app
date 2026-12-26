@@ -426,6 +426,7 @@ config = MonitorConfig(
 | `tables` | `{}` | Table name → `TableDef` |
 | `views` | `{}` | View name → `ViewDef` |
 | `alerts` | `[]` | List of `AlertRule` |
+| `alert_display` | `AlertDisplay()` | How active alerts look on the screens: `AlertDisplay` |
 | `kpis` | `{}` | KPI name → `KpiCard` |
 | `kiosk` | (unset) | `KioskConfig`. Without it `/kiosk` still works and rotates all views every 15 seconds in the dark theme |
 | `sources` | `{}` | Source name → `SourceDef` |
@@ -516,6 +517,17 @@ config = MonitorConfig(
 | `level` | `"warning"` | `"info"`, `"warning"` or `"critical"`. The pages show お知らせ, 注意 or 重大 |
 | `message` | `""` | Text for the pages and the notifications. Empty: a text such as `temp_trend.temp > 80.0` |
 | `notify` | `[]` | Channels (`"console"`, `"webhook"`, `"email"`). The pages show the alert without any channel |
+| `enabled` | `True` | `False` keeps the rule in the settings but switches it off: it is not evaluated and sends nothing |
+
+**`AlertDisplay`** (`alert_display`; only how alerts look. Evaluation, notifications and `/api/alerts` ignore it)
+
+| Key | Default | Description |
+|---|---|---|
+| `critical` | `"rows"` | How `"critical"` alerts are shown: `"rows"` (one by one) or `"summary"` (folded into one row). They cannot be hidden: switch a rule off with `enabled=False` or lower its `level` instead |
+| `warning` | `"rows"` | How `"warning"` alerts are shown: `"rows"`, `"summary"` or `"off"` (not shown) |
+| `info` | `"rows"` | How `"info"` alerts are shown: `"rows"`, `"summary"` or `"off"` |
+| `blink` | `True` | The frame and the light of a `"critical"` alert blink. `False` keeps them steady |
+| `hold_kiosk` | `True` | While a `"critical"` alert is active, the wallboard stays on its view. `False` keeps the rotation going |
 
 **`KpiCard`** (values of `kpis`)
 
@@ -1023,6 +1035,7 @@ It answers `200` when the database responds to `SELECT 1` and `503` (with
 | `GET/PUT/DELETE /api/settings` | Settings editable in the browser / check and save (`{"settings": {...}, "revision": "..."}`; an error that the save adds → `422`, saved by someone else first → `409`) / return to `config.py`. Admin feature. `issues` lists the problems found; those that stop the save have `blocking: true`. `ok` is `true` only when there is no error at all, so a save next to an older error succeeds with `ok: false` |
 | `PATCH /api/settings` | Change and save only the fields you send, for example `{"settings": {"dashboard": {"columns": 2}}, "revision": "..."}` (JSON Merge Patch: `null` removes a field, a list is replaced as a whole). `revision` is required. Checks and response as for `PUT`; a field that cannot be changed in the browser → `422`. Admin feature |
 | `POST /api/settings/check` | Check without saving (same rules as `monitor-app check`). Admin feature |
+| `POST /api/settings/alert-preview` | Try one alert rule (the fields of `AlertRule`) on the current data without saving or notifying, for example `{"view": "temp_trend", "column": "temp", "op": ">", "value": 80}`. Returns the rows of the view (`rows`), the rows that match (`matches`), the lowest and highest value in the column now (`min`, `max`) and what the screens would show (`alert`, the shape of an `/api/alerts` item; its `count` is 0 when no row matches). `problem` says why the rule cannot fire, for example because the column does not exist or holds no number. Admin feature |
 | `POST /api/upload/{table}` | CSV upload (multipart `file`, `mode=append` or `replace`, `force`). Admin feature |
 | `POST /api/login` | Log in (form fields `key` and `next`). A matching key sets the session cookie and redirects to `next` (default `/`); a wrong key redirects to `/login?error=1` (both `303`) |
 | `POST /api/logout` | Log out: ends the session on the server (until the server restarts), deletes the cookie and redirects to `/login` (`303`) |

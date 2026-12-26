@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, inspect, text
 
 from monitor_app import (
+    AlertDisplay,
     AlertRule,
     ChartDef,
     DashboardCard,
@@ -493,6 +494,58 @@ def test_put_without_the_layout_as_older_clients_send_it_means_the_defaults():
     assert app.state.config.dashboard == DashboardConfig(columns=2)
 
 
+def test_put_without_the_alert_keys_as_older_clients_send_it_means_the_defaults():
+    config = _config(
+        alerts=[AlertRule(**_RULE, enabled=False)],
+        alert_display=AlertDisplay(info="off", blink=False),
+    )
+    app = _app(config)
+    client = TestClient(app)
+    body = _load(client)
+    del body["settings"]["alert_display"], body["settings"]["alerts"][0]["enabled"]
+    res = _save(client, body, body["settings"])
+    assert res.status_code == 200, res.text
+    assert app.state.config.alert_display == AlertDisplay()
+    assert app.state.config.alerts == [AlertRule(**_RULE)]
+
+
+def test_alert_display_is_changed_field_by_field_and_survives_a_restart(tmp_path):
+    url = f"sqlite:///{tmp_path / 'db.sqlite'}"
+    config = _config(alert_display=AlertDisplay(warning="summary"))
+    client = TestClient(_app(config, database_url=url))
+    res = _patch(client, {"alert_display": {"info": "off", "blink": False}})
+    assert res.status_code == 200, res.text
+    app = _app(config, database_url=url)
+    expected = AlertDisplay(warning="summary", info="off", blink=False)
+    assert app.state.config.alert_display == expected
+    assert _stored(app) == {"alert_display": {"info": "off", "blink": False}}
+
+
+def test_critical_alerts_cannot_be_hidden():
+    client = TestClient(_app())
+    res = _patch(client, {"alert_display": {"critical": "off"}})
+    assert res.status_code == 422
+    [issue] = res.json()["issues"]
+    assert issue["message"].startswith("alert_display → critical")
+    assert issue["blocking"] is True
+
+
+def test_an_alert_is_switched_off_and_on_without_a_restart():
+    client = TestClient(_app(_config(alerts=[AlertRule(**_RULE)])))
+    rows = [{"id": 1, "line": "A", "temp": 90}]
+    client.post("/api/ingest/readings", json=rows)
+
+    def alerts() -> int:
+        client.get("/api/views/hot")
+        return len(client.get("/api/alerts").json()["alerts"])
+
+    assert alerts() == 1
+    for enabled in (False, True):
+        res = _patch(client, {"alerts": [{**_RULE, "enabled": enabled}]})
+        assert res.status_code == 200, res.text
+        assert alerts() == int(enabled)
+
+
 def test_reset_returns_to_config_py():
     app = _app()
     client = TestClient(app)
@@ -746,6 +799,17 @@ def test_an_error_that_the_save_adds_stops_it(change, added):
         assert [code for code, blocking in _errors(res) if blocking] == [added]
     assert app.state.config is before
     assert _stored(app) is None
+
+
+def test_a_rule_on_a_missing_column_is_kept_only_while_it_is_off():
+    client = TestClient(_app())
+    res = _patch(client, {"alerts": [{**_BAD_RULE, "enabled": False}]})
+    assert res.status_code == 200, res.text
+    [issue] = res.json()["issues"]
+    assert (issue["level"], issue["code"]) == ("warning", "alert-column")
+    res = _patch(client, {"alerts": [_BAD_RULE]})
+    assert res.status_code == 422
+    assert _errors(res) == [("alert-column", True)]
 
 
 def test_check_tells_what_would_stop_the_save():

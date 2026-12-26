@@ -1,7 +1,8 @@
 """画面での設定の編集(管理の機能)。
 
 ``GET`` で使う設定と入力欄の候補を返し、``POST /check`` で点検だけ、``PUT`` で点検して
-保存し(``PATCH`` は変える項目だけを送る)、``DELETE`` で config.py の設定に戻す。保存・
+保存し(``PATCH`` は変える項目だけを送る)、``DELETE`` で config.py の設定に戻す。
+``POST /alert-preview`` は、保存する前のアラートのルールを今のデータに当てはめる。保存・
 リセットはサーバーを止めずに反映する
 (:meth:`~monitor_app.container.Services.sync_config`)。開いている画面は、応答の
 ``X-Monitor-Config`` ヘッダ(SSE では ``reload`` イベント)で設定が変わったことを知り、
@@ -20,12 +21,23 @@ from typing import Any
 import anyio
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from ...checks import has_errors
+from ...exceptions import InvalidPayloadError
+from ...services.alert_service import AlertEngine
 from ...services.settings_service import EditResult, SettingsEditor
+from ...services.view_service import ViewService
+from ...settings.declarative import AlertRule, collect_config_warnings
+from ...settings.loader import validation_messages
 from ...settings.overrides import editable_settings
-from ..deps import get_actor, get_settings_editor, require_admin
+from ..deps import (
+    get_actor,
+    get_alert_engine,
+    get_settings_editor,
+    get_view_service,
+    require_admin,
+)
 
 router = APIRouter(prefix="/api/settings", tags=["Settings"])
 
@@ -96,6 +108,27 @@ async def check_ui_settings(
     """画面の内容を点検する(保存はしない)。``monitor-app check`` と同じ判定。"""
     result = await anyio.to_thread.run_sync(editor.check, body.settings)
     return _result_body(result)
+
+
+@router.post("/alert-preview")
+def preview_alert(
+    body: dict[str, Any],
+    views: ViewService = Depends(get_view_service),
+    engine: AlertEngine = Depends(get_alert_engine),
+    _: None = Depends(require_admin),
+):
+    """アラートのルール 1 つを今のデータに当てはめる(保存も通知もしない)。
+
+    ``rows`` はビューの行数、``matches`` は条件に当てはまる行数、``min``・``max`` は列の
+    今の値の範囲、``alert`` は画面に出る形(``/api/alerts`` の 1 件と同じ)。このままでは
+    出ることのないルールなら、``problem`` にその理由が入る。
+    """
+    with collect_config_warnings(display=False):
+        try:
+            rule = AlertRule.model_validate(body)
+        except ValidationError as exc:
+            raise InvalidPayloadError("; ".join(validation_messages(exc))) from exc
+    return engine.preview(rule, views.get_snapshot(rule.view).payload)
 
 
 _SAVE_RESPONSES = {

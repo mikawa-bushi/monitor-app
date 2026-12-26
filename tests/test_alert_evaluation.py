@@ -12,7 +12,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from monitor_app import AlertRule, MonitorConfig, TableDef, ViewDef
+from monitor_app import AlertDisplay, AlertRule, MonitorConfig, TableDef, ViewDef
 from monitor_app.api.routers.views import _sse_event_stream
 from monitor_app.main import create_app
 from monitor_app.services.alert_scheduler import AlertScheduler
@@ -110,8 +110,82 @@ def test_older_snapshot_does_not_overwrite_a_newer_evaluation(notified):
 
 
 # ---------------------------------------------------------------------------
+# 止めてあるルール(enabled=False)
+# ---------------------------------------------------------------------------
+def _with_rules(*changes: dict) -> MonitorConfig:
+    """_config() のルールの一部を変えたものを並べた設定。"""
+    config = _config()
+    [rule] = config.alerts
+    config.alerts = [rule.model_copy(update=change) for change in changes]
+    return config
+
+
+def _levels(engine: AlertEngine) -> list[str]:
+    return [alert["level"] for alert in engine.active_alerts()]
+
+
+def test_a_disabled_rule_is_neither_evaluated_nor_notified(notified):
+    engine = AlertEngine(_with_rules({"enabled": False}), _settings())
+    engine.evaluate_view("v", [{"temp": 95}])
+    assert engine.active_alerts() == []
+    assert notified == []
+
+
+def test_switching_a_rule_off_clears_its_alert_without_a_recovery_notice(notified):
+    engine = AlertEngine(_config(), _settings())
+    engine.evaluate_view("v", [{"temp": 95}])
+    engine.reconfigure(_with_rules({"enabled": False}))
+    assert engine.active_alerts() == []
+    engine.evaluate_view("v", [{"temp": 20}])
+    assert [subject for subject, _ in notified] == ["異常検知: v"]
+
+    engine.reconfigure(_config())  # 動かし直すと、違反していれば新しく知らせる
+    engine.evaluate_view("v", [{"temp": 95}])
+    assert [subject for subject, _ in notified] == ["異常検知: v"] * 2
+
+
+def test_a_new_level_and_message_show_before_the_next_evaluation(notified):
+    engine = AlertEngine(_config(), _settings())
+    engine.evaluate_view("v", [{"temp": 95}, {"temp": 96}])
+    engine.reconfigure(_with_rules({"level": "info", "message": "温度が高めです"}))
+    [alert] = engine.active_alerts()
+    assert (alert["level"], alert["message"]) == ("info", "温度が高めです")
+    assert alert["count"] == 2
+    assert len(notified) == 1  # 発火中のままなので、知らせ直さない
+
+
+@pytest.mark.parametrize("order", [[True, False], [False, True]])
+def test_a_disabled_rule_with_the_same_condition_changes_nothing(notified, order):
+    engine = AlertEngine(_config(), _settings())
+    engine.evaluate_view("v", [{"temp": 95}])
+    engine.reconfigure(
+        _with_rules(
+            *({"enabled": on, "level": "critical" if on else "info"} for on in order)
+        )
+    )
+    assert _levels(engine) == ["critical"]
+    engine.evaluate_view("v", [{"temp": 96}])
+    assert _levels(engine) == ["critical"]
+    assert [subject for subject, _ in notified] == ["異常検知: v"]
+    engine.evaluate_view("v", [{"temp": 20}])
+    assert engine.active_alerts() == []
+    assert [subject for subject, _ in notified] == ["異常検知: v", "復帰: v"]
+
+
+# ---------------------------------------------------------------------------
 # HTTP の読み取り経路
 # ---------------------------------------------------------------------------
+def test_alert_display_changes_neither_the_api_nor_the_notifications(notified):
+    config = _with_rules({"level": "warning"})
+    config.alert_display = AlertDisplay(warning="off")
+    client = TestClient(create_app(config, _settings()))
+    client.post("/api/ingest/t", json=[{"id": 1, "temp": 95}])
+    alerts = client.get("/api/views/v").json()["alerts"]
+    assert [a["level"] for a in alerts] == ["warning"]
+    assert client.get("/api/alerts").json()["alerts"] == alerts
+    assert [level for _, level in notified] == ["warning"]
+
+
 def test_paged_get_does_not_evaluate_but_reports_active_alerts(app, evaluations):
     client = TestClient(app)
     page = client.get("/api/views/v", params={"limit": 1}).json()

@@ -309,6 +309,7 @@ config = MonitorConfig(
 | `tables` | `{}` | テーブル名 → `TableDef` |
 | `views` | `{}` | ビュー名 → `ViewDef` |
 | `alerts` | `[]` | `AlertRule` のリスト |
+| `alert_display` | `AlertDisplay()` | 発生中のアラートの画面での見せ方。`AlertDisplay` |
 | `kpis` | `{}` | KPI の名前 → `KpiCard` |
 | `kiosk` | (未設定) | `KioskConfig`。未設定でも `/kiosk` は開け、すべてのビューを 15 秒ごとにダークテーマで切り替える |
 | `sources` | `{}` | ソースの名前 → `SourceDef` |
@@ -399,6 +400,17 @@ config = MonitorConfig(
 | `level` | `"warning"` | `"info"`・`"warning"`・`"critical"`。画面には「お知らせ」「注意」「重大」と出る |
 | `message` | `""` | 画面と通知に出す文。空なら `temp_trend.temp > 80.0` のような文を作る |
 | `notify` | `[]` | 通知先(`"console"`・`"webhook"`・`"email"`)。画面には通知先が無くても出る |
+| `enabled` | `True` | `False` なら、設定に残したまま止める(評価も通知もしない) |
+
+**`AlertDisplay`**(`alert_display`。画面での見せ方だけを決める。評価・通知・`/api/alerts` には効かない)
+
+| キー | 既定値 | 説明 |
+|---|---|---|
+| `critical` | `"rows"` | `"critical"` のアラートの出し方。`"rows"`(1 件ずつ)か `"summary"`(1 行にまとめる)。出さない設定は無い。要らないルールは `enabled=False` で止めるか、`level` を下げる |
+| `warning` | `"rows"` | `"warning"` のアラートの出し方。`"rows"`・`"summary"`・`"off"`(出さない) |
+| `info` | `"rows"` | `"info"` のアラートの出し方。`"rows"`・`"summary"`・`"off"` |
+| `blink` | `True` | `"critical"` のアラートの枠とランプを点滅させる。`False` なら点いたままにする |
+| `hold_kiosk` | `True` | `"critical"` のアラートの間、大型表示はそのビューに留まる。`False` なら切り替えを続ける |
 
 **`KpiCard`**(`kpis` の値)
 
@@ -727,6 +739,7 @@ DB が `SELECT 1` に応答すれば `200`、応答しなければ `503`(`"statu
 | `GET/PUT/DELETE /api/settings` | 画面で編集できる設定の取得 / 点検して保存(`{"settings": {...}, "revision": "..."}`。この保存で増えるエラーは `422`、ほかの人が先に保存していたら `409`)/ `config.py` の設定に戻す。管理の機能。`issues` は見つかった問題で、保存を止めるものは `blocking` が `true`。`ok` はエラーが 1 つも無いか(前からあるエラーがあれば、保存できても `false`) |
 | `PATCH /api/settings` | 送った項目だけを変えて保存する。例: `{"settings": {"dashboard": {"columns": 2}}, "revision": "..."}`(JSON Merge Patch。`null` はその項目を消し、リストは丸ごと置き換わる)。`revision` は必須。点検と応答は `PUT` と同じで、画面で変えられない項目は `422`。管理の機能 |
 | `POST /api/settings/check` | 保存せずに点検する(`monitor-app check` と同じ判定)。管理の機能 |
+| `POST /api/settings/alert-preview` | アラートのルール 1 つ(`AlertRule` の項目)を、保存も通知もせずに今のデータで試す。例: `{"view": "temp_trend", "column": "temp", "op": ">", "value": 80}`。ビューの行数 `rows`、当てはまる行数 `matches`、列の今の最小と最大 `min`・`max`、画面に出る内容 `alert`(`/api/alerts` の 1 件と同じ形。当てはまる行が無ければ `count` は 0)を返す。列が無い、数値が無いなどで出ないルールなら、`problem` に理由が入る。管理の機能 |
 | `POST /api/upload/{table}` | CSV の取り込み(multipart の `file`、`mode=append` か `replace`、`force`)。管理の機能 |
 | `POST /api/login` | ログイン(フォームの `key` と、戻り先の `next`)。キーが合えばセッションの Cookie を付けて `next`(既定は `/`)へ、合わなければ `/login?error=1` へ移動する(`303`) |
 | `POST /api/logout` | ログアウト。セッションを無効にし(サーバーを再起動するまで)、Cookie を消して `/login` へ移動する(`303`) |

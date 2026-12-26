@@ -338,6 +338,7 @@
         theme: kiosk ? kiosk.theme : "dark",
       },
       dashboard: Object.assign({}, settings.dashboard, { views: settings.dashboard.views.slice() }),
+      alert_display: settings.alert_display,
     };
   }
 
@@ -418,7 +419,9 @@
       kiosk: m.kiosk.enabled
         ? { views: m.kiosk.views, rotate_seconds: m.kiosk.rotate_seconds, theme: m.kiosk.theme }
         : null,
-      dashboard: m.dashboard, // この画面に出していない項目(カードの並び)も、そのまま返す
+      // この画面に出していない項目(カードの並び・アラートの見せ方)も、そのまま返す
+      dashboard: m.dashboard,
+      alert_display: m.alert_display,
     });
   }
 

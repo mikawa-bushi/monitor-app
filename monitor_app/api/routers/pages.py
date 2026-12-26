@@ -130,7 +130,7 @@ def index(
             views=list(config.views.keys()),
             has_kiosk=config.kiosk is not None,
             has_kpis=bool(layout.kpis),
-            has_alert_rules=bool(config.alerts),
+            has_alert_rules=any(rule.enabled for rule in config.alerts),
             refresh_interval_ms=config.refresh_interval_ms,
             form_tables=[
                 {"name": name, "heading": t.form.heading(name)}

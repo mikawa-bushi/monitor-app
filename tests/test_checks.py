@@ -138,6 +138,17 @@ def test_query_that_cannot_be_wrapped_is_reported_but_columns_still_checked():
     assert _codes(issues) == [("error", "chart-column"), ("warning", "sql-limit-wrap")]
 
 
+def test_a_wrong_column_of_a_disabled_alert_is_only_a_warning():
+    rule = {"view": "v", "column": "Temp", "op": ">", "value": 30}
+    config = _base(
+        views={"v": ViewDef(query="SELECT ts, temp FROM sensors")},
+        alerts=[AlertRule(**rule, enabled=False)],
+    )
+    issues = run_checks(config, _settings())
+    assert _codes(issues) == [("warning", "alert-column")]
+    assert issues[0].hint == "'temp' の誤りではありませんか?"
+
+
 def test_internal_tables_and_tables_only_in_the_db_file(tmp_path):
     db_path = tmp_path / "app.db"
     with closing(sqlite3.connect(db_path)) as conn:

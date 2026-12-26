@@ -143,6 +143,7 @@ def test_returned_cards_are_copies(memory_db):
             "display": "1",
             "unit": "",
             "target": None,
+            "higher_is_better": True,
             "status": "neutral",
             "link_view": None,
         }

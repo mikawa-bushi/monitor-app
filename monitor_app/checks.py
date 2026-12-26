@@ -704,7 +704,7 @@ class _SqlChecker:
             if rule.column not in accepted:
                 self.issues.append(
                     Issue(
-                        self._level(),
+                        self._level() if rule.enabled else "warning",
                         "alert-column",
                         f"alerts[{i}] の列 '{rule.column}' はビュー '{rule.view}' の"
                         f"結果にありません。このアラートは発火しません"

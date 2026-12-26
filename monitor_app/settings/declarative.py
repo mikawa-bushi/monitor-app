@@ -456,11 +456,27 @@ class AlertRule(_ConfigModel):
     level: Literal["info", "warning", "critical"] = "warning"
     message: str = ""  # 空ならルールから自動生成
     notify: list[str] = Field(default_factory=list)  # 通知チャネル名
+    enabled: bool = True  # False なら設定に残すだけで、評価も通知もしない
 
     def describe(self) -> str:
         if self.message:
             return self.message
         return f"{self.view}.{self.column} {self.op} {self.value}"
+
+
+class AlertDisplay(_ConfigModel):
+    """発生中のアラートの画面での見せ方。評価・通知・``/api/alerts`` には効かない。
+
+    レベルごとに、1 件ずつの行(``rows``)・1 行にまとめる(``summary``)・出さない
+    (``off``)を選ぶ。critical は ``off`` にできない(危険な状態なのに、画面からは
+    何も無いように見えるため。要らないルールは止めるか、レベルを下げる)。
+    """
+
+    critical: Literal["rows", "summary"] = "rows"
+    warning: Literal["rows", "summary", "off"] = "rows"
+    info: Literal["rows", "summary", "off"] = "rows"
+    blink: bool = True  # critical の枠とランプを点滅させる(False なら点いたまま)
+    hold_kiosk: bool = True  # critical の間、大型表示はそのビューに留まる
 
 
 class KpiCard(_ConfigModel):
@@ -588,6 +604,7 @@ class MonitorConfig(_ConfigModel):
     tables: dict[str, TableDef] = Field(default_factory=dict)
     views: dict[str, ViewDef] = Field(default_factory=dict)
     alerts: list[AlertRule] = Field(default_factory=list)  # フェーズ1
+    alert_display: AlertDisplay = Field(default_factory=AlertDisplay)
     kpis: dict[str, KpiCard] = Field(default_factory=dict)  # フェーズ2
     kiosk: KioskConfig | None = None  # フェーズ1
     sources: dict[str, SourceDef] = Field(default_factory=dict)  # 外部データソース

@@ -980,9 +980,11 @@ def _type(tab: Tab, selector: str, value: str) -> None:
 def test_settings_page_edits_a_view_and_saves_it(server, tab):
     try:
         _save(
-            server, dashboard={"cards": [{"view": "orders_summary", "width": "wide"}]}
+            server,
+            dashboard={"cards": [{"view": "orders_summary", "width": "wide"}]},
+            alert_display={"info": "off"},
         )
-        layout = _settings(server)["settings"]["dashboard"]
+        before = _settings(server)["settings"]
         _login_as_admin(tab, server, "/settings")
         _settings_loaded(tab)
         tab.eval('document.querySelector("[data-tab=views]").click(); 1')
@@ -1000,7 +1002,9 @@ def test_settings_page_edits_a_view_and_saves_it(server, tab):
         status, body = _request(server, "GET", ROOT + "/api/views/users_view")
         assert status == 200 and json.loads(body)["title"] == "利用者の一覧"
         # この画面に出していない項目は、保存しても変わらない
-        assert _settings(server)["settings"]["dashboard"] == layout
+        after = _settings(server)["settings"]
+        assert after["dashboard"] == before["dashboard"]
+        assert after["alert_display"] == before["alert_display"]
         assert "views" in tab.eval("location.hash")  # 保存の後も同じタブのまま
         assert tab.errors() == []
     finally:
