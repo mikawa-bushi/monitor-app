@@ -156,6 +156,7 @@ MODULES = [
         1,
         [
             ("settings/runtime.py", "環境変数 MONITOR_*"),
+            ("settings/envfile.py", ".env を読む"),
             ("settings/declarative.py", "config.py の形"),
             ("settings/loader.py", "config.py を読む"),
             ("settings/overrides.py", "画面の設定を重ねる"),

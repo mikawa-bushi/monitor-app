@@ -21,12 +21,12 @@ from pathlib import Path
 import pytest
 import yaml
 from contract import helpers
-from dotenv import dotenv_values
 from typer.testing import CliRunner
 
 from monitor_app import deploy as deploy_mod
 from monitor_app.cli import app
 from monitor_app.deploy import DeployError, ensure_api_key, plan_deploy_files
+from monitor_app.settings.envfile import read_env_file
 
 ROOT = Path(__file__).parent.parent
 
@@ -50,7 +50,7 @@ def project(tmp_path) -> Path:
 
 
 def _key(project: Path) -> str | None:
-    return dotenv_values(project / ".env").get("MONITOR_API_KEY")
+    return read_env_file(project / ".env").get("MONITOR_API_KEY")
 
 
 # ---------------------------------------------------------------------------
@@ -95,7 +95,7 @@ def test_blank_key_line_gets_a_generated_key_after_it(project):
     )
     result = ensure_api_key(project)
     assert result.generated and result.path == project.resolve() / ".env"
-    values = dotenv_values(project / ".env")
+    values = read_env_file(project / ".env")
     assert values["MONITOR_PORT"] == "9991"  # 既存の設定は残す
     assert values["MONITOR_API_KEY"] and len(values["MONITOR_API_KEY"]) >= 32
     assert ensure_api_key(project).generated is False  # 2 回目は何もしない

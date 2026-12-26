@@ -8,9 +8,9 @@ from pathlib import Path
 
 import pytest
 from contract import helpers
-from dotenv import dotenv_values
 
 from monitor_app.settings import ConfigWarning
+from monitor_app.settings.envfile import read_env_file
 from monitor_app.settings.loader import load_config_with_warnings
 from monitor_app.settings.runtime import (
     AppSettings,
@@ -42,7 +42,7 @@ def test_env_example_mentions_only_real_settings():
 
 
 def test_env_example_active_lines_keep_the_previous_values(tmp_path):
-    active = dotenv_values(ENV_EXAMPLE)
+    active = read_env_file(ENV_EXAMPLE)
     assert active == {
         "MONITOR_DATABASE_URL": "sqlite:///instances/database.db",
         "MONITOR_HOST": "127.0.0.1",

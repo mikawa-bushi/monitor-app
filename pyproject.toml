@@ -34,7 +34,6 @@ dependencies = [
     # 入れれば、uvicorn が自動で使う
     "uvicorn>=0.47,<1.0",
     "pydantic>=2.9,<3.0",
-    "pydantic-settings>=2.3,<3.0",
     # 2.0.8 未満は PostgreSQL で 256 文字以上の文字列が 255 文字に切り詰められて
     # 保存される(バインド値に ::VARCHAR(255) のキャストが付くため)
     "sqlalchemy>=2.0.8,<3.0",

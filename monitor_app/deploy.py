@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from .security import KeyProblem, api_key_problems, generate_api_key
+from .settings.envfile import read_env_file
 
 #: 生成できる対象(この順に生成・表示する)。
 TARGETS = ("systemd", "windows")
@@ -318,12 +319,10 @@ class ApiKeyResult:
 
 
 def _configured_api_key(path: Path) -> str | None:
-    from dotenv import dotenv_values
-
     if not path.is_file():
         return None
     try:
-        value = dotenv_values(path, encoding="utf-8").get(API_KEY_ENV)
+        value = read_env_file(path).get(API_KEY_ENV)
     except (OSError, UnicodeDecodeError) as exc:
         raise DeployError(f".env を読めません: {path}({exc})") from exc
     return value if value and value.strip() else None
