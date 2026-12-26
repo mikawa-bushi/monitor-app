@@ -234,7 +234,11 @@ class _ConfigModel(BaseModel):
     受け付ける値・既定値・JSON スキーマは変わらない。別名(Threshold の ``class``)と
     ``populate_by_name`` を考慮する。``extra="allow"`` は使わない(誤ったキーが
     ``model_dump`` に紛れ込み、セルスタイルの JSON などへ漏れるため)。
+
+    数値の項目に NaN・無限大は書けない(JSON にできず、設定ページや画面が開けなくなる)。
     """
+
+    model_config = ConfigDict(allow_inf_nan=False)
 
     @model_validator(mode="before")
     @classmethod
