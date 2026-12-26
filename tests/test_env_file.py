@@ -163,12 +163,26 @@ class _AllRenamed(AppSettings):
     model_config = ConfigDict(alias_generator="COMPANY_{}".format)
 
 
+class _Strict(AppSettings):
+    """.env の MONITOR_API_KYE のような誤りで、起動を止めるつもりのクラス。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class _Open(AppSettings):
+    """.env に足した MONITOR_ の値を、項目を書かずに読むつもりのクラス。"""
+
+    model_config = ConfigDict(extra="allow")
+
+
 @pytest.mark.parametrize(
     ("settings", "word"),
     [
         (_Vault, "settings_customise_sources"),
         (_Renamed, "alias"),
         (_AllRenamed, "alias"),
+        (_Strict, "extra"),
+        (_Open, "extra"),
     ],
 )
 def test_a_subclass_that_would_lose_its_api_key_is_an_error(
@@ -181,7 +195,7 @@ def test_a_subclass_that_would_lose_its_api_key_is_an_error(
 
 def test_a_subclass_keeps_the_options_of_pydantic():
     class Settings(AppSettings):
-        model_config = ConfigDict(frozen=True)
+        model_config = ConfigDict(frozen=True, extra="ignore")
         line: str = "A"
         started: threading.Event | None = None
 

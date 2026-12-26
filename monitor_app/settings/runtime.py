@@ -90,6 +90,8 @@ class AppSettings(BaseModel):
         # 継承したクラスに書いてあっても効かないもの(どれも、pydantic-settings では使えた)。
         # 黙って読み飛ばすと、API キーが無いまま動く
         options = self.model_config.keys() - ConfigDict.__annotations__.keys()
+        if self.model_config.get("extra", "ignore") != "ignore":
+            options.add("extra")  # .env の知らない名前には効かない
         unused = [f"model_config の {option}" for option in sorted(options)]
         fields = type(self).model_fields.values()
         if any(field.alias or field.validation_alias for field in fields):
