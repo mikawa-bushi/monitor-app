@@ -111,14 +111,17 @@ body.alert-steady .status-light.critical { animation: none; }
 /* --- アラートの行(大型用に拡大。1 行ずつ、その重大さの濃い色で塗る)--- */
 body.kiosk .alert-banner { margin-bottom: 1.5vmin; font-size: max(16px, 3.4vmin); line-height: 1.3; }
 body.kiosk .alert-item { gap: 0.1em 0.8em; padding: 0.3em 0.7em; }
-body.kiosk .alert-item.level-critical { color: var(--on-andon-critical); background: var(--andon-critical); }
-body.kiosk .alert-item.level-warning { color: var(--on-andon-warning); background: var(--andon-warning); }
-body.kiosk .alert-item.level-info { background: var(--info-bg); }
+body.kiosk .alert-item.level-critical,
+body.kiosk .alert-more.level-critical { color: var(--on-andon-critical); background: var(--andon-critical); }
+body.kiosk .alert-item.level-warning,
+body.kiosk .alert-more.level-warning { color: var(--on-andon-warning); background: var(--andon-warning); }
+body.kiosk .alert-item.level-info,
+body.kiosk .alert-more.level-info { background: var(--info-bg); }
 body.kiosk .alert-level { gap: 0.3em; padding: 0; font-size: inherit; color: inherit; background: none; }
 body.kiosk .alert-count { color: inherit; }
 body.kiosk .alert-source,
-body.kiosk .alert-more > summary { font-size: 0.7em; }
-body.kiosk .alert-more > summary { padding: 0.4em 1em; }
+body.kiosk .alert-more { font-size: 0.7em; }
+body.kiosk .alert-more { margin: 0; padding: 0.4em 1em; font-weight: 600; } /* 入りきらない件数 */
 /* 縦長の画面: 1 行に収まらないので、スマホと同じ 2 段にする */
 @media (max-aspect-ratio: 1/1) {
   body.kiosk .alert-item { grid-template-columns: auto minmax(0, 1fr); }
@@ -138,6 +141,15 @@ body.kiosk .alert-more > summary { padding: 0.4em 1em; }
   line-height: 1.4;
   color: var(--muted);
   background: var(--bg);
+}
+.kiosk-message {
+  display: grid;
+  place-content: center;
+  height: 100%;
+  margin: 0;
+  font-size: max(16px, 3.4vmin);
+  font-weight: 600;
+  color: var(--warning-text);
 }
 table.kiosk-table { width: 100%; border-collapse: collapse; }
 table.kiosk-table thead th {
@@ -164,6 +176,7 @@ table.kiosk-table tbody td {
   justify-content: center;
   gap: 1vw;
   padding-top: 1.2vmin;
+  isolation: isolate; /* 下の ::before を、ほかのボタンの後ろに置くため */
 }
 .kiosk-dots .view-pill {
   position: relative;
@@ -179,7 +192,7 @@ table.kiosk-table tbody td {
   white-space: nowrap;
 }
 /* 上下のすき間も押せるようにする。画面の下の余白(1.5vmin)からは、はみ出さない */
-.kiosk-dots .view-pill::before { content: ""; position: absolute; inset: max(-8px, -1.5vmin) 0; }
+.kiosk-dots .view-pill::before { content: ""; position: absolute; z-index: -1; inset: max(-8px, -1.5vmin) 0; }
 .kiosk-dots .view-pill:hover { color: var(--text); }
 .kiosk-dots .view-pill.active {
   background: var(--text);
