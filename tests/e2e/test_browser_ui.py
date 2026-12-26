@@ -1133,6 +1133,14 @@ def test_dashboard_shows_an_alert_with_its_severity_and_a_link(server, tab):
     assert tab.errors() == []
 
 
+def test_dashboard_shows_the_alerts_even_without_its_charts(server, tab):
+    """グラフのスクリプトを読めなかったとき(読み込みがサーバーの再起動と重なったなど)。"""
+    tab.send("Network.enable")
+    tab.send("Network.setBlockedURLs", {"urls": ["*/chart-view.js*"]})
+    tab.goto(_url(server, "/"))
+    tab.wait_for('document.querySelector("#alert-banner .alert-item") !== null')
+
+
 def test_dashboard_says_no_alerts_only_while_it_can_tell(server, tab):
     """アラートが無いときの 1 行は、データを取れなくなったら消す。"""
     shown = '!document.getElementById("no-alerts").hidden'
@@ -1422,6 +1430,8 @@ def test_legend_button_hides_and_shows_its_line_by_keyboard(charts, tab):
         assert _gap(tab, "--critical", 90) <= 8
 
 
+#: ダッシュボードの見出しの横の、最終更新の時刻
+UPDATED = 'document.getElementById("status-bar").innerText'
 #: カードの名前 → 出ているもの(文か、"グラフ" か "表")
 CARDS_JS = """Object.fromEntries(
     [...document.querySelectorAll(".dash-card")].map((card) => [
@@ -1451,6 +1461,7 @@ def test_broken_view_does_not_stop_the_other_cards(cards, tab):
         "broken": "データを取得できません",
         "empty": "データがありません",
     }
+    tab.wait_for(f'{UPDATED}.startsWith("最終更新")')  # 古いデータは出ていない
     assert tab.errors() == []
 
 
@@ -1501,23 +1512,22 @@ def test_page_says_when_the_first_request_fails(charts, tab, view, place):
 
 def test_dashboard_tells_the_time_of_its_oldest_data(charts, tab):
     """アラートだけ取れていても、グラフを取れない間は、新しい時刻を出さない。"""
-    status = 'document.getElementById("status-bar").innerText'
     tab.goto(_url(charts, "/"))
-    tab.wait_for(f'{status}.startsWith("最終更新")')
+    tab.wait_for(f'{UPDATED}.startsWith("最終更新")')
     tab.eval("""window.__real = window.fetch;
         window.fetch = (url, init) => url.includes("/api/views/batch")
             ? Promise.reject(new Error("offline")) : window.__real(url, init); 1""")
-    tab.wait_for(f'{status}.startsWith("データを更新できません(最終更新")')
-    told = tab.eval(status)
+    tab.wait_for(f'{UPDATED}.startsWith("データを更新できません(最終更新")')
+    told = tab.eval(UPDATED)
     today = tab.eval("(new Date().getMonth() + 1) + '/' + new Date().getDate()")
     assert told.startswith(f"データを更新できません(最終更新 {today} ")
     tab.cdp.pump(2.5)  # この間も、アラートは取れている
-    assert tab.eval(status) == told
+    assert tab.eval(UPDATED) == told
     tab.eval("window.fetch = window.__real; 1")
-    tab.wait_for(f'{status}.startsWith("最終更新")', timeout=15)
+    tab.wait_for(f'{UPDATED}.startsWith("最終更新")', timeout=15)
 
 
-#: 壊れた JSON の行があると、SQL が失敗する 2 つの画面
+#: 壊れた JSON の行があると、table と chart の SQL が失敗する
 NOTES_CONFIG = """
 from monitor_app import ChartDef, MonitorConfig, TableDef, ViewDef
 
@@ -1527,6 +1537,7 @@ config = MonitorConfig(
     views={
         "table": ViewDef(query=query),
         "chart": ViewDef(query=query, chart=ChartDef(type="bar", x="id", y="a")),
+        "healthy": ViewDef(query="SELECT id FROM notes"),
     },
     refresh_interval_ms=500,
 )
@@ -1557,6 +1568,55 @@ def test_page_says_when_its_sql_fails_and_goes_on_when_it_works(tmp_path, tab):
             tab.wait_for(f'{STATUS} === "自動更新中"')
     log = (tmp_path / "server.log").read_text(encoding="utf-8")
     assert log.count(f"GET {ROOT}/api/views/table/stream") == 1  # つないだまま
+
+
+@pytest.fixture
+def notes(tmp_path):
+    """NOTES_CONFIG の 3 つの画面を、カードにしたダッシュボードのポート。"""
+    (tmp_path / "config.py").write_text(NOTES_CONFIG, encoding="utf-8")
+    env = helpers.child_env(MONITOR_ROOT_PATH=ROOT, MONITOR_ADMIN_KEY=ADMIN_KEY)
+    with _running(tmp_path, env) as port:
+        cards = [{"view": name} for name in ("chart", "table", "healthy")]
+        _save(port, dashboard={"cards": cards})
+        _write_note(port, '{"a": 5}')
+        yield port
+
+
+def test_card_keeps_its_data_while_its_sql_fails(notes, tab):
+    tab.goto(_url(notes, "/"))
+    tab.wait_for(f'{CARDS_JS}["chart"] === "グラフ"')
+    fresh = tab.eval(CARDS_JS)
+    assert fresh == {"chart": "グラフ", "table": "表", "healthy": "表"}
+    _write_note(notes, "{")
+    tab.wait_for(f'{CARDS_JS}["chartデータを更新できません"] === "グラフ"')
+    told = tab.eval(UPDATED)
+    assert told.startswith("データを更新できません(最終更新 ")
+    tab.cdp.pump(1.5)  # この間も、healthy とアラートは取れている
+    assert tab.eval(UPDATED) == told
+    assert tab.eval(CARDS_JS) == {
+        "chartデータを更新できません": "グラフ",
+        "tableデータを更新できません": "表",
+        "healthy": "表",
+    }
+    assert _texts(tab, ".dash-card td") == ["1", "5", "1"]  # 前のデータ
+    pale = "(el) => getComputedStyle(el).opacity < 1"
+    charts = '[...document.querySelectorAll(".dash-card .chart")]'
+    assert tab.eval(f"{charts}.map({pale})") == [True, True, False]
+    _write_note(notes, '{"a": 6}')
+    tab.wait_for(f'{UPDATED}.startsWith("最終更新")')
+    assert tab.eval(CARDS_JS) == fresh
+    assert _texts(tab, ".dash-card td") == ["1", "6", "1"]
+    assert tab.eval(f"{charts}.map({pale})") == [False, False, False]
+
+
+def test_editor_says_which_card_cannot_be_updated(notes, tab):
+    _login_as_admin(tab, notes, "/?edit=1")
+    first_lines = """[...document.querySelectorAll(".dash-card")]
+        .map((card) => card.innerText.split("\\n")[0])"""
+    tab.wait_for(f'{first_lines}[2] === "id"')  # 題は、つまみの横に出す
+    _write_note(notes, "{")
+    tab.wait_for(f'{first_lines}[0] === "データを更新できません"')
+    assert tab.eval(first_lines)[1:] == ["データを更新できません", "id"]
 
 
 def test_page_goes_on_after_a_restart_of_the_server(tmp_path, tab):

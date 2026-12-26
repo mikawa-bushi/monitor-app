@@ -48,7 +48,8 @@
 
   // ---- 最終更新の時刻 --------------------------------------------------
   // アラート・数字・グラフと表は、別々に取得する。いちばん古いものの時刻を書く(どれかを取れない
-  // 間に、時刻だけが進まないように)。class と data-updated は MonitorCore.poll が付ける
+  // 間に、時刻だけが進まないように)。class と data-updated は、MonitorCore.poll と、カードには
+  // MonitorCards.feed が付ける
   function watchUpdates(areas) {
     function show() {
       var stale = areas.some((area) => area.classList.contains("stale"));
@@ -82,16 +83,18 @@
     });
     grid.style.setProperty("--dash-columns", config.columns);
     window.MonitorCards.feed(grid, interval, () => cards);
+    return cards.map((card) => card.node);
   }
 
   // ---- 初期化 ---------------------------------------------------------
   function init() {
+    // 最初に始める(グラフのスクリプトを読めず、カードを作れなくても、アラートは出す)
+    Core.poll(loadAlerts, interval, { area: bannerEl });
     // カードが 1 枚も無ければ、要素も無い
     var kpiGrid = document.getElementById("kpi-grid");
     var grid = document.getElementById("dashboard-grid");
-    watchUpdates([bannerEl, kpiGrid, grid].filter(Boolean));
-    Core.poll(loadAlerts, interval, { area: bannerEl });
-    if (grid) showCards(grid);
+    var cards = grid ? showCards(grid) : [];
+    watchUpdates([bannerEl, kpiGrid, grid, ...cards].filter(Boolean));
   }
 
   if (document.readyState === "loading") {

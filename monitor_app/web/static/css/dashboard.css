@@ -40,8 +40,9 @@
 @media (min-width: 900px) {
   .dashboard-grid { --columns: var(--dash-columns); }
 }
-/* 取得に失敗している間は薄くする(#E9) */
-.dashboard-grid.stale { opacity: 0.55; }
+/* 取得に失敗している間は薄くする(#E9)。取れないビューだけなら、そのカードの中身だけ */
+.dashboard-grid.stale,
+.dashboard-grid:not(.stale) .dash-card.stale .chart { opacity: 0.55; }
 
 /* カードの幅。並びは詰め直さない(次のカードが入らなければ、空けたまま次の行へ) */
 .dashboard-grid > [data-width="wide"] { grid-column: span min(2, var(--columns)); }
@@ -66,6 +67,14 @@
   text-decoration: none;
 }
 .dash-card-title .icon { color: var(--muted); }
+/* 「データを更新できません」。題の右に入りきらなければ、次の行に置く */
+.dash-card-title a > span { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
+.dash-card-note {
+  font-size: 12.5px;
+  word-break: auto-phrase;
+  color: var(--warning-text);
+}
+.dash-card-note:empty { display: none; }
 .dash-card-title a:hover { color: var(--accent); }
 
 /* 表のカード。横のスクロールバーが出ても、グラフのカードと同じ高さに 6 行が収まる(行数は
