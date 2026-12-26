@@ -406,11 +406,13 @@ config = MonitorConfig(
   minutes after the start (`MONITOR_RETENTION_INTERVAL_MINUTES`). On text columns, each
   row is compared in its own ISO form; empty and non-ISO values are never deleted.
 - **Alerts** evaluate the full data of the view, in the background, even when nobody has
-  the page open. Notification channels: `console`, `webhook`, `email`. A rule cannot be
-  checked while the SQL of its view fails or takes longer than 60 s, or when the view no
-  longer has its column. The dashboard, the table pages, the wallboard and `/api/alerts`
-  then show a `warning` that says so (no webhook, e-mail or browser notification), and an
-  alert that was active stays.
+  the page open. Notification channels: `console`, `webhook`, `email`. You are notified
+  once when an alert starts and once when it ends, and once more when you raise its level
+  or add the webhook or e-mail channel while it is active. A rule cannot be checked while
+  the SQL of its view fails or takes longer than 60 s, or when the view no longer has its
+  column. The dashboard, the table pages, the wallboard and `/api/alerts` then show a
+  `warning` that says so (no webhook, e-mail or browser notification), and an alert that
+  was active stays.
 - Columns you add to a table later are added to an existing database by
   `monitor-app migrate` (tables are created at the first start and not changed after that).
 
