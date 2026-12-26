@@ -28,6 +28,7 @@ from test_db_lost_connection import seconds_until_noticed
 from monitor_app import MonitorConfig, Retention, TableDef, ViewDef
 from monitor_app.cli import app as cli_app
 from monitor_app.db import engine as engine_module
+from monitor_app.db import running
 from monitor_app.db.bulk import insert_rows
 from monitor_app.db.engine import Database
 from monitor_app.db.registry import TableRegistry
@@ -465,7 +466,7 @@ def test_a_lost_connection_is_noticed_by_the_system(server_url):
             db.connect() as conn,
             _socket_of(conn.connection.dbapi_connection) as sock,
         ):
-            assert seconds_until_noticed(sock) < 30
+            assert seconds_until_noticed(sock) <= 60
     finally:
         db.dispose()
 
@@ -502,10 +503,12 @@ class Relay:
             while (data := source.recv(65536)) and not lost.is_set():
                 target.sendall(data)
 
-    def lose(self, raw) -> None:
-        """もう読まない。受け取る側をいっぱいにして、次に送るものを届かなくする。"""
+    def lose(self, raw=None) -> None:
+        """もう読まない。``raw`` があれば、その接続で次に送るものを届かなくする。"""
         self._lost.set()
         self._lost = threading.Event()
+        if raw is None:
+            return
         with _socket_of(raw) as sock, suppress(BlockingIOError):
             while True:
                 sock.send(bytes(65536), socket.MSG_DONTWAIT)
@@ -527,7 +530,7 @@ def losing(server_url, monkeypatch):
     """切れた接続を 1 秒であきらめる DB と、その前の中継。15 秒たつと、中継が閉じる。"""
     if not hasattr(socket, "TCP_USER_TIMEOUT"):
         pytest.skip("Linux だけにある設定")
-    monkeypatch.setitem(engine_module._SEND_LIMIT, "TCP_USER_TIMEOUT", 1000)
+    monkeypatch.setitem(engine_module._READ_LIMIT, "TCP_USER_TIMEOUT", 1000)
     relay = Relay(server_url)
     give_up = threading.Timer(15, relay.close)
     give_up.start()
@@ -560,6 +563,55 @@ def test_a_view_sent_into_a_dead_connection_ends(losing):
     assert time.monotonic() - start < 10
 
 
+def test_the_limit_also_holds_for_the_connection_after_a_lost_one(losing):
+    """KPI カードは、途中で通信が切れると、残りを別の接続で実行する。"""
+    db, relay = losing
+    with db.readonly() as conn:
+        for _ in range(2):
+            relay.lose(conn.connection.dbapi_connection)
+            start = time.monotonic()
+            with pytest.raises(DBAPIError):
+                conn.execute(text("SELECT 1"))
+            assert time.monotonic() - start < 6
+            db.rollback_readonly(conn)
+
+
+def test_a_view_is_tried_again_over_a_new_connection(losing, monkeypatch):
+    """切れたことに気づけなくても、休んでいた接続を避けて、読める。"""
+    monkeypatch.setattr(running, "PATIENCE", 0.5)
+    db, relay = losing
+
+    def read() -> int:
+        with db.running.turn("SELECT 1", "v"), db.readonly() as conn:
+            return conn.execute(text("SELECT 1")).scalar()
+
+    def read_in_vain() -> None:
+        with suppress(DBAPIError):
+            read()
+
+    with db.connect(), db.connect(), db.connect():
+        pass  # 休んでいる接続が 3 本になる
+    relay.lose()  # OS どうしは、まだ答え合っている
+    threading.Thread(target=read_in_vain, daemon=True).start()
+    time.sleep(0.6)
+    start = time.monotonic()
+    assert read() == 1
+    assert time.monotonic() - start < 6
+
+
+def test_the_server_gives_up_a_lost_connection_too(server_url):
+    db = Database(server_url)
+    sql = "SELECT @@SESSION.wait_timeout"
+    if db.backend == "postgresql":
+        sql = "SELECT current_setting('tcp_keepalives_idle')"
+    try:
+        for _ in range(2):  # プールに戻しても、消えない
+            with db.readonly() as conn:
+                assert int(conn.execute(text(sql)).scalar()) in (60, 600)
+    finally:
+        db.dispose()
+
+
 def test_a_limit_in_the_url_is_kept(server_url):
     if "psycopg" not in server_url or not hasattr(socket, "TCP_USER_TIMEOUT"):
         pytest.skip("Linux の psycopg だけにある指定")
@@ -575,7 +627,7 @@ def test_a_limit_in_the_url_is_kept(server_url):
 
 def test_an_import_is_not_cut_while_it_waits_for_a_lock(server_url, monkeypatch):
     """ロックを待つ間、DB は送られたものを受け取らないことがある。それは切断ではない。"""
-    monkeypatch.setitem(engine_module._SEND_LIMIT, "TCP_USER_TIMEOUT", 500)
+    monkeypatch.setitem(engine_module._READ_LIMIT, "TCP_USER_TIMEOUT", 500)
     db = Database(server_url)
     names = [f"name{i}" for i in range(20)]
     columns = {"id": "int", **dict.fromkeys(names, "str")}

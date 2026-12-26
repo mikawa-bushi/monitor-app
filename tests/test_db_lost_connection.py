@@ -1,7 +1,8 @@
-"""通信が黙って切れた接続(DB の機械の電源断など)に、OS が早く気づくように設定すること。
+"""通信が黙って切れた接続(DB の機械の電源断など)を、OS が 1 分ほどであきらめる設定。
 
-既定では、答えを待つ SQL は 2 時間、使っていない接続の生存確認は 15 分終わらず、その間
-ビューが読めないままになる。本物の DB での動きは tests/server_db で確かめる。
+既定では、答えを待つ SQL は 2 時間、送ったものが届かない SQL は 15 分、接続を持ち続ける。
+短すぎると、通信が少し乱れただけで、長くかかる SQL が切れる。本物の DB での動きは
+tests/server_db で確かめる。
 """
 
 from __future__ import annotations
@@ -15,11 +16,11 @@ from sqlalchemy import event
 
 from monitor_app.db.engine import (
     Database,
-    _lift_send_limit,
-    _limit_sending,
+    _lift_limit,
+    _limit_waiting,
     _notice_lost_connection,
+    _postgresql_session_setup,
 )
-from monitor_app.services.view_cache import ViewCache
 
 
 @pytest.fixture
@@ -55,11 +56,10 @@ each_driver = pytest.mark.parametrize(
 
 
 @each_driver
-def test_a_lost_connection_is_noticed_before_a_view_is_run_again(connected, as_driver):
-    # 後から実行し直す SQL が、切れた接続をプールから受け取らない
+def test_a_silent_connection_is_given_up_after_a_minute(connected, as_driver):
     sock, _ = connected
     _notice_lost_connection(as_driver(sock), None)
-    assert seconds_until_noticed(sock) < ViewCache(ttl_ms=0).wait_timeout
+    assert 30 < seconds_until_noticed(sock) <= 60
 
 
 @each_driver
@@ -69,9 +69,9 @@ def test_a_lost_connection_is_noticed_before_a_view_is_run_again(connected, as_d
 def test_what_is_sent_has_a_limit_but_for_a_write(connected, as_driver):
     sock, _ = connected
     limit = (socket.IPPROTO_TCP, socket.TCP_USER_TIMEOUT)
-    _limit_sending(as_driver(sock), None)
-    assert 0 < sock.getsockopt(*limit) / 1000 < ViewCache(ttl_ms=0).wait_timeout
-    _lift_send_limit(as_driver(sock), None, None)
+    _limit_waiting(as_driver(sock), None)
+    assert sock.getsockopt(*limit) / 1000 == 30
+    _lift_limit(as_driver(sock), None, None)
     assert sock.getsockopt(*limit) == 0
 
 
@@ -102,27 +102,43 @@ def test_a_closed_connection_still_goes_back_to_the_pool():
         def fileno(self):
             raise RuntimeError("the connection is closed")
 
-    _limit_sending(Closed(), None)  # 例外を出すと、プールの枠が減ったままになる
-    _limit_sending(None, None)  # 使っている間に捨てた接続
+    _limit_waiting(Closed(), None)  # 例外を出すと、プールの枠が減ったままになる
+    _limit_waiting(None, None)  # 使っている間に捨てた接続
+
+
+def test_a_database_without_the_postgresql_settings_is_used_as_it_is():
+    """PostgreSQL と互換の DB には、この設定の無いものがある。"""
+    ended = []
+
+    class Cursor:
+        def execute(self, _sql):
+            raise RuntimeError("unrecognized configuration parameter")
+
+        def close(self):
+            ended.append("cursor")
+
+    connection = SimpleNamespace(cursor=Cursor, rollback=lambda: ended.append("failed"))
+    _postgresql_session_setup(connection, None)
+    assert sorted(ended) == ["cursor", "failed"]  # 取り消さないと、次の SQL が失敗する
 
 
 @pytest.mark.parametrize(
-    ("url", "noticed", "limited"),
+    ("url", "given_up"),
     [
-        ("postgresql+pg8000://u:p@127.0.0.1:1/x", True, True),
-        ("mysql+pymysql://u:p@127.0.0.1:1/x", True, True),
+        ("postgresql+pg8000://u:p@127.0.0.1:1/x", True),
+        ("mysql+pymysql://u:p@127.0.0.1:1/x", True),
         # 使う人が URL で決めた値は、上書きしない
-        ("postgresql+pg8000://u:p@127.0.0.1:1/x?keepalives_idle=300", False, True),
-        ("postgresql+pg8000://u:p@127.0.0.1:1/x?tcp_user_timeout=900", True, False),
-        ("sqlite://", False, False),
+        ("postgresql+pg8000://u:p@127.0.0.1:1/x?keepalives_idle=300", False),
+        ("postgresql+pg8000://u:p@127.0.0.1:1/x?tcp_user_timeout=900", False),
+        ("sqlite://", False),
     ],
 )
-def test_which_databases_are_checked(url, noticed, limited):
+def test_which_databases_are_given_up(url, given_up):
     db = Database(url)
     try:
         engine = db.engine
-        assert event.contains(engine, "connect", _notice_lost_connection) is noticed
-        assert event.contains(engine, "checkin", _limit_sending) is limited
-        assert event.contains(engine, "checkout", _lift_send_limit) is limited
+        assert event.contains(engine, "connect", _notice_lost_connection) is given_up
+        assert event.contains(engine, "checkin", _limit_waiting) is given_up
+        assert event.contains(engine, "checkout", _lift_limit) is given_up
     finally:
         db.dispose()

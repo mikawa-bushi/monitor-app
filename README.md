@@ -1025,11 +1025,14 @@ MONITOR_DATABASE_URL=postgresql+psycopg://monitor:change-me@db-server:5432/monit
   connection gives up after 10 s, also for a host that does not answer. Neither limit
   covers a MySQL port that accepts the connection and then sends nothing.
 - When the connection dies silently while Monitor App runs (the database server loses
-  power, for example), it is noticed within 25 s on Linux (other systems may take longer)
-  and the next query connects again. Only a write that was sending data at that moment, a
-  large import for example, may stand still for about 15 minutes. A query that only takes
-  long, because of a lock for example, is not cut. With psycopg, values in the URL
-  (`?keepalives_idle=60` and so on) are used instead.
+  power, for example), the screens come back by themselves: a query without an answer for
+  30 s is run again over a new connection. The dead connection itself is given up within a
+  minute on Linux (other systems may take longer), and the database server is asked to
+  drop its side within about 10 minutes. A query that only takes long, because of a lock
+  for example, is not cut; it is run again at longer and longer intervals. Only a write
+  that was sending data at that moment, a large import for example, may stand still for
+  about 15 minutes. With psycopg, values in the URL (`?keepalives_idle=60` and so on)
+  decide when a dead connection is given up.
 - Tables are created at the first start. `monitor-app check` compares `config.py` with
   the existing tables and `monitor-app migrate` adds new columns.
 - **Tables created by 2.4** store whole-number columns other than keys as `BIGINT` (Unix

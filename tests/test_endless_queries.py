@@ -99,6 +99,16 @@ def make_app(tmp_path, monkeypatch):
     unlock.set()
 
 
+@pytest.fixture
+def clock(monkeypatch):
+    """順番待ちの時計。``clock.ahead`` 秒だけ進んでいる。"""
+    clock = SimpleNamespace(ahead=0.0)
+    clock.monotonic = lambda: time.monotonic() + clock.ahead
+    monkeypatch.setattr(running, "time", clock)
+    monkeypatch.setattr(running, "PATIENCE", 30)
+    return clock
+
+
 def _open(client: TestClient, *paths: str) -> None:
     """応答を待たずに開く(終わらない SQL の画面は、応答も返らない)。"""
     for path in paths:
@@ -142,8 +152,9 @@ def test_endless_queries_leave_connections_for_everything_else(make_app, ttl_ms)
     assert _eventually(lambda: s.app.state.db.engine.pool.checkedout() == 0)
 
 
-def test_pages_that_cannot_wait_any_longer_do_not_pile_up_queries(make_app):
+def test_pages_that_cannot_wait_do_not_pile_up_queries(make_app, monkeypatch):
     """誰も書き込まない間も、待ちきれない画面が、終わらない SQL を増やし続けない。"""
+    monkeypatch.setattr(running, "PATIENCE", 20)
     s = make_app(1)
     s.app.state.view_service.cache.wait_timeout = 0.05
     _open(s.client, *["/api/views/locked0"] * 12)
@@ -288,49 +299,37 @@ def test_a_slow_view_comes_back_to_the_dashboard_while_rows_arrive(make_app):
     assert [poll() for _ in range(5)][-1] == []
 
 
-@pytest.mark.parametrize(
-    ("lost", "busy", "status"),
-    [("abb", "b", 200), ("aabb", "c", 500)],
-    ids=["the busy one makes room", "it does not"],
-)
-def test_a_view_waits_for_another_one_only_if_that_makes_room(
-    make_app, monkeypatch, lost, busy, status
-):
-    """通信が切れた SQL が残っていても、重なりの枠が空くなら、待って読む。"""
-    ahead = [0.0]
-    clock = SimpleNamespace(monotonic=lambda: time.monotonic() + ahead[0])
-    monkeypatch.setattr(running, "time", clock)
-    monkeypatch.setattr(running, "PATIENCE", 10)
-    never, end = threading.Event(), threading.Event()
+@pytest.mark.parametrize("lost", ["a", "aabb", "aaab"])
+def test_a_view_is_read_again_though_its_lost_queries_never_end(make_app, clock, lost):
+    """通信が切れた SQL が、重なりの枠をふさいだまま終わらなくても、やり直して読める。"""
+    end = threading.Event()
     started: list[str] = []
 
     def read(name: str) -> int:
         started.append(name)
-        (never if len(started) <= len(lost) else end).wait(30)
+        if len(started) <= len(lost):
+            end.wait(30)
         return 1
 
-    queries = {name: f"SELECT read('{name}') AS x" for name in "abc"}
+    queries = {name: f"SELECT read('{name}') AS x" for name in "ab"}
     s = make_app(0, queries, [read], view_cache_ttl_ms=0)
-    for already, name in enumerate(lost + busy):
-        if already == len(lost):
-            ahead[0] = 60  # 前のものは、もう終わらないとみなす
+    for already, name in enumerate(lost):
         _open(s.client, f"/api/views/{name}")
         assert _eventually(lambda n=already: len(started) > n)
-    if status == 200:
-        threading.Timer(0.2, end.set).start()
+    clock.ahead = 40
     asked = time.monotonic()
-    assert s.client.get("/api/views/a").status_code == status
+    assert [s.client.get("/api/views/a").status_code for _ in range(3)] == [200] * 3
     assert time.monotonic() - asked < 5
-    never.set()
     end.set()
 
 
-def test_the_batch_names_an_endless_view_and_returns_the_others(make_app, monkeypatch):
+def test_the_batch_names_an_endless_view_and_returns_the_others(make_app, clock):
     """トップページは、終わらないビューがあっても、残りのグラフと表をすぐに出せる。"""
     s = make_app(1, view_cache_ttl_ms=0)
-    _repeat_until_full(s, "/api/views/locked0")
-    monkeypatch.setattr(running, "PATIENCE", 1.0)
-    time.sleep(1)  # どれも 1 秒より前に始まった: もう待たない
+    for already, clock.ahead in enumerate([0, 31, 63]):
+        _open(s.client, "/api/views/locked0")
+        assert _eventually(lambda n=already: len(s.waits) > n)
+    clock.ahead = 100  # 次のやり直しまで、まだ間がある
     started = time.monotonic()
     body = s.client.get("/api/views/batch?names=locked0,free").json()
     assert (list(body["views"]), body["failed"]) == (["free"], ["locked0"])

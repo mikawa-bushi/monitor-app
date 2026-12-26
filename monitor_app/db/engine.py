@@ -101,21 +101,21 @@ _CONNECT_TIMEOUT_ARGS: dict[str, tuple[str, bool]] = {
     "mysqldb": ("connect_timeout", True),
     "mariadbconnector": ("connect_timeout", True),
 }
-#: 通信が黙って切れた(DB の機械の電源断など)接続に、OS が 25 秒で気づくための設定。既定では
-#: 2 時間かかり、その間、答えを待つ SQL は終わらない。ロックなどで長くかかるだけの SQL は、
-#: DB の機械の OS が確認に答えるので、切れない。同じビューの SQL を実行し直すまでの 30 秒
-#: (``ViewCache``)より短くして、実行し直す SQL が、切れた接続を受け取らないようにする。
+#: 通信が黙って切れた(DB の機械の電源断など)接続を、OS に 60 秒であきらめさせる設定。既定では、
+#: 答えを待つ SQL は、2 時間、接続を持ち続ける。ロックなどで長くかかるだけの SQL は、DB の機械の
+#: OS が確認に答えるので、切れない。
 _KEEPALIVE = {
     "SO_KEEPALIVE": 1,
     "TCP_KEEPIDLE": 10,  # 秒。通信が途絶えてから、確認を始めるまで
     "TCP_KEEPALIVE": 10,  # 同じもの(macOS)
-    "TCP_KEEPINTVL": 5,  # 秒。確認の間隔
-    "TCP_KEEPCNT": 3,  # 回。答えが無いとき、あきらめるまでの確認の数
+    "TCP_KEEPINTVL": 2,  # 秒。確認の間隔
+    "TCP_KEEPCNT": 25,  # 回。答えが無いとき、あきらめるまでの確認の数
 }
-#: 送ったものが届かないとき、OS があきらめるまでの時間。届くまでは上の確認をせず、既定では
-#: 15 分ほど送り直す。書き込みに使う間は外す。大きな取り込みがロックを待つ間、DB は送られた
-#: ものを受け取らないことがあり、切断と区別できないため。
-_SEND_LIMIT = {"TCP_USER_TIMEOUT": 10_000}  # ミリ秒(Linux だけ)
+#: 読むときと、プールで休んでいる間は、30 秒であきらめる。送ったものが届かないときも同じ(上の確認は、
+#: 届くまで始まらず、既定では 15 分ほど送り直す)。短くすると、通信が少し乱れただけで切れ、DB の
+#: 側には使われない接続が残る。書き込みに使う間は外す。大きな取り込みがロックを待つ間、DB は
+#: 送られたものを受け取らないことがあり、切断と区別できないため。
+_READ_LIMIT = {"TCP_USER_TIMEOUT": 30_000}  # ミリ秒(Linux だけ)
 #: 起動待ちの残り時間(:meth:`Database.wait_until_ready` が設定する。スレッドごと)。
 _wait_deadline = threading.local()
 #: 起動待ちを打ち切る停止のシグナル(uvicorn が受けるものと同じ)。
@@ -412,17 +412,19 @@ class Database:
             event.listen(self.engine, "connect", self._on_sqlite_connect)
         elif self.backend in ("mysql", "mariadb"):
             event.listen(self.engine, "connect", _mysql_session_setup)
-        # URL で指定してあれば(psycopg の ?keepalives_idle= など)、その値を使う
-        if self.backend != "sqlite" and not any(
-            name.startswith("keepalives") for name in parsed.query
-        ):
-            event.listen(self.engine, "connect", _notice_lost_connection)
-        self._limits_sending = (
-            self.backend != "sqlite" and "tcp_user_timeout" not in parsed.query
+        elif self.backend == "postgresql":
+            event.listen(self.engine, "connect", _postgresql_session_setup)
+        if self.backend != "sqlite":
+            self._answers = self.engine.dialect.do_ping
+            self.engine.dialect.do_ping = self._is_usable
+        # URL で指定してあれば(psycopg の ?keepalives_idle= など)、その値だけを使う
+        self._gives_up = self.backend != "sqlite" and not any(
+            name.startswith(("keepalives", "tcp_user_timeout")) for name in parsed.query
         )
-        if self._limits_sending:
-            event.listen(self.engine, "checkin", _limit_sending)
-            event.listen(self.engine, "checkout", _lift_send_limit)
+        if self._gives_up:
+            event.listen(self.engine, "connect", _notice_lost_connection)
+            event.listen(self.engine, "checkin", _limit_waiting)
+            event.listen(self.engine, "checkout", _lift_limit)
         #: サーバー DB へ 1 回接続するときの待ちの上限(秒。None はドライバの既定)。
         self.connect_timeout = connect_timeout if self.backend != "sqlite" else None
         timeout_arg = _CONNECT_TIMEOUT_ARGS.get(self.engine.dialect.driver)
@@ -626,8 +628,8 @@ class Database:
         """
         begin_sql, end_sql = _READONLY_SQL.get(self.engine.dialect.name, (None, None))
         with self.engine.connect() as conn:
-            if self._limits_sending:
-                _limit_sending(conn.connection.dbapi_connection)
+            if self._gives_up:
+                _limit_waiting(conn.connection.dbapi_connection)
             if begin_sql:
                 conn.execute(text(begin_sql))
             try:
@@ -648,6 +650,8 @@ class Database:
         """
         with suppress(SQLAlchemyError):
             conn.rollback()
+        if self._gives_up:  # 切れていたのなら、ここから別の接続になる
+            _limit_waiting(conn.connection.dbapi_connection)
         begin_sql, end_sql = _READONLY_SQL.get(self.engine.dialect.name, (None, None))
         if begin_sql and end_sql is None:
             conn.execute(text(begin_sql))
@@ -719,6 +723,14 @@ class Database:
     def dispose(self) -> None:
         self.engine.dispose()
 
+    def _is_usable(self, dbapi_conn: Any) -> bool:
+        """プールで休んでいた接続を使ってよいか。違えば、休んでいた接続はすべて作り直される。
+
+        終わらない SQL のやり直しでは、確かめない。通信が切れていれば、休んでいた接続も
+        切れていて、確かめても答えが返らない。
+        """
+        return not self.running.retrying and self._answers(dbapi_conn)
+
 
 #: 停止の指示があっても実行する SQL(トランザクションの取り消し・確定の制御文)。
 _CONTROL_SQL = ("ROLLBACK", "RELEASE", "SAVEPOINT", "COMMIT", "END")
@@ -778,14 +790,14 @@ def _notice_lost_connection(dbapi_conn: Any, _record: Any) -> None:
     _set_socket_options(dbapi_conn, _KEEPALIVE)
 
 
-def _limit_sending(dbapi_conn: Any, _record: Any = None) -> None:
-    """プールに戻る接続と読む接続に :data:`_SEND_LIMIT` を設定する。"""
-    _set_socket_options(dbapi_conn, _SEND_LIMIT)
+def _limit_waiting(dbapi_conn: Any, _record: Any = None) -> None:
+    """プールに戻る接続と読む接続に :data:`_READ_LIMIT` を設定する。"""
+    _set_socket_options(dbapi_conn, _READ_LIMIT)
 
 
-def _lift_send_limit(dbapi_conn: Any, _record: Any, _proxy: Any) -> None:
-    """プールから出した接続の :data:`_SEND_LIMIT` を外す(生存確認は済んでいる)。"""
-    _set_socket_options(dbapi_conn, dict.fromkeys(_SEND_LIMIT, 0))
+def _lift_limit(dbapi_conn: Any, _record: Any, _proxy: Any) -> None:
+    """プールから出した接続の :data:`_READ_LIMIT` を外す(生存確認は済んでいる)。"""
+    _set_socket_options(dbapi_conn, dict.fromkeys(_READ_LIMIT, 0))
 
 
 def _set_socket_options(dbapi_conn: Any, options: dict[str, int]) -> None:
@@ -821,13 +833,33 @@ def _mysql_session_setup(dbapi_conn: Any, _record: Any) -> None:
     MySQL は AUTO_INCREMENT 列への 0 を「次の番号を採番」と解釈し、id=0 の行を
     取り込むと別の id になって後続の行と衝突する。SQLite / PostgreSQL と同じく 0 を
     そのまま保存させる(NULL は従来どおり採番する)。
+
+    ``wait_timeout`` は :func:`_postgresql_session_setup` と同じ目的で、10 分にする。
     """
     cur = dbapi_conn.cursor()
     try:
         cur.execute(
             "SET SESSION sql_mode = CONCAT_WS(',', NULLIF(@@SESSION.sql_mode, ''),"
-            " 'NO_AUTO_VALUE_ON_ZERO')"
+            " 'NO_AUTO_VALUE_ON_ZERO'), SESSION wait_timeout = 600"
         )
+    finally:
+        cur.close()
+
+
+def _postgresql_session_setup(dbapi_conn: Any, _record: Any) -> None:
+    """通信が切れてこちらがあきらめた接続を、PostgreSQL にも 3 分ほどで片付けさせる。
+
+    既定では 2 時間ほど残り、通信が切れるたびに増えて、接続数の上限に届く。
+    """
+    cur = dbapi_conn.cursor()
+    try:
+        cur.execute(
+            "SELECT set_config('tcp_keepalives_idle', '60', false),"
+            " set_config('tcp_keepalives_interval', '10', false)"
+        )
+        dbapi_conn.commit()
+    except Exception:  # noqa: BLE001 - 互換の DB には、この設定の無いものがある
+        dbapi_conn.rollback()
     finally:
         cur.close()
 
