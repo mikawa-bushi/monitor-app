@@ -560,6 +560,11 @@ When a table does not fit the screen, a line below it says so:
 scrolls a wallboard, so write the view's SQL with the rows that matter at the top
 (`ORDER BY`) and the columns that matter on the left (the order in `SELECT`).
 
+Alerts get up to five lines, fewer on a small screen so that the table or chart stays
+visible. A last line counts the others: `ほか 重大 2 件、注意 1 件` ("2 more critical,
+1 more warning"). Among alerts of the same severity, those of the view on the screen come
+first.
+
 The screen may also hang upright. The text size follows the shorter side of the screen.
 
 **`DashboardConfig`** (`dashboard=...`; every key except `views` can also be changed on the screen with 「レイアウトを編集」, Edit layout)

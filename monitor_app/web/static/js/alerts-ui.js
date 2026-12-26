@@ -4,6 +4,7 @@
 // 使い方:
 //   const ui = MonitorAlerts.create(bannerElement, opts);
 //   ui.update(payload.alerts);   // いま出ているすべてのアラート。返り値は、見せない設定の件数
+//   ui.fit();                    // 画面の大きさなどが変わったときに、行の数を決め直す
 //   MonitorAlerts.watch(show, ms, onSilence)
 //                                  … アラートだけを ms ごとに取得して show に渡す。サーバーから
 //                                    応答が無ければ onSilence を呼ぶ(HTTP のエラーは応答)
@@ -14,12 +15,13 @@
 //   { view, view_title, column, level, message, count }
 //
 // 1 件を 1 行に、重い順に描く: 重大さの絵と言葉 | 文と件数 | もとの画面へのリンク。
-// 6 行目からは「ほか N 件を見る」にたたむ。
+// 6 行目からは「ほか N 件を見る」にたたむ(大型表示では、開く人がいないので件数だけを書く)。
 //   opts.display         … 重大さごとの見せ方(config.py の alert_display)。"rows" は 1 件ずつ、
 //                          "summary" は 1 行にまとめ、開くと 1 件ずつ、"off" は画面にも
 //                          ブラウザ通知にも出さない(「確認できない」の行だけは、いつも出す)
 //   opts.view            … このページが表示しているビュー。その行にはリンクを付けない
 //   opts.links === false … リンクにせず、画面の名前だけを書く(大型表示)
+//   opts.isCrowded       … 行が場所を取りすぎていれば true を返す関数。その間、行を減らす
 //
 // バナーはライブリージョン(テンプレートで aria-live="polite")。critical を含む間は
 // role="alert"(割り込みで読み上げ)にする。内容が前回と同じなら DOM を触らない
@@ -72,6 +74,15 @@
     return make("span", "alert-level", Core.icon(level), WORDS[level]);
   }
 
+  // 「ほか 重大 2 件、注意 1 件」
+  function makeRest(alerts) {
+    const counts = LEVELS.flatMap(([level, word]) => {
+      const count = alerts.filter((a) => a.level === level).length;
+      return count ? [word + " " + count + " 件"] : [];
+    });
+    return make("p", "alert-more level-" + alerts[0].level, "ほか " + counts.join("、"));
+  }
+
   // 同じ重大さの 2 件以上を 1 行にまとめ、開くと 1 件ずつの行が出るようにする
   function makeGroup(alerts, opts) {
     const line = makeLine("summary", alerts[0], "ほか " + (alerts.length - 1) + " 件");
@@ -108,6 +119,32 @@
     // 表示後に「増えた」アラートだけをブラウザ通知の対象にする。
     let known = null;
     let shown = null; // 描画中の内容
+    let lines = []; // 1 行に出すアラートの組。まとめる重大さは全部で 1 組、ほかは 1 件で 1 組
+
+    const drawLine = (line) => (line.length > 1 ? makeGroup(line, opts) : makeRow(line[0], opts));
+    const makeRows = (some) => make("ul", "alert-rows", ...some.map(drawLine));
+
+    // 上から count 行を出す
+    function draw(count) {
+      const rest = lines.slice(count);
+      const open = Array.from(bannerEl.querySelectorAll("details[open]"), (d) => d.className);
+      bannerEl.replaceChildren();
+      if (lines.length) bannerEl.append(makeRows(lines.slice(0, count)));
+      if (rest.length && opts.links === false) {
+        bannerEl.append(makeRest(rest.flat()));
+      } else if (rest.length) {
+        const summary = make("summary", "", "ほか " + rest.flat().length + " 件を見る");
+        bannerEl.append(make("details", "alert-more", summary, makeRows(rest)));
+      }
+      // 開いて読んでいる途中に、件数の更新で閉じない
+      bannerEl.querySelectorAll("details").forEach((d) => (d.open = open.includes(d.className)));
+    }
+
+    function fit() {
+      let count = Math.min(lines.length, MAX_ROWS);
+      draw(count);
+      while (count > 1 && opts.isCrowded && opts.isCrowded()) draw((count -= 1));
+    }
 
     function render(alerts) {
       const content = JSON.stringify(alerts);
@@ -120,23 +157,12 @@
       else bannerEl.removeAttribute("role");
       bannerEl.setAttribute("aria-live", critical ? "assertive" : "polite");
 
-      // 1 行に出すアラートの組。まとめる重大さは全部で 1 組、ほかは 1 件で 1 組
-      const lines = LEVELS.flatMap(([level]) => {
+      bannerEl.hidden = false; // 空のライブリージョンとしても残す(上の説明)
+      lines = LEVELS.flatMap(([level]) => {
         const group = alerts.filter((a) => a.level === level);
         return display[level] === "summary" && group.length ? [group] : group.map((a) => [a]);
       });
-      const draw = (line) => (line.length > 1 ? makeGroup(line, opts) : makeRow(line[0], opts));
-      const folded = lines.splice(MAX_ROWS);
-      const open = Array.from(bannerEl.querySelectorAll("details[open]"), (d) => d.className);
-      bannerEl.replaceChildren();
-      if (lines.length) bannerEl.append(make("ul", "alert-rows", ...lines.map(draw)));
-      if (folded.length) {
-        const summary = make("summary", "", "ほか " + folded.flat().length + " 件を見る");
-        bannerEl.append(make("details", "alert-more", summary, make("ul", "alert-rows", ...folded.map(draw))));
-      }
-      // 開いて読んでいる途中に、件数の更新で閉じない
-      bannerEl.querySelectorAll("details").forEach((d) => (d.open = open.includes(d.className)));
-      bannerEl.hidden = false; // 空のライブリージョンとしても残す(上の説明)
+      fit();
     }
     render([]);
 
@@ -154,7 +180,7 @@
       return all.length - alerts.length;
     }
 
-    return { update: update };
+    return { update: update, fit: fit };
   }
 
   // アラートは、ビューのデータと一緒に届く。そのビューを取れない間も、応答が返らない間も、ほかの

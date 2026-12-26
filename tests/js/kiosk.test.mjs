@@ -8,6 +8,7 @@ import { FakeElement, fakeClock, fakeDocument, flush, run } from "./fakes.mjs";
 // rotateSeconds 秒ごとに切り替え、1 秒ごとに取得する大型表示を開く。wall.alerts を書き換えると、
 // 次の取得からその内容が届く(実際の API と同じく、どのビューの応答にも全部のアラートが入る)。
 // wall.broken に入れた名前のビューは取得に失敗し、wall.hanging に入れたビューは応答を返さない
+// (どちらの番にも、その名前と「データを取得できません」が出る)
 async function openWall({
   names = ["a", "b", "c", "d"], alerts = [], display = {}, rotateSeconds = "10",
 } = {}) {
@@ -29,6 +30,8 @@ async function openWall({
     "alert-banner",
     "kiosk-charts",
     "kiosk-table-wrap",
+    "kiosk-message",
+    "kpi-grid",
     "kiosk-progress-fill",
   ]) {
     ids[id] = new FakeElement("div");
@@ -38,8 +41,9 @@ async function openWall({
     views: names.map((name) => ({ name, title: name, chart: null })),
     alert_display: { blink: true, hold_kiosk: true, ...display },
   });
-  ids["kiosk-stale"].hidden = true;
+  ids["kiosk-stale"].hidden = ids["kiosk-message"].hidden = true;
   const clock = fakeClock();
+  const watchers = []; // MutationObserver に渡された関数
   const wall = {
     alerts,
     broken: [],
@@ -50,9 +54,21 @@ async function openWall({
     // 進行バーが満ちるまでの秒数
     barLeft: () => parseFloat(ids["kiosk-progress-fill"].style.transition.split(" ")[1]) / 1000,
     light: () => ids["status-light"].className,
-    stale: () => !ids["kiosk-stale"].hidden,
+    stale: () => (ids["kiosk-stale"].hidden ? "" : ids["kiosk-stale"].textContent),
+    // 表の場所に出ているもの
+    shown: () =>
+      ["kiosk-charts", "kiosk-table-wrap", "kiosk-message"].filter((id) => !ids[id].hidden).join(),
+    pill: () => ids["kiosk-dots"].querySelector(".active").textContent,
+    // 数字のカードを取れない(MonitorCore.poll が、クラス stale を付ける)
+    ageCards(old) {
+      ids["kpi-grid"].classList.toggle("stale", old);
+      watchers.forEach((watcher) => watcher());
+    },
     unshown: () => (ids["kiosk-unshown"].hidden ? "" : ids["kiosk-unshown"].textContent),
     banner: () => ids["alert-banner"].textContent,
+    // アラートの行の、画面の名前
+    sources: () =>
+      ids["alert-banner"].querySelectorAll(".alert-source").map((el) => el.textContent).join(" "),
     press: (name) => ids["kiosk-dots"].children[names.indexOf(name)].click(),
     area: ids["kiosk-main"],
     // seconds 秒のあいだに映したビュー(同じビューが続く間は 1 つに数える)
@@ -70,6 +86,12 @@ async function openWall({
     document: fakeDocument(ids),
     MonitorTable: { render() {} },
     ResizeObserver: class { observe() {} },
+    MutationObserver: class {
+      constructor(watcher) {
+        watchers.push(watcher);
+      }
+      observe() {}
+    },
     fetch: async (url) => {
       const name = url.split("/").pop();
       if (wall.hanging.includes(name)) return new Promise(() => {});
@@ -135,14 +157,14 @@ test("応答の返らないビューは番のうちにあきらめ、ほかの�
   const wall = await openWall({ names: ["a", "b", "c"] });
   wall.hanging = ["b"];
   // 60 秒待つと、あきらめたときがいつも b の番になり、c が映ることはない
-  assert.equal(await wall.watch(75), "a c a c a");
+  assert.equal(await wall.watch(75), "a b c a b c a b");
 });
 
 test("切り替えの間隔が長くても、1 分で「データを更新できません」と出す", async () => {
   const wall = await openWall({ rotateSeconds: "120" });
   wall.hanging = ["a", "b", "c", "d"];
   await wall.clock.advance(62000);
-  assert.ok(wall.stale());
+  assert.equal(wall.stale(), "データを更新できません");
 });
 
 test("映すビューのデータが来ない間も、ほかの画面の重大なアラートを出す", async () => {
@@ -164,7 +186,7 @@ test("映すビューのデータが来ない間も、ほかの画面の重大�
 test("重大なアラートのビューが 2 つなら、取得できると分かっている方へ移る", async () => {
   const wall = await openWall({ names: ["a", "b", "c", "d"] });
   wall.broken = ["b"];
-  assert.equal(await wall.watch(25), "a c"); // b の番には、前の画面(a)が残る
+  assert.equal(await wall.watch(25), "a b c");
   wall.alerts = [alert("critical", "b"), alert("critical", "d")];
   await wall.clock.advance(1000);
   assert.equal(wall.title(), "d");
@@ -175,7 +197,7 @@ test("重大なアラートの画面を取得できない間は、そこに留�
   await wall.clock.advance(1000);
   assert.equal(await wall.watch(15), "c");
   wall.broken = ["c"];
-  assert.equal(await wall.watch(50), "c d a b d"); // c の番には、前の画面(b)が残る
+  assert.equal(await wall.watch(50), "c d a b c d");
   wall.broken = [];
   assert.equal(await wall.watch(60), "d a b c"); // 取得できたら、また留まる
 });
@@ -185,20 +207,71 @@ test("取得できない重大な画面があっても、後から出た重大�
   await wall.clock.advance(5000);
   wall.broken = ["c"];
   wall.alerts = [alert("critical", "c"), alert("critical", "b")];
-  assert.equal(await wall.watch(40), "c b");
+  assert.equal(await wall.watch(40), "c b c b c");
   wall.broken = [];
-  assert.equal(await wall.watch(20), "b c b c");
+  assert.equal(await wall.watch(20), "c b c");
 });
 
 test("データを取れない間は「データを更新できません」と出し、取れたら消す", async () => {
   const wall = await openWall();
-  assert.equal(wall.stale(), false);
+  const state = () => [wall.title(), wall.light(), wall.shown(), wall.stale()];
+  const fresh = ["a", "status-light ok", "kiosk-table-wrap", ""];
+  assert.deepEqual(state(), fresh);
   wall.broken = ["a"];
   await wall.clock.advance(1000);
-  assert.deepEqual([wall.title(), wall.light(), wall.stale()], ["a", "status-light stale", true]);
+  const text = "データを更新できません";
+  assert.deepEqual(state(), ["a", "status-light stale", "kiosk-table-wrap", text]);
   wall.broken = [];
   await wall.clock.advance(3000);
-  assert.deepEqual([wall.title(), wall.light(), wall.stale()], ["a", "status-light ok", false]);
+  assert.deepEqual(state(), fresh);
+});
+
+test("取得できないビューの番には、その名前と「データを取得できません」を出し、ほかのビューの表を残さない", async () => {
+  const wall = await openWall({ names: ["a", "b"] });
+  const state = () => [wall.title(), wall.pill(), wall.light(), wall.shown(), wall.stale()];
+  wall.broken = ["b"];
+  await wall.clock.advance(11000);
+  const missing = ["b", "b", "status-light stale", "kiosk-message", ""];
+  assert.deepEqual(state(), missing);
+  await wall.clock.advance(10000);
+  const table = ["a", "a", "status-light ok", "kiosk-table-wrap", ""];
+  assert.deepEqual(state(), table);
+  wall.hanging = ["b"]; // 応答を待つ間も、a の表は残さない
+  await wall.clock.advance(29500);
+  assert.deepEqual(state(), missing);
+  wall.broken = wall.hanging = [];
+  await wall.clock.advance(20000);
+  assert.deepEqual(state(), ["b", "b", ...table.slice(2)]);
+  wall.broken = ["a", "b"]; // どちらも取得できなくなったら、番ごとにその名前を出す
+  assert.equal(await wall.watch(20), "b a b");
+  assert.deepEqual(state(), missing);
+});
+
+test("数字のカードだけを取れない間は、そう書く", async () => {
+  const wall = await openWall({ names: ["a"] });
+  wall.ageCards(true);
+  assert.equal(wall.stale(), "数字のカードを更新できません");
+  wall.broken = ["a"];
+  await wall.clock.advance(1000);
+  assert.equal(wall.stale(), "データを更新できません"); // 表も取れない
+  wall.broken = [];
+  await wall.clock.advance(3000);
+  assert.equal(wall.stale(), "数字のカードを更新できません");
+  wall.ageCards(false);
+  assert.equal(wall.stale(), "");
+});
+
+test("同じ重さのアラートは、いま映しているビューのものを先に出す", async () => {
+  const wall = await openWall({
+    alerts: ["b", "c", "d"].map((view) => alert("critical", view)).concat(alert("warning", "c")),
+  });
+  await wall.clock.advance(1000);
+  const seen = [];
+  for (let i = 0; i < 3; i++) {
+    seen.push(wall.sources());
+    await wall.clock.advance(10000);
+  }
+  assert.deepEqual(seen, ["b c d c", "c b d c", "d b c c"]);
 });
 
 test("進行バーは、次の画面へ替わる時刻に満ちる(途中で動き出したときも)", async () => {

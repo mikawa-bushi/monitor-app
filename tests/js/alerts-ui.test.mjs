@@ -61,6 +61,30 @@ test("5 行までは全部出し、6 行目からは「ほか N 件を見る」�
   assert.equal(banner.querySelector("details").open, true);
 });
 
+test("大型表示では、出しきれないアラートをたたまずに、重大さごとの件数を書く", () => {
+  const { MonitorAlerts, banner } = load();
+  let room = 9; // 画面に入る行の数
+  const rows = () => banner.querySelectorAll(".alert-item").length;
+  const rest = () => banner.querySelector(".alert-more")?.textContent;
+  const ui = MonitorAlerts.create(banner, { links: false, isCrowded: () => rows() > room });
+  const levels = ["critical", "critical", "critical", "critical", "warning", "warning", "info"];
+  ui.update(levels.map((level, i) => alert(level, "m" + i)));
+  assert.deepEqual([rows(), rest()], [5, "ほか 注意 1 件、お知らせ 1 件"]);
+  assert.equal(banner.querySelector("details"), null);
+  room = 3; // 画面が低くなった
+  ui.fit();
+  assert.deepEqual([rows(), rest()], [3, "ほか 重大 1 件、注意 2 件、お知らせ 1 件"]);
+  assert.ok(banner.querySelector(".alert-more").classList.contains("level-critical"));
+  room = 0; // いちばん重い 1 行は、いつも出す
+  ui.fit();
+  assert.deepEqual([rows(), rest()], [1, "ほか 重大 3 件、注意 2 件、お知らせ 1 件"]);
+  room = 9;
+  ui.fit();
+  assert.deepEqual([rows(), rest()], [5, "ほか 注意 1 件、お知らせ 1 件"]);
+  ui.update([alert("info", "m")]);
+  assert.deepEqual([rows(), rest()], [1, undefined]);
+});
+
 test("もとの画面へのリンクを付ける。いま開いている画面の行には付けない", () => {
   const { MonitorAlerts, banner } = load();
   const alerts = [alert("warning", "a"), alert("warning", "b", { view: "棚/A", view_title: "棚" })];

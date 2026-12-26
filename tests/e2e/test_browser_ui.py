@@ -1225,11 +1225,14 @@ MANY_ALERTS = [
 
 
 def _draw_many_alerts(tab: Tab, page: str) -> None:
+    """5 行と、たたんだ残りを開いたもの(大型表示では、残りの件数の文)を出す。"""
     tab.wait_for('document.querySelector("#alert-banner .alert-item") !== null')
     opts = "{ links: false }" if page == "/kiosk" else "{}"
     tab.eval(f"""MonitorAlerts.create(document.getElementById("alert-banner"), {opts})
         .update({json.dumps(MANY_ALERTS)});
-        document.querySelector("#alert-banner details").open = true; 1""")
+        document.querySelectorAll("#alert-banner details").forEach((d) => (d.open = true));
+        1""")
+    assert tab.eval('document.querySelector("#alert-banner .alert-more").innerText')
 
 
 @pytest.mark.parametrize("theme", ["light", "dark"])
@@ -1734,6 +1737,132 @@ def test_wall_counts_the_rows_again_when_the_room_changes(charts, tab):
     assert _wall_table(tab, 60, 2) == (first, 2)
     _press_pill(tab, "short")
     assert _wall_table(tab, 3, 2) == (3, 2)
+
+
+def _wall_alerts(tab: Tab) -> tuple[int, str]:
+    """大型表示に出ているアラートの行の数と、入りきらない件数の文。途中で切れて見える行は無い。"""
+    rows, text, cut, over = tab.eval("""(() => {
+        const banner = document.getElementById("alert-banner");
+        const more = banner.querySelector(".alert-more");
+        const bottom = banner.getBoundingClientRect().bottom + 1;
+        const parts = [...banner.querySelectorAll(".alert-item, .alert-more")];
+        return [banner.querySelectorAll(".alert-item").length,
+                more ? more.innerText : "",
+                parts.filter((el) => el.getBoundingClientRect().bottom > bottom).length,
+                document.getElementById("kiosk").scrollHeight - innerHeight]; })()""")
+    assert [cut, over] == [0, 0]
+    return rows, text
+
+
+@pytest.mark.parametrize(
+    ("width", "height", "least"),
+    [
+        (1920, 1080, 4),
+        (1080, 1920, 5),
+        (1024, 600, 3),
+        (800, 480, 2),
+        (768, 1024, 3),
+        (390, 844, 3),
+        (844, 390, 1),
+    ],
+)
+def test_wall_counts_the_alerts_that_do_not_fit(board, tab, width, height, least):
+    """重大 6 件と注意 2 件。行は途中で切れず、残りは件数を書き、表も 1 行は見える。"""
+    text = (
+        "安全在庫を下回っている品目があります。今日のうちに発注の担当へ連絡してください"
+    )
+    _save(
+        board,
+        alerts=[
+            {
+                "view": "stock",
+                "column": f"column_{i}",
+                "op": ">",
+                "value": 0,
+                "level": "critical" if i <= 6 else "warning",
+                "message": text,
+            }
+            for i in range(1, 9)
+        ],
+        kiosk={"views": ["stock"]},
+    )
+    _screen(tab, width, height)
+    tab.goto(_url(board, "/kiosk"))
+    tab.wait_for(
+        'document.getElementById("alert-banner").innerText.includes("注意 2 件")'
+        ' && document.querySelectorAll(".kpi-value").length === 3'
+    )
+    # 数字のカードが出ると、行の数を決め直す
+    tab.eval("""(async () => {
+        for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame);
+        return 1; })()""")
+    rows, rest = _wall_alerts(tab)
+    assert least <= rows <= 5
+    assert rest == f"ほか 重大 {6 - rows} 件、注意 2 件"
+    colors = tab.eval("""[".alert-item", ".alert-more"].map((name) =>
+        getComputedStyle(document.querySelector("#alert-banner " + name)).backgroundColor)""")
+    assert colors[0] == colors[1]  # 隠れた重大が、目立たない色にならない
+    assert _wall_table(tab, 12, 12)[0] >= 1
+
+    # 場所が無くなれば 1 行まで減り、戻れば増える
+    header = 'document.querySelector(".kiosk-header").style.height'
+    count = 'document.querySelectorAll("#alert-banner .alert-item").length'
+    room = tab.eval("""document.getElementById("alert-banner").offsetHeight
+        + document.querySelector(".kiosk-main").offsetHeight
+        - 2 * document.querySelector("#alert-banner .alert-item").offsetHeight""")
+    tab.eval(f"""{header} = document.querySelector(".kiosk-header").offsetHeight
+        + {room} + "px"; 1""")
+    tab.wait_for(f"{count} === 1")
+    assert _wall_alerts(tab) == (1, "ほか 重大 5 件、注意 2 件")
+    tab.eval(f'{header} = ""; 1')
+    tab.wait_for(f"{count} === {rows}")
+    assert _wall_alerts(tab) == (rows, rest)
+
+
+def test_wall_names_the_screen_that_cannot_be_read(charts, tab):
+    """取得できないビューの番に、前のビューの表やグラフを残さない。"""
+    main = 'document.querySelector(".kiosk-main").innerText.trim()'
+    note = 'document.querySelector(".kiosk-side").innerText.includes("できません")'
+    _open_wall(tab, charts, 1920, 1080)
+    for before in ("long", "usage"):  # 表とグラフ
+        _press_pill(tab, before)
+        _press_pill(tab, "broken")
+        assert tab.eval(main) == "データを取得できません"
+        assert _texts(tab, ".view-pill.active") == ["broken"]
+        assert not tab.eval(note)
+    _press_pill(tab, "short")
+    assert "データを取得できません" not in tab.eval(main)
+    assert _wall_table(tab, 3, 2) == (3, 2)
+
+
+def test_wall_says_when_only_the_numbers_are_old(board, tab):
+    note = 'document.querySelector(".kiosk-side").innerText'
+    text = "数字のカードを更新できません"
+    tab.send("Network.enable")
+    tab.goto(_url(board, "/kiosk"))
+    tab.wait_for('document.querySelectorAll(".kpi-value").length === 3')
+    assert text not in tab.eval(note)
+    tab.send("Network.setBlockedURLs", {"urls": ["*/api/kpis"]})
+    tab.wait_for(f"{note}.includes({json.dumps(text)})")
+    assert "ok" in tab.eval('document.getElementById("status-light").className')
+    tab.send("Network.setBlockedURLs", {"urls": []})
+    tab.wait_for(f"!{note}.includes({json.dumps(text)})", timeout=20)
+
+
+@pytest.mark.parametrize(("width", "height"), [(390, 844), (360, 640), (320, 480)])
+def test_a_wall_button_is_not_covered_by_the_next_row(board, tab, width, height):
+    """下のボタンの、すき間まで広げた押せる場所が、上の段のボタンにかからない。"""
+    _screen(tab, width, height)
+    tab.goto(_url(board, "/kiosk"))
+    rows, covered = tab.eval("""(() => {
+        const pills = [...document.querySelectorAll(".view-pill")];
+        const covered = pills.filter((pill) => {
+            const box = pill.getBoundingClientRect();
+            const at = (y) => document.elementFromPoint(box.left + box.width / 2, y);
+            return at(box.top + 0.5) !== pill || at(box.bottom - 0.5) !== pill;
+        });
+        return [new Set(pills.map((pill) => pill.offsetTop)).size, covered.length]; })()""")
+    assert rows > 1 and covered == 0
 
 
 def test_wall_waits_for_someone_who_moves_the_table(charts, tab):

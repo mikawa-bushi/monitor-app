@@ -8,8 +8,9 @@
 //   #kiosk-config(type="application/json"、{views: [{name, title, chart|null}],
 //     alert_display: config.py の AlertDisplay})
 //   #kiosk-title #kiosk-stale #kiosk-unshown #kiosk-clock #status-light #alert-banner
-//   #kiosk-progress-fill #kiosk-charts #kiosk-table-wrap
+//   #kiosk-progress-fill #kiosk-charts #kiosk-table-wrap #kiosk-message
 //   #kiosk-main #kiosk-table #thead-row #tbody #kiosk-more #kiosk-dots
+//   #kpi-grid(数字のカードがあれば)
 // 依存するスクリプト: core.js(MonitorCore)、alerts-ui.js、table-render.js、
 //   chart 付きビューがあれば chart-view.js。
 //
@@ -44,13 +45,24 @@
   const bannerEl = document.getElementById("alert-banner");
   const chartsEl = document.getElementById("kiosk-charts");
   const tableWrapEl = document.getElementById("kiosk-table-wrap");
+  const messageEl = document.getElementById("kiosk-message");
+  const kpiGrid = document.getElementById("kpi-grid");
   const progressEl = document.getElementById("kiosk-progress-fill");
 
-  const alertUi = window.MonitorAlerts.create(bannerEl, { links: false, display: display });
+  const alertUi = window.MonitorAlerts.create(bannerEl, {
+    links: false,
+    display: display,
+    // 表なら、見出しと 1 行と「ほか N 行」が入る高さは残す
+    isCrowded: function () {
+      const least = Math.max(110, 0.17 * Math.min(window.innerWidth, window.innerHeight));
+      return mainEl.clientHeight < least;
+    },
+  });
   let alertFeed = null; // アラートの受け取り口(MonitorAlerts.watch)
   document.body.classList.toggle("alert-steady", !display.blink); // 点滅させず、点いたままにする
 
   let current = 0;
+  let drawn = null; // データを描いてあるビューの番号(current の取得が終わるまでは、前のビュー)
   let critical = []; // critical アラートが出ているビューの番号
   const failing = new Set(); // 最後の取得か描画に失敗したビューの番号
   let ring = allViews; // 順に映すビューの番号(follow が決める)
@@ -104,6 +116,7 @@
     const isChart = !!charts[index];
     chartsEl.hidden = !isChart;
     tableWrapEl.hidden = isChart;
+    messageEl.hidden = true;
     Array.prototype.forEach.call(chartsEl.children, function (card) {
       card.classList.toggle("active", card.id === "kiosk-chart-card-" + index);
     });
@@ -145,10 +158,27 @@
     moreEl.textContent = "ほか " + parts.join("、");
   }
 
-  // 取得か描画に失敗した(#E9)。前の内容を残すので、古いことをランプの色と言葉で示す
-  function markStale() {
+  // 映しているビューの取得か描画に失敗した(#E9)。そのビューの前の内容は残し、ほかのビューの
+  // 内容は残さない
+  function showFailure() {
     lightEl.className = "status-light stale";
-    staleEl.hidden = false;
+    if (drawn !== current) {
+      drawn = null;
+      titleEl.textContent = views[current].title;
+      chartsEl.hidden = true;
+      tableWrapEl.hidden = true;
+      messageEl.hidden = false;
+      markDot();
+    }
+    showStale();
+  }
+
+  // 画面に残っている内容が古ければ、時計の下に書く
+  function showStale() {
+    const view = failing.has(drawn);
+    const kpis = !!kpiGrid && kpiGrid.classList.contains("stale"); // MonitorCore.poll が付ける
+    staleEl.textContent = view ? "データを更新できません" : "数字のカードを更新できません";
+    staleEl.hidden = !view && !kpis;
   }
 
   async function loadCurrent() {
@@ -173,7 +203,7 @@
       viewTracker.reset(); // 描けなかった応答は「変化なし」扱いにせず、次の取得で描き直す
       failing.add(index);
       if (index === current) {
-        markStale();
+        showFailure();
         follow();
       }
       return false;
@@ -189,15 +219,19 @@
       MonitorTable.render(theadRow, tbody, payload);
     }
     failing.delete(index);
-    staleEl.hidden = true;
+    drawn = index;
+    showStale();
     markDot();
     alertFeed.receive(payload.alerts || []);
     fitTable();
   }
 
   function showAlerts(alerts) {
+    // 同じ重さなら、いま映すビューのものを先に出す。映すわけが分かり、入りきらない行も番が来れば出る
+    const isHere = function (a) { return a.view === views[current].name; };
+    const isElsewhere = function (a) { return !isHere(a); };
     // 「出さない」設定のアラートでも、ランプの色は変わる。行が無いので、そのわけを書く
-    const unshown = alertUi.update(alerts);
+    const unshown = alertUi.update([...alerts.filter(isHere), ...alerts.filter(isElsewhere)]);
     unshownEl.textContent = "出さない設定のアラート " + unshown + " 件";
     unshownEl.hidden = !unshown;
     setLight(alerts);
@@ -214,6 +248,7 @@
     current = index;
     mainEl.scrollTo(0, 0); // 誰かが動かしたままにしても、先頭の行から映す
     viewTracker.reset(); // 切り替え後の最初の応答は必ず描く
+    if (failing.has(index)) showFailure(); // 応答を待つ間も、前のビューの内容を残さない
     if (refresher) refresher.now();
   }
 
@@ -282,7 +317,12 @@
 
   tickClock();
   setInterval(tickClock, 1000);
-  new ResizeObserver(fitTable).observe(mainEl); // 数字のカードが後から出たときなど
+  // 数字のカードが後から出たときなど。アラートの行を減らすと mainEl の高さも変わるので、次の描画に回す
+  new ResizeObserver(function () {
+    fitTable();
+    requestAnimationFrame(alertUi.fit);
+  }).observe(mainEl);
+  if (kpiGrid) new MutationObserver(showStale).observe(kpiGrid, { attributeFilter: ["class"] });
   alertFeed = window.MonitorAlerts.watch(showAlerts, Math.max(refreshMs, 15000));
   refresher = Core.poll(loadCurrent, refreshMs); // 現在ビューのデータ更新
   restartRotation(); // ビュー切替
