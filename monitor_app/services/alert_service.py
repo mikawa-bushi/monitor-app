@@ -46,6 +46,8 @@ _OPS: dict[str, Callable[[float, float], bool]] = {
     "!=": operator.ne,
 }
 
+_SEVERITY = {"info": 0, "warning": 1, "critical": 2}
+
 # 通知キューの 1 件: (channels, subject, body, level)。None は停止サインティネル。
 _NotifyItem = tuple[list[str], str, str, str] | None
 
@@ -80,6 +82,15 @@ def _count_matches(rule: AlertRule, numbers: Iterable[float]) -> int:
     return sum(1 for number in numbers if compare(number, rule.value))
 
 
+def _covers(told: AlertRule, rule: AlertRule) -> bool:
+    """``told`` の発生を知らせてあれば、``rule`` の発生は知らせなくてよいか。
+
+    console はサーバーのログなので、通知先に数えない。
+    """
+    more = set(rule.notify) - {*told.notify, "console"}
+    return not more and _SEVERITY[rule.level] <= _SEVERITY[told.level]
+
+
 def _build_unchecked(view: str, reason: str, count: int) -> ActiveAlert:
     """``count`` 個のルールを確かめられないことを知らせる「注意」(列が空なのは、これだけ)。"""
     return ActiveAlert(
@@ -97,6 +108,8 @@ class AlertEngine:
     settings: AppSettings
     #: ルールの鍵(_index)→ 発火中のアラート。
     _active: dict[Hashable, ActiveAlert] = field(default_factory=dict)
+    #: そのうち、設定を変えたので、次の評価で知らせ直すもの。
+    _untold: set[Hashable] = field(default_factory=set)
 
     def __post_init__(self) -> None:
         self._notifiers = build_notifiers(self.settings)
@@ -157,18 +170,28 @@ class AlertEngine:
         消えたルール・止めたルール・条件(ビュー・列・比較・閾値)を変えたルールの発火中の
         アラートは、通知せずに解除する(ルールが無くなったので「復帰」とは言えない)。
         評価済みの記録を捨て、次の評価で全ビューを新しいルールで評価し直す(違反していれば、
-        条件を変えたルールは新しく発火して通知する)。メッセージ・レベルだけを変えたルールは
-        発火中のまま、すぐに新しい値で出す。
+        条件を変えたルールは新しく発火して通知する)。条件のほかだけを変えたルールは発火中の
+        まま、すぐに新しい値で出す。重大さを上げたか通知先を足したなら、次の評価で知らせ直す。
+        同じ条件だった別のルールの発火を引き継いだとき(2 つのルールの閾値を続けて変えた
+        など)も同じで、重大なアラートを知らせずに終わらない。
         """
         by_view = self._index(config)
         rules = {key: rule for group in by_view.values() for key, rule in group.items()}
         with self._lock:
+            before = {
+                k: r for group in self._by_view.values() for k, r in group.items()
+            }
             self.config = config
             self._by_view = by_view
             self._active = {
                 key: self._build_alert(rules[key], alert.count)
                 for key, alert in self._active.items()
                 if key in rules
+            }
+            self._untold = {
+                key
+                for key in self._active
+                if key in self._untold or not _covers(before[key], rules[key])
             }
             self._evaluated.clear()
             self._columns.clear()
@@ -374,11 +397,12 @@ class AlertEngine:
                 alert = self._build_alert(rule, count)
                 self._active[key] = alert
                 results.append(alert)
-                if not was_active:  # OFF → ON のエッジでのみ通知
+                if not was_active or key in self._untold:  # OFF → ON か、知らせ直すもの
                     edges.append(("fire", rule, alert))
             elif was_active:  # ON → OFF(復帰)
                 del self._active[key]
                 edges.append(("recover", rule, None))
+            self._untold.discard(key)
         return results, edges
 
     def _send_edges(

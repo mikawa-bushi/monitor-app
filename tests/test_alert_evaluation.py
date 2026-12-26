@@ -159,13 +159,15 @@ def test_switching_a_rule_off_clears_its_alert_without_a_recovery_notice(notifie
     assert [subject for subject, _ in notified] == ["異常検知: v"] * 2
 
 
-def test_a_new_level_and_message_show_before_the_next_evaluation(notified):
-    engine = AlertEngine(_config(), _settings())
+def test_a_lower_level_and_a_new_message_show_at_once_without_a_notice(notified):
+    engine = AlertEngine(_with_rules({"notify": ["webhook"]}), _settings())
     engine.evaluate_view("v", [{"temp": 95}, {"temp": 96}])
-    engine.reconfigure(_with_rules({"level": "info", "message": "温度が高めです"}))
+    milder = {"level": "info", "message": "温度が高めです", "notify": ["console"]}
+    engine.reconfigure(_with_rules(milder))
     [alert] = engine.active_alerts()
     assert (alert["level"], alert["message"]) == ("info", "温度が高めです")
     assert alert["count"] == 2
+    engine.evaluate_view("v", [{"temp": 95}])
     assert len(notified) == 1  # 発火中のままなので、知らせ直さない
 
 
@@ -185,6 +187,39 @@ def test_a_disabled_rule_with_the_same_condition_changes_nothing(notified, order
     engine.evaluate_view("v", [{"temp": 20}])
     assert engine.active_alerts() == []
     assert [subject for subject, _ in notified] == ["異常検知: v", "復帰: v"]
+
+
+@pytest.mark.parametrize("change", [{"level": "critical"}, {"notify": ["webhook"]}])
+def test_a_more_severe_or_wider_alert_is_notified_again(notified, change):
+    """重大さを上げるか、通知先を足したら、改めて知らせる。画面には、その間も出し続ける。"""
+    before = {"level": "warning"}
+    after = before | change
+    engine = AlertEngine(_with_rules(before), _settings())
+    engine.evaluate_view("v", [{"temp": 95}])
+    for changed in (
+        after,
+        after | {"message": "温度が高い"},
+    ):  # 評価の前に、2 回保存した
+        engine.reconfigure(_with_rules(changed))
+        assert _levels(engine) == [after["level"]]
+    assert [level for _, level in notified] == ["warning"]
+    for temp in (95, 96, 20):
+        engine.evaluate_view("v", [{"temp": temp}])
+    assert [level for _, level in notified] == ["warning", after["level"], "info"]
+
+
+def test_an_alert_that_takes_over_the_limit_of_another_is_notified(notified):
+    """2 つのルールの値を続けて変え、重大の新しい値が、発生中の注意の前の値と同じになった。"""
+    engine = AlertEngine(
+        _with_rules({"value": 99}, {"value": 90, "level": "warning"}), _settings()
+    )
+    engine.evaluate_view("v", [{"temp": 95}])
+    engine.reconfigure(
+        _with_rules({"value": 90}, {"value": 80, "level": "warning"}),
+    )
+    engine.evaluate_view("v", [{"temp": 95}])
+    assert _levels(engine) == ["critical", "warning"]
+    assert [level for _, level in notified] == ["warning", "critical", "warning"]
 
 
 # ---------------------------------------------------------------------------
