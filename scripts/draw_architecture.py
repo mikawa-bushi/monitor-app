@@ -161,6 +161,7 @@ MODULES = [
             ("settings/declarative.py", "config.py の形"),
             ("settings/loader.py", "config.py を読む"),
             ("settings/overrides.py", "画面の設定を重ねる"),
+            ("settings/layout.py", "ダッシュボードの並び"),
             ("settings/infer.py", "CSV から設定を推測"),
             ("checks.py", "点検(monitor-app check)"),
             ("security.py", "API キー・公開範囲"),

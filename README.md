@@ -429,7 +429,7 @@ config = MonitorConfig(
 | `kpis` | `{}` | KPI name → `KpiCard` |
 | `kiosk` | (unset) | `KioskConfig`. Without it `/kiosk` still works and rotates all views every 15 seconds in the dark theme |
 | `sources` | `{}` | Source name → `SourceDef` |
-| `dashboard` | `DashboardConfig()` | Mini charts on the home page: `DashboardConfig` |
+| `dashboard` | `DashboardConfig()` | Cards on the home page: `DashboardConfig` |
 
 **`TableDef`** (values of `tables`)
 
@@ -543,6 +543,24 @@ config = MonitorConfig(
 |---|---|---|
 | `views` | `[]` | Views with a mini chart on the home page (only views with a `chart`). Empty: every view with a `chart` |
 | `columns` | `3` | Charts per row (1–4) |
+| `cards` | `[]` | Order and look of the cards: a list of `DashboardCard`. The cards you list come first, in that order; views you do not list follow by the rule of `views`, so a view with a `chart` that you add later still appears |
+| `kpis` | `[]` | Order of the KPI cards: a list of `DashboardKpi`. The KPIs you list come first; the rest follow |
+
+**`DashboardCard`** (items of `cards` in `dashboard`)
+
+| Key | Default | Description |
+|---|---|---|
+| `view` | (required) | View to show. A view without a `chart` works too and is shown as a table. A name that is not in `views` is skipped (`monitor-app check` reports it) |
+| `hidden` | `False` | `True` removes the card. The view stays reachable from the list of views on the home page and from the sidebar |
+| `as_table` | `False` | `True` shows a view that has a `chart` as a table |
+| `width` | `"normal"` | `"normal"` (one column), `"wide"` (two columns) or `"full"` (the whole row) |
+
+**`DashboardKpi`** (items of `kpis` in `dashboard`; the wallboard and `/api/kpis` ignore it)
+
+| Key | Default | Description |
+|---|---|---|
+| `kpi` | (required) | Name of a KPI in `kpis`. An unknown name is skipped (`monitor-app check` reports it) |
+| `hidden` | `False` | `True` removes the KPI from the home page |
 
 **`SourceDef`** (values of `sources`: read-only import from files of other tools; the rules are in [docs/design/integrations_v2_2.md](https://github.com/mikawa-bushi/monitor-app/blob/main/docs/design/integrations_v2_2.md), Japanese)
 
@@ -610,16 +628,21 @@ and open pages (the wallboard too) reload themselves.
   rest still come from `config.py` (a list such as the alerts is replaced as a
   whole). **Return to config.py** deletes the stored difference.
 - Before saving, the same checks as `monitor-app check` run (dry-run of the
-  SQL, alert and chart columns, channels); errors block the save. **Check**
-  runs them without saving. SQL entered in the browser must be a single
+  SQL, alert and chart columns, channels); an error that the save would add
+  blocks it. Errors that the settings in use already have are reported but do
+  not block it. **Check** runs the checks without saving. SQL entered in the browser must be a single
   `SELECT` with no `;` (not even inside quotes or comments; a trailing one is
   fine) and runs read-only. Put SQL that needs `;` in `config.py`.
 - If someone else saved in the meantime, the save is refused and the page asks
   you to reload. With `MONITOR_AUDIT_ENABLED=true` changes go to the audit log
   (`/api/audit?table=_settings`).
-- If the stored difference no longer fits `config.py` (for example a view was
-  removed there), the server starts with `config.py` alone and the settings page
-  says so.
+- If a view, KPI or chart that was changed in the browser is later removed from
+  `config.py`, only the changes to it (title, alerts, its place on the
+  wallboard, …) are left out; the settings page and the log name them, and the
+  other changes stay in use. The stored difference is not rewritten, so
+  restoring `config.py` brings them back (unless someone saves in the browser
+  first). If nothing else is left, or the rest still does not fit, the server
+  starts with `config.py` alone.
 
 **Upload CSV** (「CSV の取り込み」 in the sidebar, `/upload`) imports a CSV file into a
 table with the same code as `monitor-app import-csv`: encoding detection (UTF-8, Excel's
@@ -992,12 +1015,13 @@ It answers `200` when the database responds to `SELECT 1` and `503` (with
 | `GET/PUT/DELETE /api/tables/{table}/{id}` | One row |
 | `POST /api/ingest/{table}` | Bulk insert (one object or a list). `?on_conflict=error` (default: duplicate key → `409`, nothing saved), `ignore` (skip existing keys; safe to resend), `update` (overwrite) |
 | `GET /api/views/{view}` | View data (`?limit=`, `?offset=`; `?offset=` works only together with `?limit=`); sends an `ETag`, answers `304` when unchanged |
-| `GET /api/views/batch?names=a,b` | Several views in one request |
+| `GET /api/views/batch?names=a,b` | Several views in one request. With `&head=b`, `b` returns only its first 10 rows (alerts are not evaluated for it) |
 | `GET /api/views/{view}/stream` | Live updates (Server-Sent Events) |
 | `GET /api/views/{view}/export` | `?format=csv` (default) or `xlsx`. `xlsx` without the `xlsx` extra, and any other value, return CSV. `?bom=1` adds a UTF-8 BOM so Excel shows Japanese text correctly. Text that starts with `=` `+` `-` `@` is exported so that spreadsheets do not run it as a formula; `?raw=1` exports the values exactly as stored |
 | `GET /api/kpis`, `/api/alerts`, `/api/schema` | KPI values, active alerts, table definitions |
 | `GET /api/audit` | Change history (`?table=`, `?limit=`) when `MONITOR_AUDIT_ENABLED=true` |
-| `GET/PUT/DELETE /api/settings` | Settings editable in the browser / check and save (`{"settings": {...}, "revision": "..."}`; errors → `422`, saved by someone else first → `409`) / return to `config.py`. Admin feature |
+| `GET/PUT/DELETE /api/settings` | Settings editable in the browser / check and save (`{"settings": {...}, "revision": "..."}`; an error that the save adds → `422`, saved by someone else first → `409`) / return to `config.py`. Admin feature. `issues` lists the problems found; those that stop the save have `blocking: true`. `ok` is `true` only when there is no error at all, so a save next to an older error succeeds with `ok: false` |
+| `PATCH /api/settings` | Change and save only the fields you send, for example `{"settings": {"dashboard": {"columns": 2}}, "revision": "..."}` (JSON Merge Patch: `null` removes a field, a list is replaced as a whole). `revision` is required. Checks and response as for `PUT`; a field that cannot be changed in the browser → `422`. Admin feature |
 | `POST /api/settings/check` | Check without saving (same rules as `monitor-app check`). Admin feature |
 | `POST /api/upload/{table}` | CSV upload (multipart `file`, `mode=append` or `replace`, `force`). Admin feature |
 | `POST /api/login` | Log in (form fields `key` and `next`). A matching key sets the session cookie and redirects to `next` (default `/`); a wrong key redirects to `/login?error=1` (both `303`) |
@@ -1025,7 +1049,7 @@ Errors raised by the app come back as JSON with a code, for example
   keys), `409 STALE_SETTINGS` (someone else saved the settings first)
 - `422 INVALID_PAYLOAD` (a malformed value, or a whole number that does not fit in 64 bits;
   on PostgreSQL/MySQL also text that is too long or a number out of the column's range),
-  `422 INVALID_SETTINGS` (the settings have errors and were not saved)
+  `422 INVALID_SETTINGS` (the save would add an error, so nothing was saved)
 - `503 DATABASE_BUSY` (the database is locked, for example by a large import; retry after
   the `Retry-After` seconds)
 - `500` (`DB_SCHEMA_MISMATCH`, `DATABASE_ERROR`, `INTERNAL_ERROR`,

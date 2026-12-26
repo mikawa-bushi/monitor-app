@@ -23,6 +23,7 @@ from sqlalchemy import text
 from monitor_app import AlertRule, MonitorConfig, TableDef, ViewDef
 from monitor_app.api.routers.views import _sse_event_stream
 from monitor_app.api.schemas import ViewDataResponse
+from monitor_app.checks import run_checks
 from monitor_app.main import create_app
 from monitor_app.services import view_service as view_service_mod
 from monitor_app.services.view_service import ViewSnapshot, dumps, is_time_relative
@@ -339,6 +340,67 @@ def test_batch_ignores_unknown_and_duplicate_names(client):
     assert client.get("/api/views/batch", params={"names": ","}).json() == {"views": {}}
 
 
+@pytest.fixture
+def long_client() -> TestClient:
+    """12 行のビュー ``log`` と、同じ表から 1 行だけ返すビュー ``last``。"""
+    config = MonitorConfig(
+        tables={"t": TableDef(columns={"id": "int", "temp": "float"})},
+        views={
+            "log": ViewDef(query="SELECT id, temp FROM t ORDER BY id"),
+            "last": ViewDef(query="SELECT MAX(id) AS id FROM t"),
+        },
+        alerts=[AlertRule(view="log", column="temp", op=">", value=80)],
+    )
+    client = TestClient(create_app(config, _settings()))
+    client.post("/api/ingest/t", json=[{"id": i, "temp": 99} for i in range(1, 13)])
+    return client
+
+
+def test_batch_head_returns_the_first_rows_of_those_views_only(long_client):
+    views = long_client.get(
+        "/api/views/batch", params={"names": "log,last", "head": "log, ghost"}
+    ).json()["views"]
+    assert [row["id"] for row in views["log"]["data"]] == list(range(1, 11))
+    assert views["last"]["data"] == [{"id": 12}]
+    whole = long_client.get("/api/views/batch", params={"names": "log"}).json()
+    assert len(whole["views"]["log"]["data"]) == 12
+    # head に書いただけのビューは返さない
+    only_head = long_client.get("/api/views/batch", params={"names": "", "head": "log"})
+    assert only_head.json() == {"views": {}}
+
+
+def test_batch_head_and_whole_views_do_not_share_an_etag(long_client):
+    # アラートが発火しても ETag は変わるので、先に発火させてから比べる
+    long_client.get("/api/views/log")
+    whole, head = {"names": "log"}, {"names": "log", "head": "log"}
+    etags = {}
+    for name, params in (("whole", whole), ("head", head)):
+        etags[name] = long_client.get("/api/views/batch", params=params).headers["etag"]
+    for params, own, other in (
+        (whole, etags["whole"], etags["head"]),
+        (head, etags["head"], etags["whole"]),
+    ):
+        for etag, status in ((own, 304), (other, 200)):
+            res = long_client.get(
+                "/api/views/batch", params=params, headers={"If-None-Match": etag}
+            )
+            assert res.status_code == status
+
+
+def test_batch_head_does_not_evaluate_alerts(long_client):
+    head = {"names": "log", "head": "log"}
+    assert long_client.get("/api/views/batch", params=head).json() == {
+        "views": {"log": long_client.get("/api/views/log", params={"limit": 10}).json()}
+    }
+    assert long_client.get("/api/alerts").json()["alerts"] == []
+    long_client.get("/api/views/batch", params={"names": "log"})  # 全データで評価する
+    [alert] = long_client.get("/api/alerts").json()["alerts"]
+    assert alert["count"] == 12
+    # 先頭だけの取得は、発生中のアラートを付けて返すが、数え直さない
+    body = long_client.get("/api/views/batch", params=head).json()
+    assert body["views"]["log"]["alerts"] == [alert]
+
+
 def test_openapi_keeps_the_response_model_of_get_view(app):
     op = app.openapi()["paths"]["/api/views/{view_name}"]["get"]
     schema = op["responses"]["200"]["content"]["application/json"]["schema"]
@@ -378,6 +440,16 @@ def capped_client():
 def test_max_rows_caps_full_and_paged_results(capped_client, params, ids):
     data = capped_client.get("/api/views/capped", params=params).json()["data"]
     assert [row["id"] for row in data] == ids
+
+
+def test_a_query_that_ends_in_a_comment_can_be_limited():
+    query = "SELECT n FROM (SELECT 1 AS n UNION SELECT 2) ORDER BY n -- 古い順"
+    views = {"v": ViewDef(query=query), "capped": ViewDef(query=query, max_rows=1)}
+    config = MonitorConfig(views=views)
+    assert run_checks(config, _settings()) == []
+    client = TestClient(create_app(config, _settings()))
+    for path in ("/api/views/v?limit=1", "/api/views/capped"):
+        assert client.get(path).json()["data"] == [{"n": 1}]
 
 
 def test_alerts_use_the_capped_rows_as_full_data(capped_client):

@@ -43,6 +43,8 @@ router = APIRouter(prefix="/api/views", tags=["Views"])
 #: ポーリングのたびに必ずサーバへ確認させる(304 で本文の再送を省く)。共有の
 #: キャッシュ(プロキシ)には保存させない(閲覧を保護したデータを他の人へ渡さない — #D6-11)。
 _CACHE_CONTROL = "private, no-cache"
+#: 一括取得の ``head`` で返す行数(ダッシュボードの表は先頭だけを見せる)。
+HEAD_ROWS = 10
 #: CSV に付ける UTF-8 の BOM(Excel が UTF-8 と判別できるように)。
 _BOM = "\ufeff"
 #: ファイル名の ASCII 代替(filename=)に残す文字。
@@ -127,6 +129,11 @@ def _serves_gzip(request: Request) -> bool:
 def get_views_batch(
     request: Request,
     names: str = Query(..., description="カンマ区切りのビュー名"),
+    head: str = Query(
+        "",
+        description=f"names のうち、先頭の {HEAD_ROWS} 行だけを返すビュー名"
+        "(カンマ区切り)",
+    ),
     service: ViewService = Depends(get_view_service),
     engine: AlertEngine = Depends(get_alert_engine),
     _: None = Depends(require_read_auth),
@@ -136,16 +143,19 @@ def get_views_batch(
     存在しないビュー名は黙って無視する。共有キャッシュを通すため、
     同一ビューを各カードが個別取得するより DB 負荷が下がる。
     """
+    head_names = {name.strip() for name in head.split(",")}
     snaps: dict[str, ViewSnapshot] = {}
     for raw in names.split(","):
         name = raw.strip()
         if not name or name in snaps:
             continue
+        limit = HEAD_ROWS if name in head_names else None
         try:
-            snap = service.get_snapshot(name)
+            snap = service.get_snapshot(name, limit=limit)
         except ViewNotFoundError:
             continue
-        _evaluate_full(engine, name, snap)
+        if limit is None:  # 一部の行ではアラートを評価しない
+            _evaluate_full(engine, name, snap)
         snaps[name] = snap
     alerts = dumps(engine.active_alerts())
     keys = [dumps(name) for name in snaps]

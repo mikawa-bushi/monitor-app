@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Collection
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse
 
 from ...exceptions import TableNotFoundError, ViewNotFoundError
 from ...settings.declarative import MonitorConfig
+from ...settings.layout import dashboard_layout
 from ...web import static_asset_path
 from ..deps import (
     RedirectToLogin,
@@ -39,26 +41,18 @@ def _escape_json_for_script(raw: str) -> str:
     )
 
 
-def _nav_groups(config: MonitorConfig, *, chart: bool | None = None) -> list[dict]:
-    """ナビゲーション用グループリストを返す。
+def _nav_groups(config: MonitorConfig, *, skip: Collection[str] = ()) -> list[dict]:
+    """ナビゲーション用グループリストを返す(``skip`` のビューは除く)。
 
     config.views の出現順でグループ化する。group=="" のビューは、他にグループが
     存在する場合のみ「その他」として末尾に集約する。全ビューが group=="" の場合は
     group 名 "" の単一グループを返す。
-
-    ``chart`` で chart の有無によりビューを絞り込める:
-
-    chart=True  → chart 付きビューのみ
-    chart=False → chart なしビューのみ
-    chart=None  → 全ビュー
     """
     named: dict[str, list[dict]] = {}  # group 名 → ビューリスト(出現順)
     ungrouped: list[dict] = []
 
     for vname, vdef in config.views.items():
-        if chart is True and vdef.chart is None:
-            continue
-        if chart is False and vdef.chart is not None:
+        if vname in skip:
             continue
         entry = {"name": vname, "title": vdef.title or vname}
         if vdef.group:
@@ -105,35 +99,28 @@ def index(
     """ビュー一覧を表示するホームページ。"""
     templates = request.app.state.templates
 
-    # ダッシュボード用: dashboard.views 指定がある場合はその順、なければ chart 付き全ビュー
-    if config.dashboard.views:
-        dash_views = [
+    layout = dashboard_layout(config)
+    dash_views = []
+    for card in layout.cards:
+        view = config.views[card.view]
+        dash_views.append(
             {
-                "name": vname,
-                "title": config.views[vname].title or vname,
-                "chart": config.views[vname].chart.model_dump(),
+                "name": card.view,
+                "title": view.title or card.view,
+                "chart": view.chart.model_dump() if view.chart else None,
+                "table": card.table,
+                "width": card.width,
             }
-            for vname in config.dashboard.views
-        ]
-    else:
-        dash_views = [
-            {
-                "name": vname,
-                "title": vdef.title or vname,
-                "chart": vdef.chart.model_dump(),
-            }
-            for vname, vdef in config.views.items()
-            if vdef.chart is not None
-        ]
+        )
     dashboard_json = _escape_json_for_script(
         json.dumps(
-            {"columns": config.dashboard.columns, "views": dash_views},
+            {"columns": layout.columns, "views": dash_views, "kpis": layout.kpis},
             ensure_ascii=False,
         )
     )
 
-    # chart を持たないビューのみ nav_groups と同形式で返す(リンク一覧用)
-    list_views = _nav_groups(config, chart=False)
+    # カードになっていないビューへのリンク一覧(隠したカードのビューも開けるように)
+    list_views = _nav_groups(config, skip={card.view for card in layout.cards})
 
     return templates.TemplateResponse(
         request,
@@ -142,7 +129,7 @@ def index(
             config,
             views=list(config.views.keys()),
             has_kiosk=config.kiosk is not None,
-            has_kpis=bool(config.kpis),
+            has_kpis=bool(layout.kpis),
             has_alert_rules=bool(config.alerts),
             refresh_interval_ms=config.refresh_interval_ms,
             form_tables=[

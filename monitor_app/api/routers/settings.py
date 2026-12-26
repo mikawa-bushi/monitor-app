@@ -1,7 +1,8 @@
 """画面での設定の編集(管理の機能)。
 
 ``GET`` で使う設定と入力欄の候補を返し、``POST /check`` で点検だけ、``PUT`` で点検して
-保存し、``DELETE`` で config.py の設定に戻す。保存・リセットはサーバーを止めずに反映する
+保存し(``PATCH`` は変える項目だけを送る)、``DELETE`` で config.py の設定に戻す。保存・
+リセットはサーバーを止めずに反映する
 (:meth:`~monitor_app.container.Services.sync_config`)。開いている画面は、応答の
 ``X-Monitor-Config`` ヘッダ(SSE では ``reload`` イベント)で設定が変わったことを知り、
 読み直す。画面が読み込んだ後にほかの人が保存していれば 409(``STALE_SETTINGS``)。
@@ -12,7 +13,7 @@
 
 from __future__ import annotations
 
-import dataclasses
+from collections.abc import Callable
 from functools import partial
 from typing import Any
 
@@ -21,6 +22,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from ...checks import has_errors
 from ...services.settings_service import EditResult, SettingsEditor
 from ...settings.overrides import editable_settings
 from ..deps import get_actor, get_settings_editor, require_admin
@@ -40,10 +42,31 @@ class SettingsBody(BaseModel):
     )
 
 
+class SettingsPatchBody(BaseModel):
+    """画面の設定のうち、変える項目だけ。"""
+
+    settings: dict[str, Any] = Field(
+        description="変える項目だけを書いた JSON Merge Patch(RFC 7386)。"
+        "null はその項目を消す。リストは丸ごと置き換わる"
+    )
+    revision: str = Field(
+        description="画面が読み込んだときの版(GET の revision)。今の版と違えば 409"
+    )
+
+
 def _result_body(result: EditResult) -> dict[str, Any]:
     return {
-        "ok": result.config is not None,
-        "issues": [dataclasses.asdict(issue) for issue in result.issues],
+        "ok": not has_errors(result.issues),
+        "issues": [
+            {
+                "level": issue.level,
+                "code": issue.code,
+                "message": issue.message,
+                "hint": issue.hint,
+                "blocking": issue in result.blocking,
+            }
+            for issue in result.issues
+        ],
         "view_columns": result.view_columns,
     }
 
@@ -75,13 +98,13 @@ async def check_ui_settings(
     return _result_body(result)
 
 
-@router.put(
-    "",
-    responses={
-        409: {"description": "画面が読み込んだ後に、ほかの人が保存した"},
-        422: {"description": "点検でエラーが見つかった(保存していない)"},
-    },
-)
+_SAVE_RESPONSES = {
+    409: {"description": "画面が読み込んだ後に、ほかの人が保存した"},
+    422: {"description": "この保存で増えるエラーが見つかった(保存していない)"},
+}
+
+
+@router.put("", responses=_SAVE_RESPONSES)
 async def save_ui_settings(
     request: Request,
     body: SettingsBody,
@@ -89,13 +112,39 @@ async def save_ui_settings(
     actor: str = Depends(get_actor),
     _: None = Depends(require_admin),
 ):
-    """点検して、エラーが無ければ保存し、サーバーを止めずに反映する。
+    """点検して、この保存で増えるエラーが無ければ保存し、サーバーを止めずに反映する。
 
-    保存するのは config.py との差分だけ。警告は保存を止めない(応答の issues に入る)。
+    保存するのは config.py との差分だけ。警告と、使っている設定に前からあるエラーは
+    保存を止めない(応答の issues に ``blocking: false`` で入る)。
     """
-    result = await anyio.to_thread.run_sync(
-        partial(editor.save, body.settings, actor, revision=body.revision)
+    return await _save(
+        request,
+        editor,
+        partial(editor.save, body.settings, actor, revision=body.revision),
     )
+
+
+@router.patch("", responses=_SAVE_RESPONSES)
+async def patch_ui_settings(
+    request: Request,
+    body: SettingsPatchBody,
+    editor: SettingsEditor = Depends(get_settings_editor),
+    actor: str = Depends(get_actor),
+    _: None = Depends(require_admin),
+):
+    """使っている設定のうち、送った項目だけを変えて保存する(点検・反映は PUT と同じ)。"""
+    return await _save(
+        request,
+        editor,
+        partial(editor.patch, body.settings, actor, revision=body.revision),
+    )
+
+
+async def _save(
+    request: Request, editor: SettingsEditor, save: Callable[[], EditResult]
+) -> Any:
+    """保存して反映し、設定ページが読む内容を返す(保存しなければ 422 と、その理由)。"""
+    result = await anyio.to_thread.run_sync(save)
     if result.config is None:
         return JSONResponse(
             status_code=422,

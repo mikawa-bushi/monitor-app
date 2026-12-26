@@ -1,4 +1,4 @@
-"""ナビゲーション用グループ(pages._nav_groups)の chart 絞り込みのテスト。"""
+"""ナビゲーション用グループ(pages._nav_groups)の絞り込みのテスト。"""
 
 from __future__ import annotations
 
@@ -18,8 +18,7 @@ def _config() -> MonitorConfig:
     )
 
 
-def test_chart_none_returns_all_views():
-    assert _nav_groups(_config(), chart=None) == _nav_groups(_config())
+def test_returns_all_views_in_groups():
     assert _nav_groups(_config()) == [
         {
             "group": "ライン",
@@ -38,27 +37,20 @@ def test_chart_none_returns_all_views():
     ]
 
 
-def test_chart_false_keeps_only_views_without_chart():
-    assert _nav_groups(_config(), chart=False) == [
+def test_skip_leaves_out_the_named_views():
+    assert _nav_groups(_config(), skip={"trend", "loose_chart"}) == [
         {"group": "ライン", "views": [{"name": "table_a", "title": "table_a"}]},
         {"group": "その他", "views": [{"name": "loose", "title": "単独"}]},
-    ]
-
-
-def test_chart_true_keeps_only_chart_views():
-    assert _nav_groups(_config(), chart=True) == [
-        {"group": "ライン", "views": [{"name": "trend", "title": "trend"}]},
-        {"group": "その他", "views": [{"name": "loose_chart", "title": "loose_chart"}]},
     ]
 
 
 def test_no_named_group_after_filtering_returns_single_unnamed_group():
     cfg = MonitorConfig(
         views={
-            "a": ViewDef(query="SELECT 1", group="g", chart=ChartDef(x="x", y="y")),
+            "a": ViewDef(query="SELECT 1", group="g"),
             "b": ViewDef(query="SELECT 1"),
         }
     )
-    assert _nav_groups(cfg, chart=False) == [
+    assert _nav_groups(cfg, skip={"a"}) == [
         {"group": "", "views": [{"name": "b", "title": "b"}]}
     ]

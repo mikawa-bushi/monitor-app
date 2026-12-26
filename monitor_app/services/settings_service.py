@@ -5,9 +5,10 @@ config.py の設定(``base``)に、画面で変えた差分(:mod:`~monitor_app.s
 ``_settings`` 表に保存し、再起動しても残る。
 
 保存の前に ``monitor-app check`` と同じ点検(ビュー・KPI の SQL の空実行・列の照合・
-通知先)を行い、エラーがあれば保存しない。画面から入れた SQL と KPI の表示形式は、
-さらに次のものを断る(config.py と同じ値なら対象外。サーバーの管理者が書いたもの
-だから):
+通知先)を行い、その保存で増えるエラーがあれば保存しない。使っている設定に前からある
+エラーは止めない(1 つのビューの SQL が壊れていても、並べ替えやアラートは保存できる)。
+画面から入れた SQL と KPI の表示形式は、さらに次のものを断る(config.py と同じ値なら
+対象外。サーバーの管理者が書いたものだから):
 
 - ``;`` を含む SQL(複数の文で読み取り専用の制限を抜けられる —
   :func:`~monitor_app.security.may_contain_multiple_statements`)
@@ -22,13 +23,14 @@ from __future__ import annotations
 import logging
 import string
 import threading
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
 
 from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
-from ..checks import Issue, check_ui_settings, has_errors, sort_issues
+from ..checks import Issue, check_ui_settings, sort_issues
 from ..db.settings_store import SettingsStore
 from ..exceptions import ConflictError
 from ..security import may_contain_multiple_statements
@@ -36,11 +38,13 @@ from ..settings.declarative import MonitorConfig, collect_config_warnings
 from ..settings.infer import UNSAFE_NAME_CHARS, has_control_chars
 from ..settings.loader import validation_messages
 from ..settings.overrides import (
-    apply_overrides,
+    EDITABLE_FIELDS,
+    apply_fitting,
     build_config,
     config_revision,
     diff_patch,
     editable_settings,
+    merge_patch,
 )
 from ..settings.runtime import AppSettings
 from .audit_service import AuditService
@@ -68,12 +72,24 @@ class StaleSettingsError(ConflictError):
 class EditResult:
     """点検・保存の結果。"""
 
-    #: 点検に通った設定(エラーがあれば None。保存しない)。
+    #: 保存できる設定(``blocking`` があれば None。保存しない)。
     config: MonitorConfig | None
     #: 見つかった問題(重要度の順)。
     issues: list[Issue] = field(default_factory=list)
+    #: ``issues`` のうち保存を止めるもの。
+    blocking: list[Issue] = field(default_factory=list)
     #: ビュー名 → 結果の列名(画面の入力欄の候補)。
     view_columns: dict[str, list[str]] = field(default_factory=dict)
+
+
+def _identity(issue: Issue) -> tuple[str, str]:
+    """設定を変える前と後の点検で、同じ問題かを比べる値。"""
+    return issue.code, issue.key or issue.message
+
+
+def _rejected(issues: list[Issue]) -> EditResult:
+    """設定として組み立てられない内容の結果(問題はどれも保存を止める)。"""
+    return EditResult(None, issues, blocking=issues)
 
 
 def _plain_format(fmt: str) -> bool:
@@ -128,7 +144,7 @@ class SettingsEditor:
         self.overrides: dict[str, Any] | None = None
         self.updated_at: str | None = None
         self.updated_by: str | None = None
-        #: 保存してある差分を使えなかった理由(使えていれば None)。
+        #: 保存してある差分の全部か一部を使えていない理由(全部使えていれば None)。
         self.load_error: str | None = None
         self._lock = threading.Lock()
         self._load()
@@ -148,9 +164,16 @@ class SettingsEditor:
         self.updated_at, self.updated_by = stored.updated_at, stored.updated_by
         try:
             with collect_config_warnings(display=False):
-                self.config = apply_overrides(self.base, stored.value)
+                self.config, dropped = apply_fitting(self.base, stored.value)
         except ValidationError as exc:
             self._fail_load("; ".join(validation_messages(exc)))
+            return
+        if dropped:
+            self.load_error = (
+                "画面で変えた設定のうち、config.py から無くなったものへの変更だけを"
+                f"外して動いています: {'、'.join(dropped)}"
+            )
+            logger.warning("%s", self.load_error)
 
     def _fail_load(self, reason: str) -> None:
         self.load_error = (
@@ -199,19 +222,38 @@ class SettingsEditor:
             try:
                 config = build_config(self.base, desired)
             except ValidationError as exc:
-                return EditResult(
-                    None,
+                return _rejected(
                     [
                         Issue("error", "invalid-setting", line)
                         for line in validation_messages(exc)
-                    ],
+                    ]
                 )
-        issues = [Issue("warning", "unknown-key", str(w)) for w in found]
-        issues.extend(self._untrusted_issues(config))
+        unknown = [Issue("warning", "unknown-key", str(w)) for w in found]
+        untrusted = self._untrusted_issues(config)
         checked, columns = check_ui_settings(config, self.settings)
-        issues.extend(checked)
-        issues = sort_issues(issues)
-        return EditResult(None if has_errors(issues) else config, issues, columns)
+        blocking = untrusted + self._added_errors(config, checked)
+        return EditResult(
+            None if blocking else config,
+            sort_issues(unknown + untrusted + checked),
+            blocking,
+            columns,
+        )
+
+    def _added_errors(self, config: MonitorConfig, checked: list[Issue]) -> list[Issue]:
+        """``config`` の点検のエラー ``checked`` のうち、使っている設定には無いもの。"""
+        errors = [issue for issue in checked if issue.level == "error"]
+        if not errors or config == self.config:
+            return []
+        current, _columns = check_ui_settings(self.config, self.settings)
+        # 数も比べる(無い列を見るルールをもう 1 つ足したら、同じ問題でも 1 つは新しい)
+        known = Counter(_identity(i) for i in current if i.level == "error")
+        added = []
+        for issue in errors:
+            if known[_identity(issue)]:
+                known[_identity(issue)] -= 1
+            else:
+                added.append(issue)
+        return added
 
     def _untrusted_issues(self, config: MonitorConfig) -> list[Issue]:
         """画面から入れた(config.py と違う)SQL と表示形式の問題。"""
@@ -270,23 +312,48 @@ class SettingsEditor:
         画面の内容が config.py と同じなら、保存してある差分を消す。
         """
         with self._lock:
-            if revision is not None and revision != self.revision:
-                raise StaleSettingsError
-            result = self.check(desired)
-            if result.config is None:
-                return result
-            patch = diff_patch(self._base_settings, editable_settings(result.config))
-            self._store(patch or None, actor, action="update")
-            self.config = result.config
-            return result
+            self._refuse_stale(revision)
+            return self._save(desired, actor)
+
+    def patch(self, change: dict[str, Any], actor: str, *, revision: str) -> EditResult:
+        """使っている設定に ``change``(変える項目だけの Merge Patch)を重ねて保存する。"""
+        unknown = [name for name in change if name not in EDITABLE_FIELDS]
+        if unknown:
+            return _rejected(
+                [
+                    Issue(
+                        "error",
+                        "not-editable",
+                        f"'{name}' は画面で変えられる項目ではありません",
+                        f"変えられる項目: {', '.join(EDITABLE_FIELDS)}",
+                    )
+                    for name in unknown
+                ]
+            )
+        with self._lock:
+            self._refuse_stale(revision)
+            return self._save(
+                merge_patch(editable_settings(self.config), change), actor
+            )
 
     def reset(self, actor: str, *, revision: str | None = None) -> None:
         """画面で変えた設定を消し、config.py の設定に戻す。"""
         with self._lock:
-            if revision is not None and revision != self.revision:
-                raise StaleSettingsError
+            self._refuse_stale(revision)
             self._store(None, actor, action="reset")
             self.config = self.base
+
+    def _refuse_stale(self, revision: str | None) -> None:
+        if revision is not None and revision != self.revision:
+            raise StaleSettingsError
+
+    def _save(self, desired: dict[str, Any], actor: str) -> EditResult:
+        result = self.check(desired)
+        if result.config is not None:
+            patch = diff_patch(self._base_settings, editable_settings(result.config))
+            self._store(patch or None, actor, action="update")
+            self.config = result.config
+        return result
 
     def _store(self, patch: dict[str, Any] | None, actor: str, *, action: str) -> None:
         before = self.overrides

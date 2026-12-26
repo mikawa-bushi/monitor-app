@@ -2,7 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+- `config.py` の `dashboard` に、ホーム画面のカードの並びと見せ方を書く `cards`(`DashboardCard`)と、KPI カードの並びを書く `kpis`(`DashboardKpi`)を足した。カードは、並べ替え・非表示(`hidden`)・グラフのあるビューの表での表示(`as_table`)・幅(`width` の `"normal"`・`"wide"`・`"full"`)を書ける。グラフの無いビューもカードにできる。書かなかったビューと KPI は後ろに続くので、後から `config.py` に足したものも自動で出る。無い名前は読み飛ばし、`monitor-app check` が近い名前を添えて警告する(`dashboard-unknown-name`)。大型表示(`/kiosk`)と `/api/kpis`・`/api/alerts` には効かない
+- 画面で変えられる設定のうち、送った項目だけを変えて保存する `PATCH /api/settings` を足した(JSON Merge Patch。`null` はその項目を消し、リストは丸ごと置き換わる)。`revision` は必須。点検・応答・反映は `PUT` と同じで、画面で変えられない項目を送ると `422 INVALID_SETTINGS`
+- `GET /api/views/batch` に `head` を足した。`?names=a,b&head=b` で、`b` は先頭の 10 行だけを返す(一部の行なので、アラートは評価しない)
+
 ### Changed
+- 設定ページと `PUT /api/settings` は、その保存で増えるエラーがあるときだけ保存を止める。これまでは、使っている設定に前からあるエラー(`config.py` に書いた、実行できない SQL のビューなど)が 1 つでもあると、関係の無い変更も保存できなかった。前からあるエラーは、保存した後も知らせる。応答の `issues` の各項目に、保存を止めたかを示す `blocking` が付く。前からあるエラーが残っているときの保存の応答は `200` で、`ok` は `false`
+- ホーム画面の「ビュー一覧」に、カードになっていないビューをすべて出す。これまではグラフの無いビューだけで、`dashboard.views` に書かなかったグラフのビューはサイドバーからしか開けなかった
 - 同梱の Chart.js を 4.5.1 から 4.6.3 に、API ドキュメント(`/docs`)が読み込む Swagger UI を 5.33.1 から 5.36.0 に更新した。`/redoc` の ReDoc は 2.5.4 のまま(3.x は利用状況の送信が既定で有効なため)
 - 依存から pydantic-settings と python-dotenv を外し、環境変数と `.env` を monitor-app が自分で読むようにした。`.env` の書き方(引用符・コメント・`${名前}`)、値の優先順位、変数名の大文字・小文字の扱いは変わらない(`MONITOR_CORS_ORIGINS` だけは、環境変数が `null` のときも環境変数を優先する。これまでは `.env` の値を使っていた)。`MONITOR_BACKUP_DIR='D:\backup\'` のように `'` で囲んだ値が `\` で終わる行は、最新の python-dotenv では読み飛ばされるか、次の行までを値に含めていたが、読めるようにした。表示は 2 つ変わる。書き方の誤った行(引用符の閉じ忘れなど)を読み飛ばすときの警告は、ファイル名と行番号を示す日本語の文になった。`MONITOR_CORS_ORIGINS` が JSON の書き方でないときのエラーは、ほかの設定の誤りも一緒に並べる。`config.py` で `dotenv` や `pydantic_settings` を import しているときと、`uvicorn` を `--env-file` を付けて自分で起動しているときは、`pip install python-dotenv pydantic-settings` で別に入れる。自分のプログラムで `AppSettings` を作るとき、pydantic-settings の引数で使えるのは `_env_file` だけになった(ほかの引数はエラーになる。継承したクラスでは、`model_config` に書いた `env_file` や `secrets_dir` など、`extra="forbid"`、項目の別名(`alias`・`validation_alias`)、`settings_customise_sources` がエラーになる。値は引数で渡す)。継承したクラスに足した `list` や `dict` の項目は、環境変数と `.env` に JSON で書いた値を読まない(エラーになる)
 - fastapi は 0.165.2 以上を使う(それに合わせて、pydantic は 2.9 以上、starlette は 1.6.0 以上)。2.7.0 で opentelemetry-api を 1.46 より前に限っていた指定は外した(fastapi 0.165.2 以上は、`500` の原因だった opentelemetry-api 1.46.0 とも動く)。同じ環境で OpenTelemetry のトレースを自分で設定しているときは、`pip install -U opentelemetry-api` で 1.45.2 以上にする(それより前の版には、細工したヘッダで応答が止まる脆弱性がある。monitor-app の更新だけでは上がらないことがある。トレースを設定していなければ影響はない)
@@ -17,6 +24,8 @@
 - `monitor-app migrate --dry-run` は、接続先のデータベースにつながらないとき、`migrate` と同じく「データベースエラー: …」と接続先を確かめる案内を出して終了コード 1 で終わる(これまでは `check` 向けの「表定義を読めないため、config.py との照合を省きました」を案内なしで出していた)
 - ブラウザの通知に、新しく出たアラートの文を出す(これまでは、前から続いている重大なアラートがあると、その文を出していた)
 - 大型表示は、重大(`critical`)なアラートが出たら、そのアラートのビューへすぐに移って留まる(これまでは、そのとき映していたビューで止まり、異常の出ている表が映らないことがあった)。重大なアラートのビューが複数あれば、その間を順に切り替える。`KioskConfig(views=...)` に入れていないビューのアラートでは止まらず、いつもどおり切り替える。アラートの間も、下のビュー名を押すとそのビューを映し、次の切り替えで戻る
+- 画面で変えたビュー・KPI・グラフを後から `config.py` で消しても、画面で変えたほかの設定は使い続ける。これまでは、消したビューのタイトルを変えてあっただけで、画面で変えた設定のすべてが効かなくなり、`config.py` の設定だけで起動していた。今は消したものへの変更だけを外し、外したものを設定ページとログで知らせる。保存した内容は書き換えないので、`config.py` を元に戻せばまた効く
+- SQL が `--` のコメントで終わるビューで、行数を絞る取得(`max_rows`、`GET /api/views/{view}?limit=`)が `500` になっていたのを直した
 
 ## [2.7.0] - 2026-12-04
 

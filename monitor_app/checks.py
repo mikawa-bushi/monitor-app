@@ -17,6 +17,7 @@
 - **セキュリティ** … API キーなしで LAN に公開している・未知の ``MONITOR_*``
   (``.env`` の綴りの誤りで認証が無効のままになる — #CRIT-04)。
 - **通知** … アラートの通知先(notify)のチャネルが未知・未設定(通知が届かない)。
+- **ダッシュボード** … カードの並び(cards・kpis)に書いた、無いビュー・KPI の名前。
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ from typing import TYPE_CHECKING, Literal
 
 from .security import is_loopback_host
 from .settings.declarative import MonitorConfig, SourceDef, TableDef
+from .settings.layout import dashboard_layout
 from .settings.runtime import AppSettings, database_url_error, unknown_env_problems
 
 if TYPE_CHECKING:
@@ -67,6 +69,10 @@ class Issue:
     message: str
     #: 直し方の案内(任意)。
     hint: str | None = None
+    #: 設定を変える前と後で同じ問題かを見分ける名前(無ければ文言で見分ける)。文言に
+    #: アラートの番号や列の一覧が入る問題は、関係のない変更でも文言が変わるため付ける。
+    #: SQL の誤りは逆で、別の書き方で壊しても同じ文言になり得るため、SQL を付ける。
+    key: str | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -231,6 +237,26 @@ def _notify_issues(cfg: MonitorConfig, settings: AppSettings) -> list[Issue]:
                         "通知先の設定は .env.example の「アラート通知」を参照してください",
                     )
                 )
+    return issues
+
+
+def _dashboard_issues(cfg: MonitorConfig) -> list[Issue]:
+    """ダッシュボードの並び(cards・kpis)に書いた名前のうち、設定に無いもの。"""
+    layout = dashboard_layout(cfg)
+    issues: list[Issue] = []
+    for where, names, known in (
+        ("dashboard.cards のビュー", layout.unknown_views, cfg.views),
+        ("dashboard.kpis の KPI", layout.unknown_kpis, cfg.kpis),
+    ):
+        for name in names:
+            issues.append(
+                Issue(
+                    "warning",
+                    "dashboard-unknown-name",
+                    f"{where} '{name}' がありません(表示では読み飛ばします)",
+                    _did_you_mean(name, list(known)),
+                )
+            )
     return issues
 
 
@@ -429,6 +455,8 @@ def _dry_run(
     from sqlalchemy import text
     from sqlalchemy.exc import SQLAlchemyError
 
+    from .services.view_service import subquery
+
     def attempt(sql: str) -> tuple[list[str] | None, str | None]:
         """(結果の列名, エラー)。時間切れなら (None, None)。"""
         try:
@@ -445,7 +473,7 @@ def _dry_run(
 
     wrapped, wrap_error = (None, None)
     if wrap:
-        wrapped, wrap_error = attempt(f"SELECT * FROM ({query}) AS _sub LIMIT 0")
+        wrapped, wrap_error = attempt(subquery(query) + " LIMIT 0")
     bare, bare_error = (None, None)
     if empty_db:  # 実データのある DB では重い集計などを実行しない
         bare, bare_error = attempt(query)
@@ -564,7 +592,7 @@ class _SqlChecker:
                     "sql-limit-wrap",
                     f"{label} の SQL は、行数を絞る副問い合わせ (...) LIMIT で包むと"
                     f"失敗します: {run.error}",
-                    "末尾の -- コメントを消すか /* */ に書き換えてください"
+                    "末尾の ; と、その後ろのコメントを消してください"
                     "(ページ送りなど行数を指定した取得で失敗します)",
                 )
             )
@@ -577,6 +605,7 @@ class _SqlChecker:
                 "sql-error",
                 f"{label} の SQL を実行できません: {run.error}{self._dialect_note()}",
                 _sql_hint(run.error or "", self.cfg),
+                key=f"{label}: {query}",
             )
         )
         return None
@@ -653,6 +682,7 @@ class _SqlChecker:
                                 f"ビュー '{name}' の chart.{axis} '{col}' は"
                                 f"クエリ結果の列にありません(列: {listed}){note}",
                                 _did_you_mean(col, columns),
+                                key=f"{name}/{axis}/{col}",
                             )
                         )
             for kind, keys in (("styles", view.styles), ("labels", view.labels)):
@@ -680,6 +710,7 @@ class _SqlChecker:
                         f"結果にありません。このアラートは発火しません"
                         f"(列: {_listing(columns)}){note}",
                         _did_you_mean(rule.column, columns),
+                        key=f"{rule.view}/{rule.column}",
                     )
                 )
 
@@ -1113,6 +1144,7 @@ def run_checks(
         ("接続 URL", lambda: _database_url_issues(settings)),
         ("実行時設定", lambda: _settings_issues(settings, env_files)),
         ("通知", lambda: _notify_issues(cfg, settings)),
+        ("ダッシュボード", lambda: _dashboard_issues(cfg)),
         ("ソース", lambda: _source_issues(cfg)),
         ("静的ファイル", lambda: _static_issues(cfg)),
         ("SQL", lambda: _SqlChecker(cfg, settings).check()),
@@ -1148,14 +1180,18 @@ def _run_stages(
 def check_ui_settings(
     cfg: MonitorConfig, settings: AppSettings
 ) -> tuple[list[Issue], dict[str, list[str]]]:
-    """画面で編集した設定の点検(ビュー・KPI の SQL の空実行、列の照合、通知先)。
+    """画面で編集した設定の点検(ビュー・KPI の SQL の空実行、列の照合、通知先、並び)。
 
     ``monitor-app check`` と同じ判定。戻り値は (重要度の順の問題, ビュー名 → 結果の
     列名)。列名は画面の入力欄の候補に使う。
     """
     checker = _SqlChecker(cfg, settings)
     issues = _run_stages(
-        [("SQL", checker.check), ("通知", lambda: _notify_issues(cfg, settings))]
+        [
+            ("SQL", checker.check),
+            ("通知", lambda: _notify_issues(cfg, settings)),
+            ("ダッシュボード", lambda: _dashboard_issues(cfg)),
+        ]
     )
     return issues, checker.view_columns
 

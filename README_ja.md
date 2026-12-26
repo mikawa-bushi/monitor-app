@@ -312,7 +312,7 @@ config = MonitorConfig(
 | `kpis` | `{}` | KPI の名前 → `KpiCard` |
 | `kiosk` | (未設定) | `KioskConfig`。未設定でも `/kiosk` は開け、すべてのビューを 15 秒ごとにダークテーマで切り替える |
 | `sources` | `{}` | ソースの名前 → `SourceDef` |
-| `dashboard` | `DashboardConfig()` | ホーム画面のミニグラフ。`DashboardConfig` |
+| `dashboard` | `DashboardConfig()` | ホーム画面に並べるカード。`DashboardConfig` |
 
 **`TableDef`**(`tables` の値)
 
@@ -426,6 +426,24 @@ config = MonitorConfig(
 |---|---|---|
 | `views` | `[]` | ホーム画面にミニグラフを出すビュー(`chart` のあるビューだけ書ける)。空なら `chart` のあるすべてのビュー |
 | `columns` | `3` | 1 行に並べる数(1〜4) |
+| `cards` | `[]` | カードの並びと見せ方(`DashboardCard` のリスト)。書いた順に先頭へ並べ、書かなかったビューは `views` の決まりで後ろに続く(後から足した `chart` のあるビューも自動で出る) |
+| `kpis` | `[]` | KPI カードの並び(`DashboardKpi` のリスト)。書いた順に先頭へ並べ、書かなかった KPI は後ろに続く |
+
+**`DashboardCard`**(`dashboard` の `cards` の要素)
+
+| キー | 既定値 | 説明 |
+|---|---|---|
+| `view` | (必須) | カードにするビュー。`chart` の無いビューも書ける(表で出す)。`views` に無い名前は読み飛ばす(`monitor-app check` が知らせる) |
+| `hidden` | `False` | `True` ならカードを出さない。ビューはホーム画面の「ビュー一覧」とサイドバーから開ける |
+| `as_table` | `False` | `True` なら `chart` のあるビューも表で出す |
+| `width` | `"normal"` | カードの幅。`"normal"`(1 列分)・`"wide"`(2 列分)・`"full"`(横いっぱい) |
+
+**`DashboardKpi`**(`dashboard` の `kpis` の要素。大型表示と `/api/kpis` には効かない)
+
+| キー | 既定値 | 説明 |
+|---|---|---|
+| `kpi` | (必須) | `kpis` にある KPI の名前。無い名前は読み飛ばす(`monitor-app check` が知らせる) |
+| `hidden` | `False` | `True` ならホーム画面に出さない |
 
 **`SourceDef`**(`sources` の値。外部のファイルを読み取り専用で取り込む。決まりの詳細は [docs/design/integrations_v2_2.md](https://github.com/mikawa-bushi/monitor-app/blob/main/docs/design/integrations_v2_2.md))
 
@@ -476,9 +494,9 @@ v0.x の dict 形式の `config.py`(`ALLOWED_TABLES` など。アプリのメッ
 
 - テーブルの定義・外部ソース(`sources`)・favicon は画面では変えられません(表の作り替えや、サーバーのファイルの読み取りになるため)。`config.py` で変えます。
 - 画面で変えた値は、`config.py` との差分だけを DB(内部テーブル `_settings`)に保存し、再起動しても残ります。画面で変えた項目は `config.py` の同じ項目より優先し、変えていない項目は今までどおり `config.py` の値を使います(アラートの一覧のようなリストは丸ごと画面の値になります)。「config.py の設定に戻す」で差分を消せます。SQLite のバックアップにも含まれます。
-- 保存の前に `monitor-app check` と同じ点検(SQL の空実行・アラートとグラフの列・通知先)を行い、エラーがあれば保存しません。「点検」ボタンで保存せずに確かめられます。画面から入れる SQL は `SELECT` 文 1 つだけで、`;` は書けません(文字列・コメントの中も。末尾の `;` は書けます)。読み取り専用で実行します。`;` が要る SQL は `config.py` に書いてください。
+- 保存の前に `monitor-app check` と同じ点検(SQL の空実行・アラートとグラフの列・通知先)を行い、その保存で増えるエラーがあれば保存しません。使っている設定に前からあるエラーは、知らせるだけで保存を止めません。「点検」ボタンで保存せずに確かめられます。画面から入れる SQL は `SELECT` 文 1 つだけで、`;` は書けません(文字列・コメントの中も。末尾の `;` は書けます)。読み取り専用で実行します。`;` が要る SQL は `config.py` に書いてください。
 - ほかの人が先に保存していたら上書きせず、読み込み直すよう知らせます。`MONITOR_AUDIT_ENABLED=true` なら、変更を監査ログ(`/api/audit?table=_settings`)に残します。
-- `config.py` からビューを消したなどで、保存してある差分を重ねられなくなったときは、`config.py` の設定だけで起動し、設定ページで知らせます。
+- 画面で変えたビュー・KPI・グラフを後から `config.py` で消すと、そこへの変更(タイトル・アラート・大型表示のビューなど)だけを外して起動し、外したものを設定ページとログで知らせます。残りの変更はそのまま使います。保存してある差分は書き換えないので、`config.py` を元に戻せばまた効きます(その前に画面で保存すると、外した変更は消えます)。残る変更が無いときと、外しても重ねられないときは、`config.py` の設定だけで起動します。
 
 「CSV の取り込み」(`/upload`)では、CSV ファイルを選んでテーブルに取り込めます。`monitor-app import-csv` と同じ処理なので、文字コード(UTF-8・Excel の Shift_JIS)の自動判別、見出しの表記ゆれの吸収、1 回の処理での取り込み(ファイルを読めないときと、CSV の中で主キーが重複しているときは何も変わらない)、見出しに列が丸ごと無い CSV での置き換えの拒否も同じです。値を変換できない行は失敗にせず、行番号つきの警告を出して読み飛ばし、残りの行を取り込みます。「追記」(主キーが同じ行は読み飛ばす)と「置き換え」(今の行をすべて CSV の行にする)を選べます。送ったファイルはサーバーに残しません。
 
@@ -701,12 +719,13 @@ DB が `SELECT 1` に応答すれば `200`、応答しなければ `503`(`"statu
 | `GET/PUT/DELETE /api/tables/{table}/{id}` | 1 行 |
 | `POST /api/ingest/{table}` | 一括登録(オブジェクト 1 つか配列)。`?on_conflict=error`(既定。主キーの重複は `409` で何も保存しない)/ `ignore`(既にあるキーは読み飛ばす。再送しても安全)/ `update`(上書き) |
 | `GET /api/views/{view}` | ビューのデータ(`?limit=`、`?offset=`。`?offset=` は `?limit=` と一緒のときだけ効く)。`ETag` を返し、変わっていなければ `304` |
-| `GET /api/views/batch?names=a,b` | 複数のビューを 1 回で取得 |
+| `GET /api/views/batch?names=a,b` | 複数のビューを 1 回で取得。`&head=b` を付けると、`b` は先頭の 10 行だけを返す(アラートは評価しない) |
 | `GET /api/views/{view}/stream` | リアルタイム更新(Server-Sent Events) |
 | `GET /api/views/{view}/export` | `?format=csv`(既定)か `xlsx`。`xlsx` の extra が無いときの `xlsx` と、ほかの値では CSV を返す。`?bom=1` で UTF-8 の BOM を付ける(Excel で日本語が化けない)。`=` `+` `-` `@` で始まる文字列は、表計算ソフトが数式として実行しない形で書き出す。`?raw=1` なら保存した値そのまま |
 | `GET /api/kpis`、`/api/alerts`、`/api/schema` | KPI の値・発生中のアラート・表定義 |
 | `GET /api/audit` | 変更履歴(`?table=`、`?limit=`)。`MONITOR_AUDIT_ENABLED=true` のとき |
-| `GET/PUT/DELETE /api/settings` | 画面で編集できる設定の取得 / 点検して保存(`{"settings": {...}, "revision": "..."}`。エラーは `422`、ほかの人が先に保存していたら `409`)/ `config.py` の設定に戻す。管理の機能 |
+| `GET/PUT/DELETE /api/settings` | 画面で編集できる設定の取得 / 点検して保存(`{"settings": {...}, "revision": "..."}`。この保存で増えるエラーは `422`、ほかの人が先に保存していたら `409`)/ `config.py` の設定に戻す。管理の機能。`issues` は見つかった問題で、保存を止めるものは `blocking` が `true`。`ok` はエラーが 1 つも無いか(前からあるエラーがあれば、保存できても `false`) |
+| `PATCH /api/settings` | 送った項目だけを変えて保存する。例: `{"settings": {"dashboard": {"columns": 2}}, "revision": "..."}`(JSON Merge Patch。`null` はその項目を消し、リストは丸ごと置き換わる)。`revision` は必須。点検と応答は `PUT` と同じで、画面で変えられない項目は `422`。管理の機能 |
 | `POST /api/settings/check` | 保存せずに点検する(`monitor-app check` と同じ判定)。管理の機能 |
 | `POST /api/upload/{table}` | CSV の取り込み(multipart の `file`、`mode=append` か `replace`、`force`)。管理の機能 |
 | `POST /api/login` | ログイン(フォームの `key` と、戻り先の `next`)。キーが合えばセッションの Cookie を付けて `next`(既定は `/`)へ、合わなければ `/login?error=1` へ移動する(`303`) |
@@ -728,7 +747,7 @@ curl -X POST "http://127.0.0.1:9990/api/ingest/readings?on_conflict=ignore" \
 - `403 ADMIN_DISABLED`(管理の機能を使えない設定)、`403 CROSS_SITE_REQUEST`(ほかのサイトのページから送られた要求)
 - `404`(`TABLE_NOT_FOUND`・`VIEW_NOT_FOUND`・`RECORD_NOT_FOUND`)
 - `409 CONFLICT`(主キーの重複。PostgreSQL / MySQL では、参照先の無い行と、ほかの行から参照されている行の削除も。SQLite は外部キーを確かめません)、`409 STALE_SETTINGS`(ほかの人が先に設定を保存した)
-- `422 INVALID_PAYLOAD`(形式の誤った値と、64 ビットに収まらない整数。PostgreSQL / MySQL では、長すぎる文字列と列の範囲外の数値も)、`422 INVALID_SETTINGS`(設定にエラーがあるため保存しない)
+- `422 INVALID_PAYLOAD`(形式の誤った値と、64 ビットに収まらない整数。PostgreSQL / MySQL では、長すぎる文字列と列の範囲外の数値も)、`422 INVALID_SETTINGS`(この保存で増えるエラーがあるため保存しない)
 - `503 DATABASE_BUSY`(大きな取り込みなどで DB がロックされている。`Retry-After` の秒数の後にやり直す)
 - `500`(`DB_SCHEMA_MISMATCH`・`DATABASE_ERROR`・`INTERNAL_ERROR`・`QUERY_EXECUTION_ERROR`)。サーバーのログの詳細を探すための `ref=` が付く
 

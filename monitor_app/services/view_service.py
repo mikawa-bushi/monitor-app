@@ -52,6 +52,15 @@ _TIME_RELATIVE_RE = re.compile(
     re.IGNORECASE | re.VERBOSE,
 )
 
+
+def subquery(query: str) -> str:
+    """行数を絞れる形に包んだ SQL。
+
+    ``)`` の前の改行は、``--`` のコメントで終わるクエリのため(``)`` もコメントになる)。
+    """
+    return f"SELECT * FROM ({query}\n) AS _sub"
+
+
 #: スナップショットの通し番号(計算を始めた順)。アラートが古いデータで評価し直さない
 #: ための順序付けに使う。
 _snapshot_seq = itertools.count(1)
@@ -206,7 +215,7 @@ class ViewService:
         params: dict[str, Any] = {}
         if eff_limit is not None:
             # 任意クエリを副問い合わせで包んで行数を絞る(#17)。
-            sql = f"SELECT * FROM ({vdef.query}) AS _sub LIMIT :_limit OFFSET :_offset"
+            sql = subquery(vdef.query) + " LIMIT :_limit OFFSET :_offset"
             params = {"_limit": eff_limit, "_offset": eff_offset}
 
         try:
