@@ -1036,12 +1036,14 @@ MONITOR_DATABASE_URL=postgresql+psycopg://monitor:change-me@db-server:5432/monit
   given up.
 - Monitor App uses up to 18 database connections at the same time and keeps up to 5 of
   them open. If its database account has a limit (`MAX_USER_CONNECTIONS` in MySQL,
-  `CONNECTION LIMIT` in PostgreSQL; there is none by default), allow at least 18. With a
-  limit of about 10, a table that stays locked also stops the other screens and the writes
-  until the lock ends.
-- With PgBouncer in between, only PgBouncer can notice that its own connection to the
-  database died, and a view may stay unreadable until it does: after about two hours by
-  default, after two minutes with `tcp_keepidle = 60`, `tcp_keepintvl = 10` and
+  `CONNECTION LIMIT` in PostgreSQL; there is none by default), allow at least 18, better
+  30: the server may count connections that died for about 10 more minutes. With a limit of
+  about 10, a table that stays locked also stops the other screens and the writes until the
+  lock ends.
+- With PgBouncer or another proxy in between, only the proxy can notice that its own
+  connection to the database died. Until it does, a view may stay unreadable, and its
+  alerts cannot be checked (the pages say so). PgBouncer needs about two hours by default,
+  and about two minutes with `tcp_keepidle = 60`, `tcp_keepintvl = 10` and
   `tcp_keepcnt = 6` in `pgbouncer.ini`.
 - Tables are created at the first start. `monitor-app check` compares `config.py` with
   the existing tables and `monitor-app migrate` adds new columns.
