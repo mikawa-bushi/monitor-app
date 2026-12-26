@@ -89,7 +89,7 @@ Coming from 2.3? Read **Upgrading from 2.3.x** below.
 | Live updates | Server-Sent Events push changes to the browser; polling fallback | default (`refresh_mode="sse"` or `"polling"`) |
 | Dashboard | Home page with alerts, KPI cards that say whether the target is met, mini charts (1–4 columns) and grouped links to the other pages; light and dark theme | `dashboard=DashboardConfig(...)` |
 | Andon wallboard | Full-screen rotating views with a green/amber/red status light; a critical alert brings up its view and keeps it there | `/kiosk`, `kiosk=KioskConfig(...)` |
-| Trend / SPC charts | Line and bar charts with UCL / LCL / target lines | `ViewDef(chart=ChartDef(...))` |
+| Trend / SPC charts | Line and bar charts with upper limit, lower limit and target lines; click a name in the legend to hide or show its line | `ViewDef(chart=ChartDef(...))` |
 | Threshold alerts | Rows at the top of the pages (most severe first, each with a link to its table), browser notification, webhook (Slack, Teams), e-mail; notified once per change, retried on failure | `alerts=[AlertRule(...)]` |
 | Operator entry forms | Touch-friendly forms generated from the table definition | `TableDef(form=FormDef(...))`, `/form/{table}` |
 | Settings and CSV upload in the browser | Edit display options, views (SQL), cell styles, charts, KPIs, alerts and the wallboard in the browser; applied without a restart, and open pages reload themselves. Upload CSV files into tables | `/settings`, `/upload` |
@@ -500,11 +500,11 @@ config = MonitorConfig(
 | `type` | `"line"` | `"line"` or `"bar"` |
 | `x` | (required) | Column for the x axis |
 | `y` | (required) | Column for the y axis; a list draws several series |
-| `x_label` | (unset) | Title of the x axis. Unset: the column name |
+| `x_label` | (unset) | Title of the x axis. Unset: the heading of the column (`labels` of the view), or its name |
 | `y_label` | (unset) | Title or unit of the y axis |
-| `ucl` | (unset) | Upper control limit line |
-| `lcl` | (unset) | Lower control limit line |
-| `target` | (unset) | Target line |
+| `ucl` | (unset) | Upper control limit: a dashed line, named `上限` (upper limit) with its value |
+| `lcl` | (unset) | Lower control limit: a dashed line, named `下限` (lower limit) with its value |
+| `target` | (unset) | Target: a dashed line, named `目標` (target) with its value |
 
 **`AlertRule`** (items of `alerts`)
 
@@ -1027,7 +1027,7 @@ It answers `200` when the database responds to `SELECT 1` and `503` (with
 | `GET/PUT/DELETE /api/tables/{table}/{id}` | One row |
 | `POST /api/ingest/{table}` | Bulk insert (one object or a list). `?on_conflict=error` (default: duplicate key → `409`, nothing saved), `ignore` (skip existing keys; safe to resend), `update` (overwrite) |
 | `GET /api/views/{view}` | View data (`?limit=`, `?offset=`; `?offset=` works only together with `?limit=`); sends an `ETag`, answers `304` when unchanged |
-| `GET /api/views/batch?names=a,b` | Several views in one request. With `&head=b`, `b` returns only its first 10 rows (alerts are not evaluated for it) |
+| `GET /api/views/batch?names=a,b` | Several views in one request. With `&head=b`, `b` returns only its first 10 rows (alerts are not evaluated for it). A view whose query fails is named in `failed`; the others are still returned |
 | `GET /api/views/{view}/stream` | Live updates (Server-Sent Events) |
 | `GET /api/views/{view}/export` | `?format=csv` (default) or `xlsx`. `xlsx` without the `xlsx` extra, and any other value, return CSV. `?bom=1` adds a UTF-8 BOM so Excel shows Japanese text correctly. Text that starts with `=` `+` `-` `@` is exported so that spreadsheets do not run it as a formula; `?raw=1` exports the values exactly as stored |
 | `GET /api/kpis`, `/api/alerts`, `/api/schema` | KPI values, active alerts, table definitions |

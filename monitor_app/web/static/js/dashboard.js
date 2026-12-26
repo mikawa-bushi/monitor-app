@@ -52,6 +52,8 @@
   }
 
   // ---- ダッシュボードグリッド ----------------------------------------
+  var chartsLoaded = false; // グラフのデータを一度でも取得できたか
+
   function buildGrid(cfg) {
     if (!grid) return;
     if (!cfg || !cfg.views || cfg.views.length === 0) {
@@ -78,17 +80,12 @@
       link.appendChild(Core.icon("right"));
       titleEl.appendChild(link);
 
-      // canvas
-      var canvas = document.createElement("canvas");
-      canvas.className = "dash-canvas";
-
       card.appendChild(titleEl);
-      card.appendChild(canvas);
       grid.appendChild(card);
 
       // MonitorChart が利用可能なら作成
       if (window.MonitorChart) {
-        charts[view.name] = MonitorChart.create(canvas, view.chart, { compact: true });
+        charts[view.name] = MonitorChart.create(card, view.chart, { compact: true });
         names.push(view.name);
       }
     });
@@ -109,8 +106,10 @@
       body = await Core.getJson(batchPath, batchTracker);
     } catch (e) {
       if (grid) grid.classList.add("stale"); // 取得失敗を可視化(#E9)
+      if (!chartsLoaded) names.forEach(function (name) { charts[name].fail(); });
       return false;
     }
+    chartsLoaded = true;
     if (body === Core.UNCHANGED) {
       if (grid) grid.classList.remove("stale"); // 復帰したら stale 解除(#E9)
       return true; // 前回と同じ: チャートは描き直さない
@@ -119,6 +118,7 @@
     try {
       names.forEach(function (name) {
         if (views[name]) charts[name].update(views[name]);
+        else charts[name].fail(); // このビューだけ取得できなかった(body.failed)
       });
     } catch (e) {
       batchTracker.reset(); // 描けなかった応答は、次の取得で描き直す

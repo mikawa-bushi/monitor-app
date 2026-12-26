@@ -142,5 +142,6 @@ export function fakeDocument(ids = {}) {
     createDocumentFragment: () => new FakeElement("#fragment"),
     getElementById: (id) => ids[id] || null,
     querySelector: () => null,
+    addEventListener() {},
   };
 }

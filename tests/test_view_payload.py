@@ -337,7 +337,8 @@ def test_batch_ignores_unknown_and_duplicate_names(client):
         "/api/views/batch", params={"names": "users_view, ghost,users_view,,"}
     ).json()
     assert list(body["views"]) == ["users_view"]
-    assert client.get("/api/views/batch", params={"names": ","}).json() == {"views": {}}
+    empty = client.get("/api/views/batch", params={"names": ","}).json()
+    assert empty == {"views": {}, "failed": []}
 
 
 @pytest.fixture
@@ -366,7 +367,7 @@ def test_batch_head_returns_the_first_rows_of_those_views_only(long_client):
     assert len(whole["views"]["log"]["data"]) == 12
     # head に書いただけのビューは返さない
     only_head = long_client.get("/api/views/batch", params={"names": "", "head": "log"})
-    assert only_head.json() == {"views": {}}
+    assert only_head.json()["views"] == {}
 
 
 def test_batch_head_and_whole_views_do_not_share_an_etag(long_client):
@@ -389,9 +390,9 @@ def test_batch_head_and_whole_views_do_not_share_an_etag(long_client):
 
 def test_batch_head_does_not_evaluate_alerts(long_client):
     head = {"names": "log", "head": "log"}
-    assert long_client.get("/api/views/batch", params=head).json() == {
-        "views": {"log": long_client.get("/api/views/log", params={"limit": 10}).json()}
-    }
+    views = long_client.get("/api/views/batch", params=head).json()["views"]
+    first_rows = long_client.get("/api/views/log", params={"limit": 10}).json()
+    assert views == {"log": first_rows}
     assert long_client.get("/api/alerts").json()["alerts"] == []
     long_client.get("/api/views/batch", params={"names": "log"})  # 全データで評価する
     [alert] = long_client.get("/api/alerts").json()["alerts"]

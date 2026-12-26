@@ -57,7 +57,7 @@ monitor-app runserver --import-csv-if-empty
 | リアルタイム更新 | Server-Sent Events で変更をブラウザへ送る(ポーリングにも自動で切り替え) | 既定(`refresh_mode="sse"` か `"polling"`) |
 | ダッシュボード | アラート・KPI カード(目標の達成と未達を絵と言葉で示す)・ミニグラフ(1〜4 列)・ほかの画面へのリンク(グループ分け)を並べたホーム画面。ライト / ダークテーマ | `dashboard=DashboardConfig(...)` |
 | Andon 大型表示 | 全画面で複数のビューを自動で切り替え、緑 / 黄 / 赤の信号灯を表示。重大なアラートが出たら、そのビューへ移って留まる | `/kiosk`、`kiosk=KioskConfig(...)` |
-| トレンド / SPC グラフ | UCL / LCL / 目標線つきの折れ線・棒グラフ | `ViewDef(chart=ChartDef(...))` |
+| トレンド / SPC グラフ | 上限・下限・目標の線つきの折れ線・棒グラフ。凡例の名前を押すと、その線を消したり戻したりできる | `ViewDef(chart=ChartDef(...))` |
 | 閾値アラート | 画面の上の行(重い順に並び、もとの表へのリンクが付く)・ブラウザ通知・Webhook(Slack・Teams)・メール。状態が変わったときに 1 回通知し、失敗は再試行 | `alerts=[AlertRule(...)]` |
 | 作業者の入力フォーム | テーブル定義からタッチ操作向けのフォームを自動生成 | `TableDef(form=FormDef(...))`、`/form/{table}` |
 | 画面での設定・CSV の取り込み | 表示・ビュー(SQL)・色分け・グラフ・KPI・アラート・大型表示を画面で編集し、サーバーを止めずに反映(開いている画面も読み直す)。CSV をブラウザから取り込む | `/settings`、`/upload` |
@@ -383,11 +383,11 @@ config = MonitorConfig(
 | `type` | `"line"` | `"line"`(折れ線)か `"bar"`(棒) |
 | `x` | (必須) | 横軸の列 |
 | `y` | (必須) | 縦軸の列。リストなら複数の系列 |
-| `x_label` | (未設定) | 横軸の名前。未設定なら列名 |
+| `x_label` | (未設定) | 横軸の名前。未設定なら列の見出し(ビューの `labels`)、それも無ければ列名 |
 | `y_label` | (未設定) | 縦軸の名前・単位 |
-| `ucl` | (未設定) | 管理上限線の値 |
-| `lcl` | (未設定) | 管理下限線の値 |
-| `target` | (未設定) | 目標線の値 |
+| `ucl` | (未設定) | 管理上限の値。「上限 90」のような名前の点線で出す |
+| `lcl` | (未設定) | 管理下限の値。「下限 10」のような名前の点線で出す |
+| `target` | (未設定) | 目標の値。「目標 75」のような名前の点線で出す |
 
 **`AlertRule`**(`alerts` の要素)
 
@@ -731,7 +731,7 @@ DB が `SELECT 1` に応答すれば `200`、応答しなければ `503`(`"statu
 | `GET/PUT/DELETE /api/tables/{table}/{id}` | 1 行 |
 | `POST /api/ingest/{table}` | 一括登録(オブジェクト 1 つか配列)。`?on_conflict=error`(既定。主キーの重複は `409` で何も保存しない)/ `ignore`(既にあるキーは読み飛ばす。再送しても安全)/ `update`(上書き) |
 | `GET /api/views/{view}` | ビューのデータ(`?limit=`、`?offset=`。`?offset=` は `?limit=` と一緒のときだけ効く)。`ETag` を返し、変わっていなければ `304` |
-| `GET /api/views/batch?names=a,b` | 複数のビューを 1 回で取得。`&head=b` を付けると、`b` は先頭の 10 行だけを返す(アラートは評価しない) |
+| `GET /api/views/batch?names=a,b` | 複数のビューを 1 回で取得。`&head=b` を付けると、`b` は先頭の 10 行だけを返す(アラートは評価しない)。クエリが失敗したビューは `failed` に名前を並べ、ほかのビューは返す |
 | `GET /api/views/{view}/stream` | リアルタイム更新(Server-Sent Events) |
 | `GET /api/views/{view}/export` | `?format=csv`(既定)か `xlsx`。`xlsx` の extra が無いときの `xlsx` と、ほかの値では CSV を返す。`?bom=1` で UTF-8 の BOM を付ける(Excel で日本語が化けない)。`=` `+` `-` `@` で始まる文字列は、表計算ソフトが数式として実行しない形で書き出す。`?raw=1` なら保存した値そのまま |
 | `GET /api/kpis`、`/api/alerts`、`/api/schema` | KPI の値・発生中のアラート・表定義 |
