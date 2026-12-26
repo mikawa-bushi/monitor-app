@@ -39,10 +39,10 @@ router = APIRouter(prefix="/api", tags=["Auth"])
 
 #: ログインの後に戻れるパス(アプリ内の絶対パスだけ。ほかのサイトへは戻さない)。
 #: クエリは、ダッシュボードの編集の画面(``/?edit=1``)と、表のページから設定ページのアラートを
-#: 開くときの ``?view=`` だけ。
+#: 開くときの ``?view=`` だけ(ほかのクエリは落とす)。
 #: パスの ``/`` の間は、日本語などのビュー名(``%E5%9C%A8...``)も通す。エンコードした
 #: ``.``・``/``・``\\``・制御文字は、別の場所を指せるので通さない。
-_SEGMENT = r"(?:[A-Za-z0-9_-]|%(?!2[EF]|5C|7F|[01])[0-9A-F]{2})+"
+_SEGMENT = r"(?:[A-Za-z0-9_~-]|%(?!2[EF]|5C|7F|[01])[0-9A-F]{2})+"
 _NEXT_RE = re.compile(
     rf"/(?:\?edit=1|{_SEGMENT}(?:/{_SEGMENT})*(?:\?view=[A-Za-z0-9_.~%-]+)?)?"
 )
@@ -50,7 +50,11 @@ _NEXT_RE = re.compile(
 
 def safe_next(value: str | None) -> str:
     """ログインの後に戻るパス。アプリ内のパスでなければ ``/``(オープンリダイレクト対策)。"""
-    return value if value and _NEXT_RE.fullmatch(value) else "/"
+    value = value or "/"
+    for path in (value, value.partition("?")[0]):
+        if _NEXT_RE.fullmatch(path):
+            return path
+    return "/"
 
 
 def _set_session(request: Request, response, name: str, key: str) -> None:

@@ -529,7 +529,7 @@ config = MonitorConfig(
 
 | Key | Default | Description |
 |---|---|---|
-| `critical` | `"rows"` | How `"critical"` alerts are shown: `"rows"` (one by one) or `"summary"` (folded into one row that opens to the single alerts). They cannot be hidden: switch a rule off with `enabled=False` or lower its `level` instead |
+| `critical` | `"rows"` | How `"critical"` alerts are shown: `"rows"` (one by one) or `"summary"` (folded into one row that opens to the single alerts; on the wallboard it stays closed). They cannot be hidden: switch a rule off with `enabled=False` or lower its `level` instead |
 | `warning` | `"rows"` | How `"warning"` alerts are shown: `"rows"`, `"summary"` or `"off"` (no row and no browser notification; while such alerts are active, the home page and the wallboard only give their number, and the light of the wallboard is amber). The notice that some alerts cannot be checked, because their data cannot be read, is shown even with `"off"` |
 | `info` | `"rows"` | How `"info"` alerts are shown: `"rows"`, `"summary"` or `"off"` |
 | `blink` | `True` | The frame and the light of a `"critical"` alert blink. `False` keeps them steady |
@@ -560,10 +560,14 @@ When a table does not fit the screen, a line below it says so:
 scrolls a wallboard, so write the view's SQL with the rows that matter at the top
 (`ORDER BY`) and the columns that matter on the left (the order in `SELECT`).
 
-Alerts get up to five lines, fewer on a small screen so that the table or chart stays
-visible. A last line counts the others: `ほか 重大 2 件、注意 1 件` ("2 more critical,
-1 more warning"). Among alerts of the same severity, those of the view on the screen come
-first.
+Alerts get up to five lines, fewer when the table or chart needs the room. A last line
+counts the others: `ほか 重大 2 件、注意 1 件` ("2 more critical, 1 more warning"). Among
+alerts of the same severity, those of the view on the screen come first. If even those do
+not all fit, each turn of the view starts one alert further.
+
+When one line of alerts still leaves too little room, the lower rows of number cards are
+hidden, and a note under the clock counts them: `数字のカード ほか 9 枚` ("9 more number
+cards").
 
 The screen may also hang upright. The text size follows the shorter side of the screen.
 

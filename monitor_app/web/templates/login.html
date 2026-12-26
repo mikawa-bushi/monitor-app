@@ -11,6 +11,7 @@
     next(str)          — ログインの後に戻るアプリ内のパス(既定は /)
     admin_login(bool)  — 管理の画面(設定・CSV の取り込み)から来て、管理者のキーでログインする
     has_admin_key(bool) — MONITOR_ADMIN_KEY を設定している
+    hours(int)         — ログインの続く時間
   フォームの送信先は url_for('login')(サブパス配信でもプレフィックスの内側に送る)。
 #}
 <!DOCTYPE html>
@@ -51,6 +52,7 @@
             </div>
             <button type="submit" class="btn-submit">ログイン</button>
         </form>
+        <p class="login-note">ログインは {{ hours }} 時間で切れます。もう一度ログインすると、元の画面に戻ります</p>
         <p class="login-note">サーバーを動かす人へ: キーは、設定の {% if admin_login %}MONITOR_ADMIN_KEY{% elif has_admin_key %}MONITOR_API_KEY か MONITOR_ADMIN_KEY{% else %}MONITOR_API_KEY{% endif %} に決めた値です</p>
     </main>
 </body>

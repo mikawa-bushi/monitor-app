@@ -47,11 +47,19 @@ body.alert-critical #kiosk-progress-fill { background: var(--critical); }
 /* --- 数字のカード(大型用に拡大) --- */
 body.kiosk .kpi-grid {
   grid-template-columns: repeat(auto-fit, minmax(12em, 1fr));
-  gap: 1vmin 1vw;
-  margin-bottom: 1.5vmin;
+  gap: 0 1vw;
+  flex: none;
+  margin-bottom: 0.5vmin;
   font-size: max(12px, 1.8vmin);
 }
-body.kiosk .kpi-card { --unit-size: 0.45em; padding: 0.7em 1em; }
+/* 場所が足りないときは、上から --kpi-rows 段だけを出す(kiosk.js が決める)。隠した段は高さを 0 にして
+   切り取る。影は上にもはみ出すので、3px 手前で切る */
+body.kiosk .is-tight .kpi-grid {
+  grid-template-rows: repeat(var(--kpi-rows), auto);
+  grid-auto-rows: 0;
+  clip-path: inset(-4px -4px 3px);
+}
+body.kiosk .kpi-card { --unit-size: 0.45em; margin-bottom: 1vmin; padding: 0.7em 1em; }
 body.kiosk .kpi-title { font-size: 1em; }
 body.kiosk .kpi-value { margin-top: 0; font-size: 2.2em; line-height: 1.2; }
 body.kiosk .kpi-foot { padding-top: 0.2em; font-size: 1em; }

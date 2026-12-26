@@ -351,5 +351,6 @@ def page_auth_guard(
         and settings.api_key
         and not _is_authed(settings, request, provided)
     ):
-        path = request.scope["path"].removeprefix(app_root_path(request))
-        raise RedirectToLogin(quote(path))
+        path = quote(request.scope["path"].removeprefix(app_root_path(request)))
+        query = request.url.query
+        raise RedirectToLogin(f"{path}?{query}" if query else path)

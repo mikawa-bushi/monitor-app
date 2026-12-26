@@ -35,13 +35,16 @@ def _make_view(*, with_chart: bool = True) -> ViewDef:
 def test_names_that_do_not_fit_in_a_page_address_are_refused(name):
     """これまでは起動でき、ほとんどのページが HTTP 500 になっていた。"""
     address = "ページの URL に使うため"
+    title = "画面に出す名前は title に書けます"
     with pytest.raises(
-        ValidationError, match=re.escape(f"views['{name}']: ") + f".*{address}"
+        ValidationError, match=re.escape(f"views['{name}']: ") + f".*{address}.*{title}"
     ):
         MonitorConfig(views={"ok": _make_view(), name: _make_view()})
     table = TableDef(columns=["id"], primary_key="id", form=FormDef())
+    # テーブルに title は無い。名前を変えると別のテーブルになるので、form を消す直し方を先に書く
+    fix = "form を消せば.*前の名前のテーブルに残ります"
     with pytest.raises(
-        ValidationError, match=re.escape(f"tables['{name}']: ") + f".*{address}"
+        ValidationError, match=re.escape(f"tables['{name}']: ") + f".*{address}.*{fix}"
     ):
         MonitorConfig(tables={name: table})
     MonitorConfig(tables={name: TableDef(columns=["id"], primary_key="id")})
