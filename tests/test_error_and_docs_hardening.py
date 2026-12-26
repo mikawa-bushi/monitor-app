@@ -85,7 +85,8 @@ def test_errors_after_the_response_started_are_left_alone():
         return StreamingResponse(body())
 
     with TestClient(app, raise_server_exceptions=False) as client:
-        res = client.get("/__late")
+        # 途中で切れた gzip をエラーにする版のクライアントがあるため、圧縮なしで受け取る
+        res = client.get("/__late", headers={"Accept-Encoding": "identity"})
     # 送り始めた応答に 2 つ目の応答(500)を重ねない(本文の扱いはクライアントの版による)
     assert res.status_code == 200
     with TestClient(app) as client, pytest.raises(RuntimeError):

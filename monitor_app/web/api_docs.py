@@ -26,17 +26,18 @@ from .serving import app_root_path
 
 #: 読み込む Swagger UI(swagger-ui-dist)と ReDoc の版。更新するときは SRI も作り直す:
 #: ``curl -s <URL> | openssl dgst -sha384 -binary | openssl base64 -A``
-SWAGGER_UI_VERSION = "5.33.1"
+SWAGGER_UI_VERSION = "5.36.0"
+#: ReDoc は 2.x に留める。3.x は利用状況の送信が既定で有効で、画面とスクリプトの形式も変わった。
 REDOC_VERSION = "2.5.4"
 _CDN = "https://cdn.jsdelivr.net/npm"
 #: (URL, SRI)。値は npm の公開パッケージのファイルのハッシュと一致することを確かめてある。
 SWAGGER_JS = (
     f"{_CDN}/swagger-ui-dist@{SWAGGER_UI_VERSION}/swagger-ui-bundle.js",
-    "sha384-ZPehFMQommnnuaZ4rpxgkgTT2DKFVp4hZC/7pLit+9Lek9T1YGSo23eHFbvNkXkw",
+    "sha384-fUpRgC19yPykTqzdrUbdAg8NTiu16NEKf9U12J+IJWCg8/1mEI8f2+PEIz60Wyd+",
 )
 SWAGGER_CSS = (
     f"{_CDN}/swagger-ui-dist@{SWAGGER_UI_VERSION}/swagger-ui.css",
-    "sha384-Ov4/wv3j2bmct8cDc5X4ngJZohVPzEmc6uDPH8WeljUxO5vtoykvMEfbu9Vh6RaW",
+    "sha384-z/AtSaOHGn5MJ5auAHXUypohywlIWLBZo1jeGmhdpVIbCnFhxAH92cwdV41oyINc",
 )
 REDOC_JS = (
     f"{_CDN}/redoc@{REDOC_VERSION}/bundles/redoc.standalone.js",
