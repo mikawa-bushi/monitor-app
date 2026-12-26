@@ -8,7 +8,7 @@ import { FakeElement, fakeClock, fakeDocument, flush, run } from "./fakes.mjs";
 // rotateSeconds 秒ごとに切り替え、1 秒ごとに取得する大型表示を開く。wall.alerts を書き換えると、
 // 次の取得からその内容が届く(実際の API と同じく、どのビューの応答にも全部のアラートが入る)。
 // wall.broken に入れた名前のビューは取得に失敗し、wall.hanging に入れたビューは応答を返さない
-// (どちらの番にも、その名前と「データを取得できません」が出る)
+// (どちらの番にも、その名前と「データを取得できません」が出る)。"alerts" なら、アラートの取得
 async function openWall({
   names = ["a", "b", "c", "d"], alerts = [], display = {}, rotateSeconds = "10",
 } = {}) {
@@ -47,6 +47,7 @@ async function openWall({
   const wall = {
     alerts,
     broken: [],
+    status: 500, // 失敗した取得の応答。0 なら、応答が無い
     hanging: [],
     clock,
     title: () => ids["kiosk-title"].textContent,
@@ -95,9 +96,12 @@ async function openWall({
     fetch: async (url) => {
       const name = url.split("/").pop();
       if (wall.hanging.includes(name)) return new Promise(() => {});
+      const ok = !wall.broken.includes(name);
+      if (!ok && !wall.status) throw new TypeError("Failed to fetch");
       const body = { title: name, alerts: wall.alerts };
       return {
-        ok: !wall.broken.includes(name),
+        ok,
+        status: ok ? 200 : wall.status,
         headers: { get: () => null },
         text: async () => JSON.stringify(body),
         json: async () => body,
@@ -245,6 +249,27 @@ test("取得できないビューの番には、その名前と「データを�
   wall.broken = ["a", "b"]; // どちらも取得できなくなったら、番ごとにその名前を出す
   assert.equal(await wall.watch(20), "b a b");
   assert.deepEqual(state(), missing);
+});
+
+test("サーバーが止まったら、どのビューの番にも「データを更新できません」と出す", async () => {
+  for (const status of [0, 502]) { // 502 は、前に置いたプロキシの応答
+    const wall = await openWall({ names: ["a", "b"] });
+    wall.ageCards(true);
+    Object.assign(wall, { broken: ["a", "b", "alerts"], status });
+    for (let i = 0; i < 4; i++) {
+      await wall.clock.advance(8000);
+      assert.equal(wall.stale(), "データを更新できません", `${status}: ${i}`);
+    }
+  }
+});
+
+test("アラートの取得だけが失敗しても、ビューが取れていれば、古いとは書かない", async () => {
+  const wall = await openWall({ names: ["a"] });
+  Object.assign(wall, { broken: ["alerts"], status: 0 });
+  for (let i = 0; i < 40; i++) {
+    await wall.clock.advance(1000);
+    assert.equal(wall.stale(), "", `${i} 秒`);
+  }
 });
 
 test("数字のカードだけを取れない間は、そう書く", async () => {

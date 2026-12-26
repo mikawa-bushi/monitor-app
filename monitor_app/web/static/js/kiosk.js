@@ -179,7 +179,8 @@
 
   // 画面に残っている内容が古ければ、時計の下に書く
   function showStale() {
-    const view = silent || failing.has(drawn);
+    // 今のビューが取れていれば、アラートも新しい(ビューと一緒に届く)
+    const view = failing.has(drawn) || (silent && failing.has(current));
     const kpis = !!kpiGrid && kpiGrid.classList.contains("stale"); // MonitorCore.poll が付ける
     staleEl.textContent = view ? "データを更新できません" : "数字のカードを更新できません";
     staleEl.hidden = !view && !kpis;
