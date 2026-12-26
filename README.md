@@ -549,6 +549,10 @@ config = MonitorConfig(
 | `rotate_seconds` | `15` | Seconds per view |
 | `theme` | `"dark"` | `"dark"` or `"light"` |
 
+When a table has more rows than fit the screen, a line below it says so: `ほか 8 行(全 17 行)`
+("8 more of 17 rows"). Nobody scrolls a wallboard, so sort the view with `ORDER BY` to put
+the rows that matter first.
+
 **`DashboardConfig`** (`dashboard=...`)
 
 | Key | Default | Description |

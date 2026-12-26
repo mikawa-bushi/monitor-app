@@ -8,7 +8,7 @@
 //   #kiosk-config(type="application/json"、{views: [{name, title, chart|null}]})
 //   #kiosk-title #kiosk-clock #status-light #alert-banner
 //   #kiosk-progress-fill #kiosk-charts #kiosk-table-wrap
-//   #thead-row #tbody #kiosk-dots
+//   #kiosk-main #kiosk-table #thead-row #tbody #kiosk-more #kiosk-dots
 // 依存するスクリプト: core.js(MonitorCore)、alerts-ui.js、table-render.js、
 //   chart 付きビューがあれば chart-view.js。
 //
@@ -31,8 +31,11 @@
   const titleEl = document.getElementById("kiosk-title");
   const clockEl = document.getElementById("kiosk-clock");
   const lightEl = document.getElementById("status-light");
+  const mainEl = document.getElementById("kiosk-main");
+  const tableEl = document.getElementById("kiosk-table");
   const theadRow = document.getElementById("thead-row");
   const tbody = document.getElementById("tbody");
+  const moreEl = document.getElementById("kiosk-more");
   const dotsEl = document.getElementById("kiosk-dots");
   const bannerEl = document.getElementById("alert-banner");
   const chartsEl = document.getElementById("kiosk-charts");
@@ -98,6 +101,23 @@
     });
   }
 
+  // 画面に入りきらない行の数を、表の下に書く(壁の画面には、スクロールできる人がいない)。
+  // 途中で切れる行は、書いた帯で覆う
+  function countHiddenRows() {
+    const room = mainEl.clientHeight;
+    moreEl.hidden = tableEl.offsetHeight <= room;
+    moreEl.style.height = "";
+    const bottoms = Array.from(tbody.children, function (row) {
+      return row.offsetTop + row.offsetHeight;
+    });
+    const shown = bottoms.filter(function (bottom) {
+      return bottom <= room - moreEl.offsetHeight;
+    });
+    moreEl.textContent =
+      "ほか " + (bottoms.length - shown.length) + " 行(全 " + bottoms.length + " 行)";
+    moreEl.style.height = room - Math.max(...shown) + "px";
+  }
+
   function markStale() {
     // 取得失敗を可視化する(#E9)。大型表示は誰も操作しないため、古い表示の
     // まま気付けないと現場判断を誤る。ライトを stale 状態にして明示する。
@@ -143,6 +163,7 @@
     }
     const alerts = payload.alerts || [];
     alertUi.update(alerts);
+    countHiddenRows();
     setLight(alerts);
     lightEl.removeAttribute("title");
     markDot();
@@ -156,6 +177,7 @@
   // 表示するビューを切り替え、すぐに取得する(実行中の取得があれば終わった直後)
   function show(index) {
     current = index;
+    mainEl.scrollTop = 0; // 誰かが動かしたままにしても、先頭の行から映す
     viewTracker.reset(); // 切り替え後の最初の応答は必ず描く
     if (refresher) refresher.now();
   }
@@ -203,8 +225,7 @@
   }
 
   function rotate() {
-    const next = nextView();
-    if (next !== current) show(next);
+    show(nextView());
   }
 
   function restartRotation() {
@@ -225,6 +246,7 @@
 
   tickClock();
   setInterval(tickClock, 1000);
+  new ResizeObserver(countHiddenRows).observe(mainEl); // 数字のカードが後から出たときなど
   refresher = Core.poll(loadCurrent, refreshMs); // 現在ビューのデータ更新
   restartRotation(); // ビュー切替
 })();

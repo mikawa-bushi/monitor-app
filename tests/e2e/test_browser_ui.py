@@ -1048,7 +1048,7 @@ def test_alert_rows_take_two_lines_on_a_narrow_screen(server, tab, page, width, 
 # ---------------------------------------------------------------------------
 # グラフ(ダッシュボード・表のページ・大型表示で共通)
 # ---------------------------------------------------------------------------
-#: デモに無い状態(下限・1 行だけ・日付の軸・壊れた SQL・0 行)を 1 つずつ持つ設定
+#: デモに無い状態(下限・1 行だけ・日付の軸・壊れた SQL・0 行・長い表)を 1 つずつ持つ設定
 CHART_CONFIG = """
 from monitor_app import ChartDef, MonitorConfig, TableDef, ViewDef
 
@@ -1072,6 +1072,8 @@ config = MonitorConfig(
         "one": ViewDef(query=rows(("A", 40)), chart=bar),
         "broken": ViewDef(query="SELECT nope AS x, 1 AS a FROM t", chart=bar),
         "empty": ViewDef(query=rows(("A", 1)) + " LIMIT 0", chart=bar),
+        "long": ViewDef(query=rows(*((i, i) for i in range(60)))),
+        "short": ViewDef(query=rows(*((i, i) for i in range(3)))),
     },
 )
 """
@@ -1263,6 +1265,38 @@ def test_wall_chart_fits_a_portrait_screen(charts, tab, width, height):
         return [area.scrollWidth - area.clientWidth,
                 area.scrollHeight - area.clientHeight]; })()""")
     assert hidden == [0, 0]
+
+
+@pytest.mark.parametrize(("width", "height"), [(1920, 1080), (1080, 1920)])
+def test_wall_says_how_many_rows_do_not_fit(charts, tab, width, height):
+    """壁の画面はスクロールできない。見える行と「ほか N 行」で、全部の行になる。"""
+    note = 'document.getElementById("kiosk-more")'
+
+    def press(title: str) -> None:
+        tab.eval(f"""[...document.querySelectorAll(".view-pill")]
+            .find((pill) => pill.textContent === "{title}").click(); 1""")
+
+    def rows_seen() -> int:
+        text = tab.eval(f"{note}.innerText")
+        edge = tab.eval(f"{note}.getBoundingClientRect().top")
+        rows = tab.eval("""[...document.querySelectorAll("#tbody tr")].map((row) => {
+            const box = row.getBoundingClientRect(); return [box.top, box.bottom]; })""")
+        seen = sum(bottom <= edge + 1 for _, bottom in rows)
+        assert text == f"ほか {60 - seen} 行(全 60 行)"
+        assert rows[seen][0] >= edge - 1  # 途中で切れて見える行は無い
+        return seen
+
+    _open_wall(tab, charts, width, height)
+    press("long")
+    tab.wait_for(f"!{note}.hidden")
+    before = rows_seen()
+    # アラートの行や数字のカードが後から出て、表の場所が狭くなったとき
+    tab.eval(f"""window.__text = {note}.innerText;
+        document.querySelector(".kiosk-header").style.height = "50vh"; 1""")
+    tab.wait_for(f"{note}.innerText !== window.__text")
+    assert 0 < rows_seen() < before
+    press("short")
+    tab.wait_for(f"{note}.hidden")
 
 
 def test_tooltip_has_the_full_date_and_only_the_values(charts, tab):
