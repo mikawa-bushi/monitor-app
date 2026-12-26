@@ -535,7 +535,8 @@ def locked(tmp_path, monkeypatch):
     ``locks`` は、その SQL の 1 回目と、2 回目からが待つ鍵。1 回目は、開くと失敗する。
     """
     monkeypatch.setattr(alert_scheduler, "PATIENCE", 0.3)
-    monkeypatch.setattr(alert_scheduler, "LIMIT", 0.3)
+    # 1 度待てば必ず過ぎる長さ(Windows の時計は、約 16 ミリ秒ごとにしか進まない)
+    monkeypatch.setattr(alert_scheduler, "LIMIT", 0.2)
     config = _config()
     [rule] = config.alerts
     config.views["locked"] = ViewDef(query="SELECT wait_for_lock() AS temp")
