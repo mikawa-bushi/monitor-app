@@ -354,6 +354,40 @@ def test_streams_end_when_a_middleware_replaces_the_state(loop):
         page.read()
 
 
+def test_streams_belong_to_the_server_that_took_the_request_not_to_the_one_around_it(
+    loop,
+):
+    """待ち受けを自分で始める Server を、ほかの uvicorn の lifespan の中で動かすプログラム。"""
+
+    class OwnSocket(uvicorn.Server):
+        async def startup(self, sockets=None):
+            await self.lifespan.startup()
+            protocol = functools.partial(
+                self.config.http_protocol_class,
+                config=self.config,
+                server_state=self.server_state,
+                app_state=self.lifespan.state,
+            )
+            make = asyncio.get_running_loop().create_server
+            self.servers = [await make(protocol, "127.0.0.1", 0)]
+            self.started = True
+
+    inner = OwnSocket(uvicorn.Config(_view_app(), log_level="warning"))
+
+    @asynccontextmanager
+    async def lifespan(app):
+        running = asyncio.create_task(inner.serve())
+        yield
+        await running
+
+    with _embedded_server(FastAPI(lifespan=lifespan), loop):
+        assert _wait_until(lambda: inner.started, 10)
+        page = _open_stream(inner.servers[0].sockets[0].getsockname()[1])
+        _read_messages(page, 1)
+        inner.should_exit = True
+        page.read()
+
+
 def test_streams_end_when_the_server_reaches_its_request_limit(loop):
     with _embedded_server(_view_app(), loop, limit_max_requests=1) as (_server, port):
         page = _open_stream(port)
@@ -580,18 +614,19 @@ def test_a_ping_is_not_sent_in_the_middle_of_an_event(monkeypatch):
     assert sent == ["begin", "end"] * (len(sent) // 2) + ["begin"] * (len(sent) % 2)
 
 
-def test_a_closed_page_ends_its_stream_without_an_error():
+@pytest.mark.parametrize("sent_before", [0, 1], ids=["at-once", "after-the-start"])
+def test_a_closed_page_ends_its_stream_without_an_error(sent_before):
     """ASGI 2.4 のサーバーでは、閉じた画面への ``send`` が OSError になる。"""
     app = _view_app()
     sent = []
 
     async def send(message):
-        if sent:
+        if len(sent) == sent_before:
             raise OSError
         sent.append(message["type"])
 
     asyncio.run(asyncio.wait_for(_serve_page(app, send), 10))
-    assert sent == ["http.response.start"]
+    assert sent == ["http.response.start"][:sent_before]
 
 
 def test_a_waiting_page_is_pinged_even_while_the_query_runs(monkeypatch, loop):

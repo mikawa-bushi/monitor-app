@@ -506,13 +506,11 @@ class _EventStream(StreamingResponse):
                 await anyio.sleep(_PING_INTERVAL)
                 await write(": ping\r\n\r\n")
 
-        await send(
-            {
-                "type": "http.response.start",
-                "status": self.status_code,
-                "headers": self.raw_headers,
-            }
-        )
+        start = {"type": "http.response.start", "status": self.status_code}
+        try:
+            await send({**start, "headers": self.raw_headers})
+        except OSError:  # 要求のすぐ後に、画面が閉じた
+            return
         async with anyio.create_task_group() as tasks:
             tasks.start_soon(ping)
             async for e in self.body_iterator:
@@ -550,8 +548,9 @@ async def stream_view(
         interval,
         request.is_disconnected,
         revision=lambda: services.config_revision,
-        # state は、ミドルウェアが自分の辞書に替えていることがある
-        server=_server.get() or getattr(request.state, _server.name, None),
+        # state は、受けた Server が必ず入れるが、ミドルウェアが自分の辞書に替えていることがある。
+        # ContextVar は、Server を lifespan の中で動かす、別の Server のことがある
+        server=getattr(request.state, _server.name, None) or _server.get(),
     )
     return _EventStream(
         events,
