@@ -2,56 +2,10 @@
 // ブラウザの代わりに最小限の window/document/fetch/タイマーを用意して読み込む。
 // 実行: node --test tests/js/*.test.mjs   (pytest からは tests/test_frontend_js.py が呼ぶ)
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const source = fs.readFileSync(
-  path.join(here, "..", "..", "monitor_app", "web", "static", "js", "core.js"),
-  "utf8"
-);
-
-// 手動で進める仮想タイマー
-function fakeClock() {
-  let now = 0;
-  let seq = 0;
-  const timers = new Map();
-  return {
-    setTimeout(fn, ms) {
-      const id = ++seq;
-      timers.set(id, { at: now + (ms || 0), fn });
-      return id;
-    },
-    clearTimeout(id) {
-      timers.delete(id);
-    },
-    pending() {
-      return [...timers.values()].map((t) => t.at - now).sort((a, b) => a - b);
-    },
-    async advance(ms) {
-      const end = now + ms;
-      for (;;) {
-        const due = [...timers.entries()]
-          .filter(([, t]) => t.at <= end)
-          .sort((a, b) => a[1].at - b[1].at)[0];
-        if (!due) break;
-        timers.delete(due[0]);
-        now = due[1].at;
-        due[1].fn();
-        await flush();
-      }
-      now = end;
-      await flush();
-    },
-  };
-}
-
-async function flush() {
-  for (let i = 0; i < 10; i++) await Promise.resolve();
-}
+import { fakeClock, flush, run } from "./fakes.mjs";
 
 function load({ root = "/monitor", revision = null, fetchImpl, abort = false } = {}) {
   const clock = fakeClock();
@@ -78,7 +32,7 @@ function load({ root = "/monitor", revision = null, fetchImpl, abort = false } =
     Math,
   };
   if (abort) context.AbortController = AbortController; // 無い古いブラウザも再現できるように
-  vm.runInNewContext(source, context);
+  run("core.js", vm.createContext(context));
   return { core: window.MonitorCore, clock, reloads };
 }
 
@@ -134,19 +88,6 @@ test("url() prefixes the root path from the meta tag", () => {
   const plain = load({ root: "" }).core;
   assert.equal(plain.url("/api/kpis"), "/api/kpis");
   assert.equal(load({ root: null }).core.url("/kiosk"), "/kiosk");
-});
-
-test("worstLevel() orders critical > warning > info", () => {
-  const { core } = load();
-  assert.equal(core.worstLevel([]), null);
-  assert.equal(core.worstLevel(null), null);
-  assert.equal(core.worstLevel([{ level: "info" }]), "info");
-  assert.equal(core.worstLevel([{ level: "info" }, { level: "warning" }]), "warning");
-  assert.equal(
-    core.worstLevel([{ level: "warning" }, { level: "critical" }, { level: "info" }]),
-    "critical"
-  );
-  assert.equal(core.worstLevel([{ level: "strange" }]), "info");
 });
 
 test("getJson() skips unchanged responses by ETag, else by body", async () => {

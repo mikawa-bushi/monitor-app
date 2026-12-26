@@ -362,9 +362,11 @@ class AlertEngine:
     def active_alerts(self) -> list[dict]:
         """現在アクティブな全アラートを辞書のリストで返す。"""
         with self._lock:
+            views = self.config.views
             return [
                 {
                     "view": a.view,
+                    "view_title": views[a.view].title or a.view,
                     "column": a.column,
                     "level": a.level,
                     "message": a.message,

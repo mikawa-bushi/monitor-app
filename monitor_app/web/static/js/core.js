@@ -27,8 +27,8 @@
 //       戻り値 { now(), stop(), start(), isRunning() }。now() は実行中なら直後にもう一度走る。
 //       opts.immediate === false なら初回も ms 後(既定はすぐ実行)。
 //       fn の Promise が終わらないと次は始まらないため、fn の通信は getJson(打ち切りあり)で行う。
-//   MonitorCore.worstLevel(alerts)
-//       アラート配列の最も重いレベル("critical" > "warning" > "info")。空なら null。
+//   MonitorCore.icon(name)
+//       _icons.html の絵(<symbol id="i-名前">)を描く <svg class="icon">。飾りなので読み上げない。
 //   MonitorCore.checkRevision(response)
 //       応答の X-Monitor-Config(使う設定の版)が、ページの <meta name="monitor-config"> と
 //       違えば(設定ページで保存した)ページを読み直す。getJson は自動で呼ぶ。meta の無い
@@ -263,16 +263,14 @@
     return handle;
   }
 
-  var LEVEL_WEIGHT = { info: 1, warning: 2, critical: 3 };
-
-  function worstLevel(alerts) {
-    if (!alerts || alerts.length === 0) return null;
-    var worst = "info";
-    alerts.forEach(function (a) {
-      var level = a && a.level;
-      if ((LEVEL_WEIGHT[level] || 0) > LEVEL_WEIGHT[worst]) worst = level;
-    });
-    return worst;
+  function icon(name) {
+    var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    var use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+    svg.setAttribute("class", "icon");
+    svg.setAttribute("aria-hidden", "true");
+    use.setAttribute("href", "#i-" + name);
+    svg.appendChild(use);
+    return svg;
   }
 
   var api = {
@@ -287,7 +285,7 @@
     TimeoutError: TimeoutError,
     REQUEST_TIMEOUT_MS: REQUEST_TIMEOUT_MS,
     poll: poll,
-    worstLevel: worstLevel,
+    icon: icon,
     checkRevision: checkRevision,
   };
   window.MonitorCore = api;

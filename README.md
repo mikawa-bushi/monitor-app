@@ -35,11 +35,13 @@ Open http://127.0.0.1:9990. What to look at:
   the SQL sum of a ledger of stock movements.
 - **It moves on its own**: every 4 seconds a receipt, shipment or move happens, and the
   movement history, KPI cards and charts update by themselves.
-- **Alerts**: right after start, banners show an item below safety stock and lots within
-  2 days of their best-before date. About 90 seconds later a delivery arrives and the
-  safety-stock banner clears.
-- **Other screens**: `/kiosk` (wallboard) and `/form/movements` (entry form). When the
-  demo runs on your own PC, `/settings` (edit settings in the browser) works too.
+- **Alerts**: right after start, rows at the top of the page show lots within 2 days of
+  their best-before date (重大, critical) and an item below safety stock (注意, warning).
+  The link in a row opens its table. About 90 seconds later a delivery arrives and the
+  safety-stock row clears.
+- **Other screens**: `/kiosk` (wallboard; it stays on the view with the critical alert)
+  and `/form/movements` (entry form). When the demo runs on your own PC, `/settings`
+  (edit settings in the browser) works too.
 
 The data lives in a temporary database that is deleted on exit. At start the demo
 prints where its `config.py` is.
@@ -86,9 +88,9 @@ Coming from 2.3? Read **Upgrading from 2.3.x** below.
 | One declarative config file | Tables, views (any SQL `SELECT`), cell styles, alerts, KPIs, forms; validated at startup, typos reported with the line number | `config.py` + `monitor-app check` |
 | Live updates | Server-Sent Events push changes to the browser; polling fallback | default (`refresh_mode="sse"` or `"polling"`) |
 | Dashboard | Home page with mini charts (1–4 columns), KPI cards and a grouped view list; light and dark theme | `dashboard=DashboardConfig(...)` |
-| Andon wallboard | Full-screen rotating views with a green/amber/red status light | `/kiosk`, `kiosk=KioskConfig(...)` |
+| Andon wallboard | Full-screen rotating views with a green/amber/red status light; a critical alert brings up its view and keeps it there | `/kiosk`, `kiosk=KioskConfig(...)` |
 | Trend / SPC charts | Line and bar charts with UCL / LCL / target lines | `ViewDef(chart=ChartDef(...))` |
-| Threshold alerts | Banner, browser notification, webhook (Slack, Teams), e-mail; notified once per change, retried on failure | `alerts=[AlertRule(...)]` |
+| Threshold alerts | Rows at the top of the pages (most severe first, each with a link to its table), browser notification, webhook (Slack, Teams), e-mail; notified once per change, retried on failure | `alerts=[AlertRule(...)]` |
 | Operator entry forms | Touch-friendly forms generated from the table definition | `TableDef(form=FormDef(...))`, `/form/{table}` |
 | Settings and CSV upload in the browser | Edit display options, views (SQL), cell styles, charts, KPIs, alerts and the wallboard in the browser; applied without a restart, and open pages reload themselves. Upload CSV files into tables | `/settings`, `/upload` |
 | Data input | CSV import (UTF-8 or Excel cp932), folder watching (replace or append), bulk `POST` for PLC/MES/sensors, read-only `sources` (SQLite/JSONL/JSON) | `import-csv`, `MONITOR_INGEST_WATCH`, `/api/ingest/{table}` |
@@ -511,9 +513,9 @@ config = MonitorConfig(
 | `column` | (required) | Column to watch |
 | `op` | (required) | `">"`, `">="`, `"<"`, `"<="`, `"=="` or `"!="` |
 | `value` | (required) | Number to compare with |
-| `level` | `"warning"` | `"info"`, `"warning"` or `"critical"` |
-| `message` | `""` | Text for the banner and the notifications. Empty: a text such as `temp_trend.temp > 80.0` |
-| `notify` | `[]` | Channels (`"console"`, `"webhook"`, `"email"`). The banner shows without any channel |
+| `level` | `"warning"` | `"info"`, `"warning"` or `"critical"`. The pages show お知らせ, 注意 or 重大 |
+| `message` | `""` | Text for the pages and the notifications. Empty: a text such as `temp_trend.temp > 80.0` |
+| `notify` | `[]` | Channels (`"console"`, `"webhook"`, `"email"`). The pages show the alert without any channel |
 
 **`KpiCard`** (values of `kpis`)
 
@@ -531,7 +533,7 @@ config = MonitorConfig(
 
 | Key | Default | Description |
 |---|---|---|
-| `views` | `[]` | Views to rotate. Empty: all views |
+| `views` | `[]` | Views to rotate. Empty: all views. While a `"critical"` alert is active, only the views with such an alert are shown (in turn; if none of them is in this list, the rotation goes on as usual) |
 | `rotate_seconds` | `15` | Seconds per view |
 | `theme` | `"dark"` | `"dark"` or `"light"` |
 
@@ -978,7 +980,7 @@ It answers `200` when the database responds to `SELECT 1` and `503` (with
 
 | Path | Description |
 |---|---|
-| `/` | Home: dashboard with mini charts, KPI cards and the list of views |
+| `/` | Home: alerts, KPI cards, dashboard with mini charts and the list of views |
 | `/table/{view}` | Live table / chart page |
 | `/kiosk` | Andon wallboard (full screen, rotating). Without `kiosk=` it rotates all views every 15 seconds in the dark theme |
 | `/form/{table}` | Operator entry form, for every table. `TableDef.form` adds a link on the home page and customises the form |

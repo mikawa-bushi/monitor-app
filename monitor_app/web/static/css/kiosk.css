@@ -126,17 +126,21 @@ body.alert-critical #kiosk {
 }
 @keyframes kiosk-blink { 50% { opacity: 0.35; } }
 
-/* --- アラートバナー(大型用に拡大)--- */
-body.kiosk .alert-banner { font-size: 2.4vh; margin-bottom: 1.5vh; }
-body.kiosk .alert-banner.level-warning {
-  color: var(--on-andon-warning);
-  background: var(--andon-warning);
-  border-color: var(--andon-warning);
-}
-body.kiosk .alert-banner.level-critical {
-  color: var(--on-andon-critical);
-  background: var(--andon-critical);
-  border-color: var(--andon-critical);
+/* --- アラートの行(大型用に拡大。1 行ずつ、その重大さの濃い色で塗る)--- */
+body.kiosk .alert-banner { margin-bottom: 1.5vh; font-size: min(3.4vh, 5vw); line-height: 1.3; }
+body.kiosk .alert-item { gap: 0.1em 0.8em; padding: 0.3em 0.7em; }
+body.kiosk .alert-item.level-critical { color: var(--on-andon-critical); background: var(--andon-critical); }
+body.kiosk .alert-item.level-warning { color: var(--on-andon-warning); background: var(--andon-warning); }
+body.kiosk .alert-item.level-info { background: var(--info-bg); }
+body.kiosk .alert-level { gap: 0.3em; padding: 0; font-size: inherit; color: inherit; background: none; }
+body.kiosk .alert-count { color: inherit; }
+body.kiosk .alert-source,
+body.kiosk .alert-more > summary { font-size: 0.7em; }
+body.kiosk .alert-more > summary { padding: 0.4em 1em; }
+/* 縦長の画面: 文字が幅に対して大きく、1 行に収まらないので、スマホと同じ 2 段にする */
+@media (max-aspect-ratio: 1/1) {
+  body.kiosk .alert-item { grid-template-columns: auto minmax(0, 1fr); }
+  body.kiosk .alert-text { grid-row: 2; grid-column: 1 / -1; }
 }
 
 /* --- テーブル(大きく)--- */

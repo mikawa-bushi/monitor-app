@@ -1,7 +1,7 @@
 // Andon / 大型表示モード(フェーズ1・B、v2.3 で拡充)。
 // 複数ビューを一定間隔で自動ローテーションし、KPI ストリップ・チャート・
-// テーブル・全体ステータスを表示する。critical アラート発生中はローテーションを
-// 止めて該当ビューに固定し、画面全体を点滅枠で強調する(アンドン動作)。
+// テーブル・全体ステータスを表示する。critical アラート発生中は該当ビューだけを
+// 映し(1 つならそこに留まる)、画面全体を点滅枠で強調する(アンドン動作)。
 //
 // 依存する DOM(kiosk.html):
 //   #kiosk[data-rotate-seconds|data-refresh-interval]
@@ -24,6 +24,7 @@
   const root = document.getElementById("kiosk");
   const cfgEl = document.getElementById("kiosk-config");
   const views = cfgEl ? (JSON.parse(cfgEl.textContent).views || []) : [];
+  const allViews = views.map(function (v, i) { return i; });
   const rotateMs = parseInt(root.dataset.rotateSeconds || "15", 10) * 1000;
   const refreshMs = parseInt(root.dataset.refreshInterval || "2000", 10);
 
@@ -39,11 +40,11 @@
   const tableWrapEl = document.getElementById("kiosk-table-wrap");
   const progressEl = document.getElementById("kiosk-progress-fill");
 
-  const alertUi = window.MonitorAlerts.create(bannerEl);
+  const alertUi = window.MonitorAlerts.create(bannerEl, { links: false });
 
   let current = 0;
   let shownIndex = -1; // 最後に描いたビュー(進行バーを流し直すかの判定に使う)
-  let pinned = false; // critical アラートで固定中か
+  let critical = []; // critical アラートが出ているビューの番号
   let columns = [];
   let rotateTimer = null;
   let refresher = null; // 現在ビューの定期取得(MonitorCore.poll)
@@ -86,12 +87,12 @@
   }
 
   function setLight(alerts) {
-    const worst = Core.worstLevel(alerts);
-    const level = worst === "critical" || worst === "warning" ? worst : "ok";
+    const level = ["critical", "warning"].find(function (l) {
+      return alerts.some(function (a) { return a.level === l; });
+    }) || "ok";
     lightEl.className = "status-light " + level;
     // アンドン動作: critical 中は画面全体を点滅枠で強調
     document.body.classList.toggle("alert-critical", level === "critical");
-    return level;
   }
 
   // テーブル描画は MonitorTable(table-render.js)に集約(#20)。
@@ -161,16 +162,14 @@
     }
     const alerts = payload.alerts || [];
     alertUi.update(alerts);
-    const level = setLight(alerts);
+    setLight(alerts);
     lightEl.removeAttribute("title");
-    // critical のビューがあればそこに固定。なければローテーション再開。
-    const wasPinned = pinned;
-    pinned = level === "critical";
     markDot();
-    // 進行バーは、ビューが替わったときと固定の開始/解除のときだけ最初から流し直す
+    // 進行バーは、ビューが替わったときだけ最初から流し直す
     // (データが更新されるたびに戻すと、更新間隔がローテーションより短いとき最後まで進まない)
-    if (index !== shownIndex || pinned !== wasPinned) updateProgress();
+    if (index !== shownIndex) updateProgress();
     shownIndex = index;
+    follow(alerts);
   }
 
   // 表示するビューを切り替え、すぐに取得する(実行中の取得があれば終わった直後)
@@ -229,12 +228,37 @@
   }
 
   // --- ローテーションと進行バー ----------------------------------------------
+  // 順に映すビューの番号。critical アラートのビューがあればそれだけ、無ければすべて
+  function ring() {
+    return critical.length ? critical : allViews;
+  }
+
+  // 次に映すビュー。いまのビューが上の一覧に無ければ(名前を押して映している間)、先頭
+  function nextView() {
+    const r = ring();
+    return r[(r.indexOf(current) + 1) % r.length];
+  }
+
+  // どのビューの応答にもアプリ全体のアラートが入っているので、いま映しているビューの
+  // 応答から、映すべきビューが分かる。いまのビューがそれに入っていなければ、すぐに移る
+  function follow(alerts) {
+    const next = allViews.filter(function (i) {
+      return alerts.some(function (a) {
+        return a.level === "critical" && a.view === views[i].name;
+      });
+    });
+    if (next.join() === critical.join()) return;
+    critical = next;
+    if (ring().indexOf(current) === -1) show(ring()[0]);
+    restartRotation();
+  }
+
   function updateProgress() {
     if (!progressEl) return;
-    if (pinned || views.length <= 1) {
-      // 固定中はバーを止める(critical 中は CSS が赤色にする)
+    if (nextView() === current) {
+      // 切り替えずに留まる間はバーを止める(critical 中は CSS が赤色にする)
       progressEl.style.transition = "none";
-      progressEl.style.width = pinned ? "100%" : "0";
+      progressEl.style.width = critical.length ? "100%" : "0";
       return;
     }
     progressEl.style.transition = "none";
@@ -246,8 +270,8 @@
   }
 
   function rotate() {
-    if (pinned || views.length <= 1) return;
-    show((current + 1) % views.length);
+    const next = nextView();
+    if (next !== current) show(next);
   }
 
   function restartRotation() {

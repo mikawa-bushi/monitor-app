@@ -70,6 +70,7 @@
 {% block scripts %}
 <link href="{{ static_url('css/settings.css') }}" rel="stylesheet">
 {% if not admin_disabled %}
+<script src="{{ static_url('js/alerts-ui.js') }}"></script>
 <script src="{{ static_url('js/settings.js') }}"></script>
 {% endif %}
 {% endblock %}

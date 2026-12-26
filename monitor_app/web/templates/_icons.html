@@ -1,0 +1,21 @@
+{#
+  _icons.html — 画面で使う絵(アイコン)の一覧。base.html と kiosk.html が <body> の先頭に読み込む。
+
+  テンプレートでは <svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>、
+  JS では MonitorCore.icon("check") と書いて使う。色は周りの文字の色(currentColor)になる。
+  「!」やチェックの部分は塗らずに抜いてあり、どの色の背景に置いても読める。
+#}
+<svg hidden>
+    <symbol id="i-critical" viewBox="0 0 20 20">
+        <path fill="currentColor" fill-rule="evenodd" d="M6.7 2.3h6.6l4.4 4.4v6.6l-4.4 4.4H6.7l-4.4-4.4V6.7zM10 5.2a1 1 0 0 0-1 1v4.6a1 1 0 0 0 2 0V6.2a1 1 0 0 0-1-1zm0 7.6a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2z"/>
+    </symbol>
+    <symbol id="i-warning" viewBox="0 0 20 20">
+        <path fill="currentColor" fill-rule="evenodd" d="M9.2 2.7a.9.9 0 0 1 1.6 0l7.5 13.5a.9.9 0 0 1-.8 1.3h-15a.9.9 0 0 1-.8-1.3zM10 7a1 1 0 0 0-1 1v3.3a1 1 0 0 0 2 0V8a1 1 0 0 0-1-1zm0 6.2a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2z"/>
+    </symbol>
+    <symbol id="i-info" viewBox="0 0 20 20">
+        <path fill="currentColor" fill-rule="evenodd" d="M10 2.3a7.7 7.7 0 1 0 0 15.4 7.7 7.7 0 0 0 0-15.4zM10 5.2a1.1 1.1 0 1 0 0 2.2 1.1 1.1 0 0 0 0-2.2zm0 3.7a1 1 0 0 0-1 1v4a1 1 0 0 0 2 0v-4a1 1 0 0 0-1-1z"/>
+    </symbol>
+    <symbol id="i-check" viewBox="0 0 20 20">
+        <path fill="currentColor" fill-rule="evenodd" d="M10 2.3a7.7 7.7 0 1 0 0 15.4 7.7 7.7 0 0 0 0-15.4zM6 10.9l3 3 5-5.5-1.4-1.2-3.6 3.9L7.4 9.5z"/>
+    </symbol>
+</svg>

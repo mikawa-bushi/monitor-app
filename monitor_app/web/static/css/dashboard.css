@@ -5,70 +5,31 @@
      自動追従させる。
    ============================================================================ */
 
-/* ---- ステータスバー(#status-bar) -------------------------------------- */
-.status-bar {
-  display: grid;
-  grid-template-columns: auto 1fr auto;
-  align-items: baseline;
-  gap: 4px 8px;
-  margin-bottom: 16px;
-  font-size: 13.5px;
+/* ---- 接続の状態(#status-bar)とアラートが無いときの行 ------------------- */
+.status-bar,
+.no-alerts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
+  font-size: 13px;
+  color: var(--muted);
 }
+.no-alerts .icon { color: var(--ok); }
 
-/* ステータスドット */
 .sb-dot {
   width: 8px;
   height: 8px;
+  margin: 0 4px; /* 下の行の絵と、中心と文字の始まりをそろえる */
   border-radius: 50%;
-  background: var(--idle); /* 初期/不明 */
+  background: var(--idle); /* 読み込み中 */
 }
-.sb-dot.ok { background: var(--ok); }
-.sb-dot.warning { background: var(--warning); }
-.sb-dot.critical {
-  background: var(--critical);
-  animation: sb-pulse 1.2s ease-in-out infinite;
-}
-.sb-dot.info { background: var(--accent); }
+.status-bar.ok .sb-dot { background: var(--ok); }
 /* 取得失敗(stale): 灰色の点滅で「更新できていない」ことを示す(#E9) */
-.sb-dot.stale {
-  background: var(--idle);
-  animation: sb-pulse 1.2s ease-in-out infinite;
-}
-/* チャートグリッドが stale のときは薄く表示して鮮度の喪失を示す(#E9) */
-#dashboard-grid.stale { opacity: 0.55; }
-
+.status-bar.stale { font-weight: 600; color: var(--warning-text); }
+.status-bar.stale .sb-dot { animation: sb-pulse 1.2s ease-in-out infinite; }
 @keyframes sb-pulse {
   50% { opacity: 0.5; }
-}
-
-/* サマリーテキスト部 */
-.sb-summary {
-  min-width: 0;
-}
-
-.sb-alert-count {
-  font-weight: 600;
-}
-
-.sb-sep {
-  color: var(--muted);
-}
-
-.sb-alert-link {
-  color: var(--accent);
-  text-decoration: none;
-}
-.sb-alert-link:hover { text-decoration: underline; }
-
-/* 右端: 最終更新時刻 */
-.sb-right {
-  color: var(--muted);
-  font-size: 12px;
-  white-space: nowrap;
-}
-
-@media (max-width: 599px) {
-  .sb-right { grid-column: 2; }
 }
 
 /* ---- ミニチャートグリッド(#dashboard-grid) ---------------------------- */
@@ -78,6 +39,8 @@
   gap: 12px;
   margin-bottom: 16px;
 }
+/* チャートグリッドが stale のときは薄く表示して鮮度の喪失を示す(#E9) */
+.dashboard-grid.stale { opacity: 0.55; }
 
 /* 900px 未満は 1 列 */
 @media (max-width: 900px) {

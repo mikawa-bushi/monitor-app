@@ -15,7 +15,7 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from monitor_app import MonitorConfig, TableDef, ViewDef
+from monitor_app import AlertRule, MonitorConfig, TableDef, ViewDef
 from monitor_app.main import create_app
 from monitor_app.settings.declarative import ChartDef
 from monitor_app.settings.runtime import AppSettings
@@ -103,6 +103,17 @@ def test_dashboard_has_status_bar_and_grid(client_with_chart):
     assert res.status_code == 200
     assert 'id="status-bar"' in res.text
     assert 'id="dashboard-grid"' in res.text
+
+
+def test_no_alerts_line_needs_an_alert_rule(config_with_chart, client_with_chart):
+    """何も監視していないのに「アラートはありません」と言わない。"""
+    assert "アラートはありません" not in client_with_chart.get("/").text
+    config_with_chart.alerts = [
+        AlertRule(view="chart_view", column="amount", op=">", value=1)
+    ]
+    settings = AppSettings(database_url="sqlite:///:memory:")
+    watching = TestClient(create_app(config_with_chart, settings))
+    assert "アラートはありません" in watching.get("/").text
 
 
 def test_chart_less_views_appear_in_list(client_with_chart):

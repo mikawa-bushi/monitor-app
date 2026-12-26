@@ -58,7 +58,7 @@
   // アラート表示(alerts-ui.js)。要素が無い場合も動くようにフォールバック。
   const alertUi =
     bannerEl && window.MonitorAlerts
-      ? window.MonitorAlerts.create(bannerEl)
+      ? window.MonitorAlerts.create(bannerEl, { view: viewName })
       : { update: function () {} };
   if (window.MonitorAlerts) window.MonitorAlerts.requestPermission();
 

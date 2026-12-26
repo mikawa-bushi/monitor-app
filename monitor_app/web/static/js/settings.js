@@ -61,11 +61,6 @@
     ["==", "等しい (==)"],
     ["!=", "等しくない (!=)"],
   ];
-  const LEVELS = [
-    ["info", "情報"],
-    ["warning", "警告"],
-    ["critical", "重大"],
-  ];
   const CHANNEL_LABELS = { console: "サーバーのログ", webhook: "Webhook(Slack・Teams)", email: "メール" };
   const KPI_FORMATS = ["{:.0f}", "{:.1f}", "{:.2f}", "{:,.0f}", "{:.1f} %"];
   // ビュー・KPI の名前に使えない文字(URL・SQL・一括取得の区切りを壊す)
@@ -825,7 +820,7 @@
             field("列", textInput(a, "column", { list: cols.id })),
             field("条件", selectInput(a, "op", OPS)),
             field("値", numberInput(a, "value")),
-            field("レベル", selectInput(a, "level", LEVELS)),
+            field("レベル", selectInput(a, "level", window.MonitorAlerts.LEVELS)),
             field("メッセージ", textInput(a, "message", { placeholder: "空なら条件から作ります" })),
           ]),
           h("div", { className: "form-row" }, [
