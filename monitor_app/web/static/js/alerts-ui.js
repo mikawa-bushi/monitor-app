@@ -83,10 +83,13 @@
     return make("p", "alert-more level-" + alerts[0].level, "ほか " + counts.join("、"));
   }
 
-  // 同じ重大さの 2 件以上を 1 行にまとめ、開くと 1 件ずつの行が出るようにする
+  // 同じ重大さの 2 件以上を 1 行にまとめ、開くと 1 件ずつの行が出るようにする。大型表示では
+  // 開かない(画面をふいたときなどに開くと、表の場所が無くなったままになる)
   function makeGroup(alerts, opts) {
-    const line = makeLine("summary", alerts[0], "ほか " + (alerts.length - 1) + " 件");
-    if (opts.links !== false) line.append(Core.icon("down")); // 大型表示は、だれも押さない
+    const rest = "ほか " + (alerts.length - 1) + " 件";
+    if (opts.links === false) return makeLine("li", alerts[0], rest);
+    const line = makeLine("summary", alerts[0], rest);
+    line.append(Core.icon("down"));
     const rows = alerts.map((a) => makeRow(a, opts));
     return make(
       "li",
@@ -200,7 +203,7 @@
       });
       if (received === before) receive(body.alerts);
     }, ms);
-    return { receive: receive, start: poller.start, stop: poller.stop };
+    return { receive: receive, now: poller.now, start: poller.start, stop: poller.stop };
   }
 
   // 通知許可はロード時に勝手に要求せず、ユーザー操作(明示ボタン)を起点にする(#U4)。

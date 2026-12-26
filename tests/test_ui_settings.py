@@ -1160,10 +1160,6 @@ def test_admin_session_cookie_cannot_be_replayed_after_logout():
         "x",
         "/?edit=2",
         "/?edit=1&next=//evil.example",
-        "/settings?edit=1",
-        "/settings?view=//evil.example",
-        "/settings?view=a&next=b",
-        "/settings?next=/upload",
         "/table/%2E%2E/x",
         "/%2F%2Fevil.example",
         "/%5C%5Cevil",
@@ -1178,6 +1174,19 @@ def test_login_next_only_returns_inside_the_app(target):
         follow_redirects=False,
     )
     assert res.headers["location"] == "/"
+
+
+@pytest.mark.parametrize(
+    "query", ["edit=1", "view=//evil.example", "view=a&next=b", "next=/upload"]
+)
+def test_login_next_drops_a_query_it_does_not_know(query):
+    client = TestClient(_app(api_key="user-key-123456789"))
+    res = client.post(
+        "/api/login",
+        data={"key": "user-key-123456789", "next": f"/settings?{query}"},
+        follow_redirects=False,
+    )
+    assert res.headers["location"] == "/settings"
 
 
 @pytest.mark.parametrize(

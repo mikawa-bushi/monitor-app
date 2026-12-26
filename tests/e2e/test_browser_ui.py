@@ -1838,6 +1838,136 @@ def test_wall_counts_the_alerts_that_do_not_fit(board, tab, width, height, least
     assert _wall_alerts(tab) == (rows, rest)
 
 
+def _rules(view: str, *messages: str, level: str = "critical") -> list[dict]:
+    """当てはまっているアラートのルール。文ごとに 1 件。"""
+    rule = {"view": view, "column": "column_1", "op": ">", "level": level}
+    return [{**rule, "value": i, "message": text} for i, text in enumerate(messages)]
+
+
+def test_every_alert_takes_its_turn_when_the_wall_is_full(board, tab):
+    """入りきらない重大の文も、番のたびに 1 件ずつ送るので、いつかは読める。"""
+    texts = [
+        f"{name}号機が止まりました。すぐに担当へ連絡してください" for name in "ABCDEF"
+    ]
+    kiosk = {"views": ["stock"], "rotate_seconds": 1}
+    _save(board, alerts=_rules("stock", *texts), kiosk=kiosk)
+    collect = """(() => {
+        const texts = (name) => [...document.querySelectorAll("#alert-banner " + name)]
+            .map((el) => el.innerText.split(" ")[0]);
+        window.__read = new Set(); window.__first = [];
+        setInterval(() => {
+            texts(".alert-text").forEach((text) => window.__read.add(text));
+            const first = texts(".alert-text")[0];
+            if (first !== window.__first.at(-1)) window.__first.push(first);
+        }, 50);
+        return 1; })()"""
+    _screen(tab, 800, 480)
+    tab.goto(_url(board, "/kiosk"))
+    tab.wait_for('document.querySelector("#alert-banner .alert-more") !== null')
+    tab.eval(collect)
+    tab.wait_for(f"window.__read.size === {len(texts)}", timeout=20)
+    rows, rest = _wall_alerts(tab)
+    assert rows < len(texts) and rest == f"ほか 重大 {len(texts) - rows} 件"
+
+    # 全部が入る画面では、行は動かない
+    _save(board, alerts=_rules("stock", *texts[:2]))
+    _screen(tab, 1920, 1080)
+    tab.goto(_url(board, "/kiosk"))
+    tab.wait_for('document.querySelectorAll("#alert-banner .alert-item").length === 2')
+    tab.eval(collect)
+    tab.wait_for('document.getElementById("kiosk-progress-fill") !== null')
+    time.sleep(3)  # 3 回分の番
+    assert tab.eval("window.__first") == [texts[0]]
+
+
+@pytest.mark.parametrize(
+    ("width", "height", "shown"), [(800, 480, 5), (1024, 600, 12), (1920, 1080, 14)]
+)
+def test_many_number_cards_give_way_to_the_alerts(board, tab, width, height, shown):
+    """カードが 14 枚あっても、重大の 1 行目と、残りの件数と、表の 1 行は見える。
+
+    カードは足りない段の分だけ、下から隠す。
+    """
+    card = {
+        "title": "安全在庫割れの品目",
+        "query": "SELECT 3",
+        "unit": "品目",
+        "target": 5,
+    }
+    _save(
+        board,
+        alerts=_rules("stock", "停止 A", "停止 B"),
+        kpis={f"k{i}": card for i in range(11)},
+        kiosk={"views": ["stock"]},
+    )
+    _screen(tab, width, height)
+    tab.goto(_url(board, "/kiosk"))
+    tab.wait_for(
+        'document.querySelectorAll(".kpi-value").length === 14'
+        ' && document.querySelector("#alert-banner .alert-item") !== null'
+    )
+    tab.eval("""(async () => {
+        for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame);
+        return 1; })()""")
+    rows, rest = _wall_alerts(tab)
+    assert (rows, rest) in [(2, ""), (1, "ほか 重大 1 件")]
+    assert _wall_table(tab, 12, 12)[0] >= 1
+    whole, cut, note = tab.eval("""(() => {
+        const bottom = document.getElementById("kpi-grid").getBoundingClientRect().bottom + 1;
+        const boxes = [...document.querySelectorAll(".kpi-card")]
+            .map((card) => card.getBoundingClientRect());
+        return [boxes.filter((box) => box.bottom <= bottom && box.height > 40).length,
+                boxes.filter((box) => box.top < bottom - 2 && box.bottom > bottom).length,
+                document.querySelector(".kiosk-side").innerText]; })()""")
+    assert (whole, cut) == (shown, 0)
+    assert ("数字のカード ほか" in note) == (shown < 14)
+    if shown < 14:
+        assert f"数字のカード ほか {14 - shown} 枚" in note
+        # 場所が戻れば、カードも戻る
+        _screen(tab, 1920, 1080)
+        tab.wait_for(
+            '!document.querySelector(".kiosk-side").innerText.includes("数字のカード")'
+        )
+        assert tab.eval("""[...document.querySelectorAll(".kpi-card")]
+            .every((card) => card.offsetHeight > 40)""")
+
+
+def test_a_summed_up_line_on_the_wall_cannot_be_opened(board, tab):
+    """画面をふいたときに開くと、表の場所が無くなったままになる。"""
+    _save(
+        board,
+        alerts=_rules("stock", *"ABCDEFGH"),
+        alert_display={"critical": "summary"},
+        kiosk={"views": ["stock"]},
+    )
+    tab.goto(_url(board, "/kiosk"))
+    tab.wait_for('document.querySelector("#alert-banner .alert-item") !== null')
+    assert "ほか 7 件" in tab.eval('document.getElementById("alert-banner").innerText')
+    assert tab.eval('document.querySelectorAll("#alert-banner details").length') == 0
+
+
+def test_wall_shows_the_alerts_of_a_screen_it_cannot_read_first(board, tab):
+    """新しいアラートも届かないときは、最後に届いたものを並べ直す。"""
+    hourly = {**_rules("hourly", "出荷の遅れ", level="warning")[0], "column": "a"}
+    _save(
+        board,
+        alerts=[hourly, *_rules("stock", "在庫の不足", level="warning")],
+        kiosk={"views": ["hourly", "stock"], "rotate_seconds": 60},
+    )
+    first = 'document.querySelector("#alert-banner .alert-text").innerText'
+    tab.send("Network.enable")
+    tab.goto(_url(board, "/kiosk"))
+    tab.wait_for('document.querySelectorAll("#alert-banner .alert-item").length === 2')
+    assert "出荷の遅れ" in tab.eval(first)
+    urls = ["*/api/views/stock*", "*/api/alerts*"]
+    tab.send("Network.setBlockedURLs", {"urls": urls})
+    _press_pill(tab, "在庫一覧")
+    tab.wait_for(
+        'document.querySelector(".kiosk-main").innerText.includes("取得できません")'
+    )
+    tab.wait_for(f'{first}.includes("在庫の不足")', timeout=5)
+
+
 def test_wall_names_the_screen_that_cannot_be_read(charts, tab):
     """取得できないビューの番に、前のビューの表やグラフを残さない。"""
     main = 'document.querySelector(".kiosk-main").innerText.trim()'
@@ -1866,6 +1996,24 @@ def test_wall_says_when_only_the_numbers_are_old(board, tab):
     assert "ok" in tab.eval('document.getElementById("status-light").className')
     tab.send("Network.setBlockedURLs", {"urls": []})
     tab.wait_for(f"!{note}.includes({json.dumps(text)})", timeout=20)
+
+
+def test_wall_says_that_everything_is_old_when_the_server_is_gone(board, tab):
+    """次の番に移っても、数字のカードだけが古いとは言わない。アラートも古い。"""
+    _save(board, kiosk={"views": ["hourly", "stock"], "rotate_seconds": 2})
+    note = 'document.querySelector(".kiosk-side").innerText'
+    main = 'document.querySelector(".kiosk-main").innerText'
+    tab.send("Network.enable")
+    tab.goto(_url(board, "/kiosk"))
+    tab.wait_for('document.querySelectorAll(".kpi-value").length === 3')
+    tab.send("Network.setBlockedURLs", {"urls": ["*/api/*"]})
+    for _ in range(2):  # 2 つの番
+        tab.wait_for(f'{main}.includes("データを取得できません")', timeout=10)
+        tab.wait_for(f'{note}.includes("データを更新できません")', timeout=5)
+        assert "数字のカード" not in tab.eval(note)
+        time.sleep(2)
+    tab.send("Network.setBlockedURLs", {"urls": []})
+    tab.wait_for(f'!{note}.includes("更新できません")', timeout=20)
 
 
 @pytest.mark.parametrize(("width", "height"), [(390, 844), (360, 640), (320, 480)])
@@ -3177,7 +3325,11 @@ def test_intervals_are_entered_in_seconds(server, tab):
         assert "切り替えの間隔が空です" in tab.eval(issues)
         assert _settings(server)["settings"]["refresh_interval_ms"] == 1500
         _type(tab, kiosk_seconds, "5")
+        hint = 'document.querySelector("[data-panel=general]").innerText'
+        _type(tab, seconds, "2000")  # 前の版ではミリ秒だった
+        tab.wait_for(f'{hint}.includes("約 33 分ごとに確かめます")')
         _type(tab, seconds, "2.01")  # 2.01 * 1000 は 2009.99… になる
+        tab.wait_for(f'{hint}.includes("この間隔で確かめます")')
         _press_save(tab)
         saved = _settings(server)["settings"]
         assert saved["refresh_interval_ms"] == 2010
@@ -3690,13 +3842,19 @@ def test_upload_page_imports_a_csv_file(server, tab, tmp_path):
     result = _upload(tab, csv_file, head + row + "abc,名無し,n@example.com\n")
     assert "0 行足しました" in result
     assert "id が同じ行がもうあるため、足さなかった行: 1" in result
-    assert "入れなかった行: 1" in result and "new_users.csv 3行目: " in result
+    assert "入れなかった行: 1" in result
+    assert "new_users.csv 3行目: 'abc' は整数として読めません" in result
     assert "主キー" not in result
 
     # id の番号は自動で付くので、無くても知らせない。ほかの列が無ければ知らせる
     result = _upload(tab, csv_file, "name\n番号なし\n")
     assert "1 行足しました" in result
     assert "CSV に無かった列: email\n" in result
+
+    # 見出しだけの CSV を足しても、うまくいったとは言わない
+    result = _upload(tab, csv_file, head)
+    assert "1 行も足していません" in result
+    assert "CSV に、入れられる行がありませんでした" in result
 
     # 入れられる行が無ければ、いまの行は消えない。入れ替えたとは言わない
     result = _upload(tab, csv_file, head, mode="replace")

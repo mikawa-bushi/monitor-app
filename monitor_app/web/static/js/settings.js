@@ -512,16 +512,21 @@
         g.refresh_interval_ms = value === null ? null : Math.round(value * 1000);
       },
     };
+    // 前はミリ秒だったので、2000 と入れる人がいる(33 分になり、その間アラートに気づけない)
+    const pace = () =>
+      "データとアラートを、" +
+      (interval.seconds >= 60 ? "約 " + Math.round(interval.seconds / 60) + " 分ごとに" : "この間隔で") +
+      "確かめます";
+    const intervalField = field("更新の間隔(秒)", numberInput(interval, "seconds", { min: 0.25 }), pace());
+    intervalField.addEventListener("input", function () {
+      intervalField.querySelector(".form-hint").textContent = pace();
+    });
     panel.appendChild(
       h("div", { className: "card settings-card" }, [
         field("アプリの名前", textInput(g, "app_title"), "ブラウザのタブに表示します"),
         field("画面上部の見出し", textInput(g, "header_text")),
         field("画面下部の文言", textInput(g, "footer_text")),
-        field(
-          "更新の間隔(秒)",
-          numberInput(interval, "seconds", { min: 0.25 }),
-          "データとアラートを、この間隔で確かめます"
-        ),
+        intervalField,
         field(
           "画面を更新するとき",
           selectInput(g, "refresh_mode", [

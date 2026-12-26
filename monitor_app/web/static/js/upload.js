@@ -25,6 +25,7 @@
   const resultEl = document.getElementById("upload-result");
   const submitBtn = form.querySelector('[type="submit"]');
   const BY_ROW = / \d+行目: /; // 行ごとの警告(「items.csv 3行目: …」)
+  const KINDS = { int: "整数", float: "数", bool: "true か false", date: "日付", datetime: "日時" };
 
   function el(tag, className, text) {
     const node = document.createElement(tag);
@@ -91,7 +92,10 @@
     if (renamed.length) {
       lines.push("読み替えた列の名前: " + renamed.map((k) => k + " → " + result.renamed[k]).join("、"));
     }
-    return lines.concat(result.warnings.filter((w) => BY_ROW.test(w)));
+    const rows = result.warnings.filter((w) => BY_ROW.test(w));
+    return lines.concat(
+      rows.map((w) => w.replace(/ を (\w+) に変換できません/, (_, kind) => " は" + KINDS[kind] + "として読めません"))
+    );
   }
 
   // 上の行に言い直したことも、サーバーのログと同じ文のまま残す
@@ -157,15 +161,16 @@
         show("error", "まだ入れ替えていません(いまの行はそのままです)", lines, record(body));
         return;
       }
-      if (body.mode === "replace" && !body.inserted) {
+      const replacing = body.mode === "replace";
+      if (!body.inserted && (replacing || !body.duplicates)) {
         lines.push("CSV に、入れられる行がありませんでした");
-        show("error", "入れ替えていません(いまの行はそのままです)", lines, record(body));
+        show("error", replacing ? "入れ替えていません(いまの行はそのままです)" : "1 行も足していません", lines, record(body));
         return;
       }
       resetForce();
       const to = "「" + body.table + "」";
       const rows = body.inserted + " 行";
-      const done = body.mode === "replace" ? to + "を、CSV の " + rows + "に入れ替えました" : to + "に " + rows + "足しました";
+      const done = replacing ? to + "を、CSV の " + rows + "に入れ替えました" : to + "に " + rows + "足しました";
       show("ok", done + "(" + body.file + ")", lines, record(body));
       form.reset();
       tableEl.value = name;

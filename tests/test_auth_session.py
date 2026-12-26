@@ -18,6 +18,7 @@ def _client(**settings_kw) -> TestClient:
         views={
             "users_view": ViewDef(query="SELECT * FROM users", title="U"),
             "温度 (℃)": ViewDef(query="SELECT * FROM users"),
+            "a~b": ViewDef(query="SELECT * FROM users"),
         },
     )
     settings = AppSettings(database_url="sqlite:///:memory:", **settings_kw)
@@ -60,17 +61,29 @@ def test_html_page_redirects_to_login_when_unauthed():
 
 @pytest.mark.parametrize("root", ["", "/monitor", "/監視"])
 @pytest.mark.parametrize(
-    "page", ["/", "/kiosk", "/table/users_view", "/table/温度 (℃)", "/docs"]
+    "page",
+    [
+        "/",
+        "/?edit=1",
+        "/kiosk",
+        "/table/users_view",
+        "/table/温度 (℃)",
+        "/table/a~b",
+        "/settings?view=users_view",
+        "/docs",
+    ],
 )
 def test_login_comes_back_to_the_page_that_was_opened(root, page):
     client = _client(api_key="secret", protect_reads=True, root_path=root)
     login = client.get(root + page)
-    assert login.url.path == root + "/login"
+    assert login.url.path == root + "/login" and "12 時間で切れます" in login.text
     [target] = re.findall(r'name="next" value="([^"]*)"', login.text)
     wrong = client.post(root + "/api/login", data={"key": "nope", "next": target})
     assert wrong.url.path == root + "/login" and f'value="{target}"' in wrong.text
     done = client.post(root + "/api/login", data={"key": "secret", "next": target})
-    assert (done.status_code, done.url.path) == (200, root + page)
+    path, _, query = page.partition("?")
+    assert (done.url.path, done.url.query.decode()) == (root + path, query)
+    assert done.status_code == 200
 
 
 def test_no_api_key_means_no_auth():

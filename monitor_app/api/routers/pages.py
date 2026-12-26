@@ -15,6 +15,7 @@ from ...settings.layout import dashboard_layout, full_layout
 from ...settings.overrides import config_revision
 from ...web import static_asset_path
 from ..deps import (
+    SESSION_MAX_AGE,
     RedirectToLogin,
     admin_access_problem,
     get_config,
@@ -295,6 +296,7 @@ def login_page(
             # 管理の画面から来たときは、管理者の鍵でログインすることを示す
             "admin_login": target.startswith(_ADMIN_PAGES) and bool(settings.admin_key),
             "has_admin_key": bool(settings.admin_key),
+            "hours": SESSION_MAX_AGE // 3600,
         },
     )
 
