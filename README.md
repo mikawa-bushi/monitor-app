@@ -738,7 +738,7 @@ setting) or set them as environment variables, which win over `.env`.
 | `MONITOR_SQLITE_JOURNAL_MODE` | `wal` | SQLite journal mode: `wal` (readers and writers don't wait for each other), `delete`, `truncate`, `persist`, `memory` or `off`. Databases on network shares use `delete` automatically. |
 | `MONITOR_SQLITE_SYNCHRONOUS` | `normal` | `off`, `normal`, `full` or `extra`. `normal` applies only in WAL mode: a power cut can lose the last commits but never corrupts the file. Otherwise SQLite's `full` is used. |
 | `MONITOR_SQLITE_BUSY_TIMEOUT_MS` | `5000` | How long SQLite waits for a lock, in milliseconds. |
-| `MONITOR_DB_WAIT_TIMEOUT` | `15` | Seconds to wait at startup until PostgreSQL/MySQL accepts connections (`0` = don't wait). Wrong passwords fail at once. Establishing a connection gives up after 10 s unless the URL sets its own timeout (this does not cover a MySQL port that accepts the connection and then sends nothing). |
+| `MONITOR_DB_WAIT_TIMEOUT` | `15` | Seconds to wait at startup until PostgreSQL/MySQL accepts connections (`0` = don't wait). Wrong passwords fail at once. Establishing a connection gives up after 10 s unless the URL sets its own timeout (after 60 s when a MySQL port accepts the connection and then sends nothing). |
 | **Server and web** | | |
 | `MONITOR_HOST` | `127.0.0.1` | Address to listen on. `127.0.0.1` = this PC only; `0.0.0.0` = other PCs too (then set `MONITOR_API_KEY`). |
 | `MONITOR_PORT` | `9990` | Port to listen on (0–65535). |
@@ -1022,8 +1022,29 @@ MONITOR_DATABASE_URL=postgresql+psycopg://monitor:change-me@db-server:5432/monit
   `postgresql+pg8000://...` when psycopg is not installed).
 - At startup Monitor App waits up to `MONITOR_DB_WAIT_TIMEOUT` (15 s) for the database
   server, so it can start together with it (at boot, for example). Establishing a
-  connection gives up after 10 s, also for a host that does not answer. Neither limit
-  covers a MySQL port that accepts the connection and then sends nothing.
+  connection gives up after 10 s, also for a host that does not answer. A MySQL port that
+  accepts the connection and then sends nothing is given up after 60 s.
+- When the connection dies silently while Monitor App runs (the database server loses
+  power, for example), the screens come back by themselves: a query without an answer for
+  30 s is run again over a new connection. The dead connection itself is given up within a
+  minute on Linux (other systems may take longer), and the database server is asked to
+  drop its side within about 10 minutes. A query that only takes long, because of a lock
+  for example, is not cut. At most three queries are run again at the same time, and they
+  do not take the places of the other screens. Only a write that was sending data at that
+  moment, a large import for example, may stand still for about 15 minutes. With psycopg,
+  values in the URL (`?keepalives_idle=60` and so on) decide when a dead connection is
+  given up.
+- Monitor App uses up to 18 database connections at the same time and keeps up to 5 of
+  them open. If its database account has a limit (`MAX_USER_CONNECTIONS` in MySQL,
+  `CONNECTION LIMIT` in PostgreSQL; there is none by default), allow at least 18, better
+  30: the server may count connections that died for about 10 more minutes. With a limit of
+  about 10, a table that stays locked also stops the other screens and the writes until the
+  lock ends.
+- With PgBouncer or another proxy in between, only the proxy can notice that its own
+  connection to the database died. Until it does, a view may stay unreadable, and its
+  alerts cannot be checked (the pages say so). PgBouncer needs about two hours by default,
+  and about two minutes with `tcp_keepidle = 60`, `tcp_keepintvl = 10` and
+  `tcp_keepcnt = 6` in `pgbouncer.ini`.
 - Tables are created at the first start. `monitor-app check` compares `config.py` with
   the existing tables and `monitor-app migrate` adds new columns.
 - **Tables created by 2.4** store whole-number columns other than keys as `BIGINT` (Unix
@@ -1076,7 +1097,7 @@ It answers `200` when the database responds to `SELECT 1` and `503` (with
 | `GET/PUT/DELETE /api/tables/{table}/{id}` | One row |
 | `POST /api/ingest/{table}` | Bulk insert (one object or a list). `?on_conflict=error` (default: duplicate key → `409`, nothing saved), `ignore` (skip existing keys; safe to resend), `update` (overwrite) |
 | `GET /api/views/{view}` | View data (`?limit=`, `?offset=`; `?offset=` works only together with `?limit=`); sends an `ETag`, answers `304` when unchanged |
-| `GET /api/views/batch?names=a,b` | Several views in one request. With `&head=b`, `b` returns only its first 10 rows (alerts are not evaluated for it). A view whose query fails or does not end within 50 seconds is named in `failed`; the others are still returned |
+| `GET /api/views/batch?names=a,b` | Several views in one request. With `&head=b`, `b` returns only its first 10 rows (alerts are not evaluated for it). A view whose query fails or does not end within 50 seconds is named in `failed`; the others are still returned. A view that could not be read last time gets only half a second |
 | `GET /api/views/{view}/stream` | Live updates (Server-Sent Events). Sends `message` when the data or the alerts change (the same JSON as `GET /api/views/{view}`), `failed` when the data cannot be read (`message` follows once it can), and `reload` when the settings change (the stream then ends) |
 | `GET /api/views/{view}/export` | `?format=csv` (default) or `xlsx`. `xlsx` without the `xlsx` extra, and any other value, return CSV. `?bom=1` adds a UTF-8 BOM so Excel shows Japanese text correctly. Text that starts with `=` `+` `-` `@` is exported so that spreadsheets do not run it as a formula; `?raw=1` exports the values exactly as stored |
 | `GET /api/kpis`, `/api/alerts`, `/api/schema` | KPI values, active alerts, table definitions |

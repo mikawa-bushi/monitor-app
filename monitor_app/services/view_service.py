@@ -346,9 +346,6 @@ class ViewService:
         読めなかったビューは、最後には待たない。
         """
         deadline = time.monotonic() + seconds
-        failing = {
-            name for name, head in heads.items() if (name, head) in self._failing
-        }
         flights: dict[str, Flight] = {}
         patience = PATIENCE
         for name, head in heads.items():
@@ -357,14 +354,17 @@ class ViewService:
             except ViewNotFoundError:
                 continue
             flight = flights[name] = self.cache.begin(key, compute, **options)
-            if not flight.done.wait(IMPATIENCE if name in failing else patience):
+            failing = (name, head) in self._failing
+            if not flight.done.wait(IMPATIENCE if failing else patience):
                 patience = IMPATIENCE
             elif isinstance(flight.error, DatabaseUnavailableError):
                 flight.outcome()  # 残りのビューも同じだけ待って失敗するので、ここで送出する
 
         results: dict[str, ViewSnapshot | QueryExecutionError] = {}
         for name, flight in flights.items():
-            left = 0 if name in failing else max(deadline - time.monotonic(), 0)
+            # ここまでの間に前の実行が終わって読めていれば、待つ(遅いだけのビューが元に戻る)
+            failing = (name, heads[name]) in self._failing
+            left = 0 if failing else max(deadline - time.monotonic(), 0)
             try:
                 if not flight.done.wait(left):
                     raise no_answer(name, seconds)

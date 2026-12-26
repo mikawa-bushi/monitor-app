@@ -551,7 +551,7 @@ PC ごとに変わる設定(DB の接続先・ポート・パスワード)は `c
 | `MONITOR_SQLITE_JOURNAL_MODE` | `wal` | SQLite のジャーナルモード。`wal`(読み書きが互いを待たない)/ `delete` / `truncate` / `persist` / `memory` / `off`。ネットワーク共有上の DB は自動で `delete` |
 | `MONITOR_SQLITE_SYNCHRONOUS` | `normal` | `off` / `normal` / `full` / `extra`。`normal` は WAL のときだけ使う(停電で直近のコミットが失われ得るが DB は壊れない)。WAL 以外は SQLite 既定の `full` |
 | `MONITOR_SQLITE_BUSY_TIMEOUT_MS` | `5000` | SQLite のロック待ちの上限(ミリ秒) |
-| `MONITOR_DB_WAIT_TIMEOUT` | `15` | PostgreSQL / MySQL に接続できるまで起動時に待つ最大秒数(`0` で待たない)。パスワード違いなどはすぐに失敗する。1 回の接続の確立は、URL で指定しない限り 10 秒で諦める(接続を受け付けたあと何も返さない MySQL のポートには効かない) |
+| `MONITOR_DB_WAIT_TIMEOUT` | `15` | PostgreSQL / MySQL に接続できるまで起動時に待つ最大秒数(`0` で待たない)。パスワード違いなどはすぐに失敗する。1 回の接続の確立は、URL で指定しない限り 10 秒で諦める(接続を受け付けたあと何も返さない MySQL のポートは、60 秒で諦める) |
 | **サーバー・Web 配信** | | |
 | `MONITOR_HOST` | `127.0.0.1` | 待ち受けるアドレス。`127.0.0.1` はこの PC からだけ、`0.0.0.0` はほかの PC からも(その場合は `MONITOR_API_KEY` を設定) |
 | `MONITOR_PORT` | `9990` | 待ち受けるポート(0〜65535) |
@@ -713,7 +713,10 @@ MONITOR_DATABASE_URL=postgresql+psycopg://monitor:change-me@db-server:5432/monit
 ```
 
 - パスワードの記号は URL エンコードして書きます: `@` → `%40`、`:` → `%3A`、`/` → `%2F`。エンコードしていない `@` があると、どのコマンドも短いメッセージで止まります(パスワードは表示しません)。`postgres://...` の URL(一部のクラウドサービスが示す形式)は、`postgresql+psycopg://...`(psycopg が無ければ `postgresql+pg8000://...`)に書き換えるよう案内して止まります。
-- 起動時に最大 `MONITOR_DB_WAIT_TIMEOUT`(15 秒)まで DB サーバーを待つため、PC の起動時などに DB サーバーと同時に起動しても動きます。応答しないホストでも、1 回の接続の確立は 10 秒で諦めます(接続を受け付けたあと何も返さない MySQL のポートには、この 10 秒も 15 秒も効きません)。
+- 起動時に最大 `MONITOR_DB_WAIT_TIMEOUT`(15 秒)まで DB サーバーを待つため、PC の起動時などに DB サーバーと同時に起動しても動きます。応答しないホストでも、1 回の接続の確立は 10 秒で諦めます(接続を受け付けたあと何も返さない MySQL のポートは、60 秒で諦めます)。
+- 動いている間に DB サーバーの電源が落ちるなど、通信が黙って切れても、画面はひとりでに元に戻ります。30 秒たっても答えの来ない SQL を、新しい接続でやり直すためです。切れた接続は、Linux では 1 分以内にあきらめ(ほかの OS では、もっとかかることがあります)、DB の側に残る分も、10 分ほどで片付けるよう DB に頼みます。ロックなどで長くかかるだけの SQL は切りません。やり直しは、ほかの画面の SQL とは別に、同時に 3 本までです。大きな取り込みなど、書き込みの途中で切れたときだけは、その書き込みが 15 分ほど止まることがあります。psycopg では、URL に `?keepalives_idle=60` などを書くと、切れた接続をあきらめるまでの時間は、その値で決まります。
+- DB への接続は、同時に 18 本まで使い、使わないときも 5 本までを開いたままにします。DB のアカウントに接続の数の上限(MySQL の `MAX_USER_CONNECTIONS`、PostgreSQL の `CONNECTION LIMIT`。既定では上限なし)があるなら、18 本以上、できれば 30 本にしてください(切れた接続も、DB の側では 10 分ほど数えられることがあります)。10 本ほどだと、表が長くロックされたとき、ほかの画面と書き込みも、ロックが終わるまで止まります。
+- 間に PgBouncer などの中継を置いているときは、中継と DB の間の通信が切れたことに、中継しか気づけません。気づくまで、読めないビューが残り、そのビューのアラートも確かめられないことがあります(画面には、そのことが出ます)。PgBouncer が気づくまでの時間は、既定では 2 時間ほどです。`pgbouncer.ini` に `tcp_keepidle = 60`、`tcp_keepintvl = 10`、`tcp_keepcnt = 6` と書くと、2 分ほどになります。
 - 表は初回の起動で作ります。`monitor-app check` が `config.py` と既存の表を比べ、`monitor-app migrate` が新しい列を追加します。
 - **2.4 で作る表** は、主キー・外部キー以外の整数の列を `BIGINT` にし(Unix 時刻のミリ秒も入る)、MySQL では日時の 1 秒未満も保ちます(`DATETIME(6)`)。以前に作った表で列に入らない値の行は、ファイル・行・列を示す警告を出して読み飛ばします。
 - **2.3.x 以前に作った MySQL の表** は、小数の列が単精度です(`1234567.89` が `1234570` になる)。小数の列ごとに `ALTER TABLE <表> MODIFY <列> DOUBLE;` を実行します。起動時の警告と `migrate` が正確な文を表示します(日時の列には `check` が `DATETIME(6)` の文を表示します)。PostgreSQL と SQLite は対応不要です。
@@ -750,7 +753,7 @@ DB が `SELECT 1` に応答すれば `200`、応答しなければ `503`(`"statu
 | `GET/PUT/DELETE /api/tables/{table}/{id}` | 1 行 |
 | `POST /api/ingest/{table}` | 一括登録(オブジェクト 1 つか配列)。`?on_conflict=error`(既定。主キーの重複は `409` で何も保存しない)/ `ignore`(既にあるキーは読み飛ばす。再送しても安全)/ `update`(上書き) |
 | `GET /api/views/{view}` | ビューのデータ(`?limit=`、`?offset=`。`?offset=` は `?limit=` と一緒のときだけ効く)。`ETag` を返し、変わっていなければ `304` |
-| `GET /api/views/batch?names=a,b` | 複数のビューを 1 回で取得。`&head=b` を付けると、`b` は先頭の 10 行だけを返す(アラートは評価しない)。クエリが失敗したビューと、50 秒たっても終わらないビューは `failed` に名前を並べ、ほかのビューは返す |
+| `GET /api/views/batch?names=a,b` | 複数のビューを 1 回で取得。`&head=b` を付けると、`b` は先頭の 10 行だけを返す(アラートは評価しない)。クエリが失敗したビューと、50 秒たっても終わらないビューは `failed` に名前を並べ、ほかのビューは返す。前回も読めなかったビューは、0.5 秒だけ待つ |
 | `GET /api/views/{view}/stream` | リアルタイム更新(Server-Sent Events)。データかアラートが変わったら `message`(中身は `GET /api/views/{view}` と同じ JSON)、データを取得できなければ `failed`(取れるようになれば `message` が届く)、設定が変わったら `reload` を送る(配信はそこで終わる) |
 | `GET /api/views/{view}/export` | `?format=csv`(既定)か `xlsx`。`xlsx` の extra が無いときの `xlsx` と、ほかの値では CSV を返す。`?bom=1` で UTF-8 の BOM を付ける(Excel で日本語が化けない)。`=` `+` `-` `@` で始まる文字列は、表計算ソフトが数式として実行しない形で書き出す。`?raw=1` なら保存した値そのまま |
 | `GET /api/kpis`、`/api/alerts`、`/api/schema` | KPI の値・発生中のアラート・表定義 |

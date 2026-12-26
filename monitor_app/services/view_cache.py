@@ -13,9 +13,10 @@ SSE・ダッシュボード・アラート評価・KPI が同じビューを高�
   ように時刻・乱数に依存する SQL(``time_relative=True``)は従来どおり TTL で判定する。
 
 同時アクセス(PERF-01): 同じキーの計算中に来た呼び出しは、先行する計算(リーダー)の
-完了を待ってその値か例外を受け取る(single-flight)。待ちは最大 ``wait_timeout`` 秒で、
-超えたら最初に待ちを打ち切った呼び出しが新しいリーダーとして計算し直し、ほかの
-呼び出しはその計算に相乗りする(遅い計算のたびに全員が一斉に計算し始めない)。
+完了を待ってその値か例外を受け取る(single-flight)。待ちは最大 ``wait_timeout`` 秒
+(順番を待っている間は数えない)で、超えたら最初に待ちを打ち切った呼び出しが新しい
+リーダーとして計算し直し、ほかの呼び出しはその計算に相乗りする(遅い計算のたびに
+全員が一斉に計算し始めない)。
 :meth:`ViewCache.clear` は世代を進め、それ以降に来た呼び出しは clear 前に始まった
 計算に相乗りせず、その結果は保存されない。ただし、順番(``turn``)を待っているリーダーは
 まだデータを読んでいないので、clear の後でも、キャッシュが無効でも、相乗りする。
@@ -29,6 +30,7 @@ SSE・ダッシュボード・アラート評価・KPI が同じビューを高�
 
 from __future__ import annotations
 
+import functools
 import itertools
 import math
 import threading
@@ -117,13 +119,15 @@ class ComputationPending(Exception):
 
     非同期の呼び出し側(SSE)が、スレッドを使わずに計算の終わりを待つために使う。
     ``done`` は計算が終わると立つイベント。終わったら ``result()`` で、相乗りして
-    待ったときと同じ値(または例外)を受け取れる(:meth:`Flight.outcome`)。
+    待ったときと同じ値(または例外)を受け取れる(:meth:`Flight.outcome`)。``left()`` は、
+    あと何秒待つか。0 以下になったら、待つのをやめて取得し直す。
     """
 
-    def __init__(self, flight: Flight) -> None:
+    def __init__(self, flight: Flight, left: Callable[[], float]) -> None:
         super().__init__("同じキーをほかの呼び出しが計算中です")
         self.done = flight.done
         self.result = flight.outcome
+        self.left = left
 
 
 class ViewCache:
@@ -214,7 +218,8 @@ class ViewCache:
         if leader:
             return self._lead(key, flight, compute, time_relative, cacheable, turn)
         if not wait and not flight.done.is_set():
-            raise ComputationPending(flight)
+            left = functools.partial(self._left, flight, self._clock())
+            raise ComputationPending(flight, left)
         return self._follow(key, flight, compute, time_relative, cacheable, turn)
 
     def begin(
@@ -321,6 +326,15 @@ class ViewCache:
                 # 登録の解除と完了を、待っている呼び出しが同時に見られるようロック下で。
                 flight.done.set()
 
+    def _left(self, flight: Flight, joined: float) -> float:
+        """``joined`` に相乗りした計算を、あと何秒待つか。
+
+        順番を待っている間は数えない(自分で計算しても、列に並び直すだけで遅くなる)。
+        """
+        if flight.started is None:
+            return self.wait_timeout
+        return max(joined, flight.started) + self.wait_timeout - self._clock()
+
     def _follow(
         self,
         key: Any,
@@ -330,12 +344,15 @@ class ViewCache:
         cacheable: Callable[[Any], bool] | None,
         turn: _Turn | None,
     ) -> Any:
-        while not flight.done.wait(self.wait_timeout):
+        joined = self._clock()
+        while not flight.done.wait(self._left(flight, joined)):
             # リーダーが極端に遅い(wait_timeout を超えた)。全員が一斉に計算し直さない
             # よう、引き継ぎは 1 件だけにして、ほかの呼び出しはそれに相乗りする。
             with self._lock:
                 if flight.done.is_set():
                     break  # ちょうど終わった
+                if self._left(flight, joined) > 0:
+                    continue  # 待つ間に、順番が来て始まった
                 newer = self._store.get(key)
                 if newer is not None and newer.seq > flight.seq:
                     # 待っていた計算より後に始まった計算(引き継ぎ)の結果がもうある。
@@ -344,7 +361,7 @@ class ViewCache:
                 current = self._flights.get(key)
                 if current is not None and current is not flight:
                     # ほかの呼び出しが引き継いだ(か、より新しい計算がある)。それを待つ。
-                    flight = current
+                    flight, joined = current, self._clock()
                     self.stats["waits"] += 1
                     continue
                 # 最初に待ちを打ち切った呼び出しが新しいリーダーになる。遅いリーダーの

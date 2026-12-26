@@ -498,6 +498,35 @@ def test_streams_go_on_while_another_server_in_the_loop_is_stopping(loop):
         _read_messages(_open_stream(port), 1)
 
 
+def test_a_stream_sharing_a_slow_query_ends_when_the_server_stops(loop):
+    """ほかの画面が始めた SQL を待つ配信は、その SQL が終わるのを待たずに終わる。"""
+    app = _view_app()
+    service = app.state.view_service
+    compute, started, release = (
+        service._compute_snapshot,
+        threading.Event(),
+        threading.Event(),
+    )
+
+    def slow(*args):
+        started.set()
+        release.wait(20)
+        return compute(*args)
+
+    service._compute_snapshot = slow
+    with ThreadPoolExecutor(2) as pool, _embedded_server(app, loop) as (server, port):
+        try:
+            first = pool.submit(lambda: _open_stream(port).read())
+            assert started.wait(10)
+            second = pool.submit(lambda: _open_stream(port).read())
+            assert _wait_until(lambda: service.cache.stats["waits"], 10)
+            server.should_exit = True
+            second.result(5)
+        finally:
+            release.set()
+        first.result()
+
+
 def test_a_stream_waiting_for_its_turn_starts_no_query_once_the_server_stops(
     monkeypatch, loop
 ):

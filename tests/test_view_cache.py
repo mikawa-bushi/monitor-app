@@ -13,7 +13,7 @@ from contextlib import contextmanager, nullcontext
 
 import pytest
 
-from monitor_app.services.view_cache import ViewCache
+from monitor_app.services.view_cache import ComputationPending, ViewCache
 
 
 class _Token:
@@ -248,6 +248,47 @@ def test_follower_computes_itself_after_the_wait_timeout():
         leader.join(5)
     # 後から始まった(新しい)follower の結果を、遅れて終わった leader が上書きしない。
     assert cache.get_or_compute("k", lambda: "x") == "follower"
+
+
+def test_the_wait_for_a_turn_does_not_count_as_a_slow_compute():
+    """順番を待っていた計算は、始まってから ``wait_timeout`` 秒待つ。並び直さない。"""
+    cache, clock = _cache(1000, wait_timeout=0.05)
+    turn_came, release = threading.Event(), threading.Event()
+    computes: list[None] = []
+
+    @contextmanager
+    def turn():
+        turn_came.wait(5)
+        yield
+
+    def compute():
+        computes.append(None)
+        release.wait(5)
+
+    def call():
+        cache.get_or_compute("k", compute, turn=turn)
+
+    leader, follower = threading.Thread(target=call), threading.Thread(target=call)
+    leader.start()
+    _wait_for(lambda: cache.stats["computes"] == 1)
+    follower.start()
+    _wait_for(lambda: cache.stats["waits"] == 1)
+    with pytest.raises(ComputationPending) as pending:
+        cache.get_or_compute("k", compute, turn=turn, wait=False)
+    clock.advance(20)  # 順番が来るまでの時間
+    time.sleep(0.1)
+    turn_came.set()
+    _wait_for(lambda: computes)
+    time.sleep(0.1)
+    assert cache.stats["computes"] == 1
+    assert pending.value.left() > 0
+
+    clock.advance(0.06)  # 計算の時間
+    _wait_for(lambda: len(computes) == 2)
+    assert pending.value.left() <= 0
+    release.set()
+    leader.join(5)
+    follower.join(5)
 
 
 def test_timed_out_followers_share_one_recompute():
