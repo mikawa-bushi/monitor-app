@@ -158,9 +158,9 @@ def get_views_batch(
         name = raw.strip()
         if not name or name in snaps or name in failures:
             continue
-        limit = HEAD_ROWS if name in head_names else None
+        head_rows = HEAD_ROWS if name in head_names else None
         try:
-            snap = service.get_snapshot(name, limit=limit)
+            snap = service.get_snapshot(name, head=head_rows)
         except ViewNotFoundError:
             continue
         except DatabaseUnavailableError:
@@ -172,7 +172,7 @@ def get_views_batch(
                 logger.error("%s: %s", exc.code, exc.message, exc_info=exc)
             continue
         service.failing.discard(name)
-        if limit is None:  # 一部の行ではアラートを評価しない
+        if head_rows is None:  # 一部の行ではアラートを評価しない
             _evaluate_full(engine, name, snap)
         snaps[name] = snap
     alerts = dumps(engine.active_alerts())

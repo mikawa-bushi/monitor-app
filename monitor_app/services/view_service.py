@@ -25,7 +25,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from ..db import errors as db_errors
 from ..db.engine import Database
-from ..db.gate import fetch_all
+from ..db.gate import fetch_all, fetch_gate
 from ..exceptions import (
     DatabaseUnavailableError,
     QueryExecutionError,
@@ -202,17 +202,25 @@ class ViewService:
         return limit, offset
 
     def _fetch(
-        self, sql: str, params: dict[str, Any]
+        self, sql: str, head: int | None
     ) -> tuple[list[str], Sequence[Sequence[Any]]]:
-        """読み取り専用接続で実行し、(列名, 行のタプル) を返す。"""
+        """読み取り専用接続で実行し、(列名, 行のタプル) を返す。
+
+        ``head`` があれば、先頭からその行数だけを読む。
+        """
         connected = False
         try:
             with self.db.readonly() as conn:
                 connected = True
-                result = conn.execute(text(sql), params)
+                result = conn.execute(text(sql))
                 columns = list(result.keys())
                 # 実行はゲートの外、行の取り出しはゲートの中で 1000 行ずつ(GIL コンボイ対策)。
-                rows = fetch_all(result, self.db)
+                if head is None:
+                    rows = fetch_all(result, self.db)
+                else:
+                    with fetch_gate(self.db):
+                        rows = result.fetchmany(head)
+                    result.close()
         except SQLAlchemyError as exc:
             # 例外だけでは見分けられない: 行を取り出す途中の SQL の誤り(2 行目の JSON が
             # 壊れているなど)も、接続の失敗と同じ形の例外になる。
@@ -224,20 +232,24 @@ class ViewService:
         return columns, rows
 
     def _compute_snapshot(
-        self, view_name: str, vdef: ViewDef, limit: int | None, offset: int
+        self,
+        view_name: str,
+        vdef: ViewDef,
+        limit: int | None,
+        offset: int,
+        head: int | None,
     ) -> ViewSnapshot:
         """クエリを実行してスナップショットを作る。キャッシュの計算関数。"""
         seq = next(_snapshot_seq)  # データを読む前に採番する(読んだ時点の順序)
         eff_limit, eff_offset = self._bounds(vdef.max_rows, limit, offset)
         sql = vdef.query
-        params: dict[str, Any] = {}
         if eff_limit is not None:
-            # 任意クエリを副問い合わせで包んで行数を絞る(#17)。
-            sql = subquery(vdef.query) + " LIMIT :_limit OFFSET :_offset"
-            params = {"_limit": eff_limit, "_offset": eff_offset}
+            # 任意クエリを副問い合わせで包んで行数を絞る(#17)。数はパラメータにしない
+            # (pg8000 は、パラメータがあると、SQL の中の余りの演算子 % を受け付けない)。
+            sql = f"{subquery(sql)} LIMIT {eff_limit} OFFSET {eff_offset}"
 
         try:
-            columns, raw = self._fetch(sql, params)
+            columns, raw = self._fetch(sql, head)
         except SQLAlchemyError as exc:
             raise QueryExecutionError(
                 f"ビュー '{view_name}' のクエリ実行に失敗しました"
@@ -283,10 +295,13 @@ class ViewService:
         limit: int | None = None,
         offset: int = 0,
         *,
+        head: int | None = None,
         wait: bool = True,
     ) -> ViewSnapshot:
         """ビューのスナップショット(共有オブジェクト。変更しないこと)を返す。
 
+        ``head`` を渡すと、全体を返すときと同じ SQL を実行し、先頭の ``head`` 行だけを読む
+        (``limit`` は SQL を包むので、書き方によっては失敗したり、列名が変わったりする)。
         ``wait=False`` なら、ほかの呼び出しが同じビューを計算中のとき、待たずに
         :class:`~monitor_app.services.view_cache.ComputationPending` を送出する。
         """
@@ -297,7 +312,7 @@ class ViewService:
         if limit is None:
             offset = 0  # limit が無ければ offset は使わない(同じキャッシュを共有する)
         if self.cache is None:
-            return self._compute_snapshot(view_name, vdef, limit, offset)
+            return self._compute_snapshot(view_name, vdef, limit, offset, head)
         cacheable = None
         max_bytes = getattr(self.cache, "max_bytes", None)
         if limit is not None and max_bytes is not None:
@@ -308,8 +323,8 @@ class ViewService:
                 return snap.nbytes <= page_limit
 
         return self.cache.get_or_compute(
-            (view_name, limit, offset),
-            lambda: self._compute_snapshot(view_name, vdef, limit, offset),
+            (view_name, limit, offset, head),
+            lambda: self._compute_snapshot(view_name, vdef, limit, offset, head),
             time_relative=is_time_relative(vdef.query),
             cacheable=cacheable,
             **({} if wait else {"wait": False}),
