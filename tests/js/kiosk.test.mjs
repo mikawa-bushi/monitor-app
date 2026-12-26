@@ -6,13 +6,15 @@ import vm from "node:vm";
 import { FakeElement, fakeClock, fakeDocument, flush, run } from "./fakes.mjs";
 
 // 10 秒ごとに切り替え、1 秒ごとに取得する大型表示を開く。wall.alerts を書き換えると、
-// 次の取得からその内容が届く(実際の API と同じく、どのビューの応答にも全部のアラートが入る)
+// 次の取得からその内容が届く(実際の API と同じく、どのビューの応答にも全部のアラートが入る)。
+// wall.broken に入れた名前のビューは、取得に失敗する
 async function openWall({ names = ["a", "b", "c", "d"], alerts = [] } = {}) {
   const ids = {};
   for (const id of [
     "kiosk",
     "kiosk-config",
     "kiosk-title",
+    "kiosk-stale",
     "kiosk-clock",
     "status-light",
     "thead-row",
@@ -32,13 +34,18 @@ async function openWall({ names = ["a", "b", "c", "d"], alerts = [] } = {}) {
   ids["kiosk-config"].textContent = JSON.stringify({
     views: names.map((name) => ({ name, title: name, chart: null })),
   });
+  ids["kiosk-stale"].hidden = true;
   const clock = fakeClock();
   const wall = {
     alerts,
+    broken: [],
     clock,
     title: () => ids["kiosk-title"].textContent,
     bar: () => ids["kiosk-progress-fill"].style.width,
+    // 進行バーが満ちるまでの秒数
+    barLeft: () => parseFloat(ids["kiosk-progress-fill"].style.transition.split(" ")[1]) / 1000,
     light: () => ids["status-light"].className,
+    stale: () => !ids["kiosk-stale"].hidden,
     press: (name) => ids["kiosk-dots"].children[names.indexOf(name)].click(),
     area: ids["kiosk-main"],
     // seconds 秒のあいだに映したビュー(同じビューが続く間は 1 つに数える)
@@ -56,11 +63,15 @@ async function openWall({ names = ["a", "b", "c", "d"], alerts = [] } = {}) {
     document: fakeDocument(ids),
     MonitorTable: { render() {} },
     ResizeObserver: class { observe() {} },
-    fetch: async (url) => ({
-      ok: true,
-      headers: { get: () => null },
-      text: async () => JSON.stringify({ title: url.split("/").pop(), alerts: wall.alerts }),
-    }),
+    fetch: async (url) => {
+      const name = url.split("/").pop();
+      return {
+        ok: !wall.broken.includes(name),
+        headers: { get: () => null },
+        text: async () => JSON.stringify({ title: name, alerts: wall.alerts }),
+      };
+    },
+    performance: { now: clock.now },
     setTimeout: clock.setTimeout,
     clearTimeout: clock.clearTimeout,
     setInterval: clock.setInterval,
@@ -99,6 +110,59 @@ test("重大なアラートのビューが 2 つなら、その 2 つを交互�
   assert.equal(await wall.watch(30), "b d b d");
 });
 
+test("ほかの重大なアラートが出たり消えたりしても、映す順番は進む", async () => {
+  const steady = [alert("critical", "b"), alert("critical", "c")];
+  const wall = await openWall({ alerts: steady });
+  const shown = [];
+  for (let i = 0; i < 20; i++) {
+    wall.alerts = i % 2 ? steady : [...steady, alert("critical", "d")];
+    shown.push(await wall.watch(3));
+  }
+  assert.match(shown.join(" "), /b.*c.*b.*c.*b/);
+});
+
+test("重大なアラートの画面を取得できない間は、そこに留まらず、いつもどおり切り替える", async () => {
+  const wall = await openWall({ alerts: [alert("critical", "c")] });
+  assert.equal(await wall.watch(15), "a c");
+  wall.broken = ["c"];
+  assert.equal(await wall.watch(50), "c d a b d"); // c の番には、前の画面(b)が残る
+  wall.broken = [];
+  assert.equal(await wall.watch(60), "d a b c"); // 取得できたら、また留まる
+});
+
+test("取得できない重大な画面があっても、後から出た重大なアラートの画面を見せる", async () => {
+  const wall = await openWall({ alerts: [alert("critical", "c")] });
+  await wall.clock.advance(5000);
+  wall.broken = ["c"];
+  wall.alerts = [alert("critical", "c"), alert("critical", "b")];
+  assert.equal(await wall.watch(40), "c b");
+  wall.broken = [];
+  assert.equal(await wall.watch(20), "b c b c");
+});
+
+test("データを取れない間は「データを更新できません」と出し、取れたら消す", async () => {
+  const wall = await openWall();
+  assert.equal(wall.stale(), false);
+  wall.broken = ["a"];
+  await wall.clock.advance(1000);
+  assert.deepEqual([wall.title(), wall.light(), wall.stale()], ["a", "status-light stale", true]);
+  wall.broken = [];
+  await wall.clock.advance(3000);
+  assert.deepEqual([wall.title(), wall.light(), wall.stale()], ["a", "status-light ok", false]);
+});
+
+test("進行バーは、次の画面へ替わる時刻に満ちる(途中で動き出したときも)", async () => {
+  const wall = await openWall({ alerts: [alert("critical", "a")] });
+  await wall.clock.advance(3000);
+  assert.equal(wall.bar(), "100%");
+  wall.alerts = [alert("critical", "a"), alert("critical", "b")];
+  await wall.clock.advance(1000);
+  const left = wall.barLeft();
+  assert.equal(await wall.watch(left - 1), "a");
+  assert.equal(await wall.watch(1), "a b");
+  assert.equal(wall.barLeft(), 10);
+});
+
 test("重大なアラートのビューがこの画面に無ければ、いつもどおり切り替える", async () => {
   const wall = await openWall({ alerts: [alert("critical", "ほかのビュー")] });
   assert.equal(await wall.watch(45), "a b c d a");
@@ -109,7 +173,7 @@ test("重大なアラートが収まったら、いつもの切り替えに戻�
   const wall = await openWall({ alerts: [alert("critical", "c")] });
   assert.equal(await wall.watch(15), "a c");
   wall.alerts = [];
-  assert.equal(await wall.watch(35), "c d a b");
+  assert.equal(await wall.watch(30), "c d a b");
 });
 
 test("アラートの間に押したビューは、次の切り替えまで映す", async () => {

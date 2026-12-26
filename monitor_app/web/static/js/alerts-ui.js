@@ -63,7 +63,7 @@
   }
 
   function alertKey(alert) {
-    return alert.view + ":" + alert.column + ":" + alert.message;
+    return [alert.view, alert.column, alert.level, alert.message].join(":");
   }
 
   function create(bannerEl, opts) {

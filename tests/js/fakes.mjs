@@ -24,6 +24,7 @@ export function fakeClock() {
   }
   const remove = (id) => timers.delete(id);
   return {
+    now: () => now,
     setTimeout: (fn, ms) => add(fn, ms, null),
     clearTimeout: remove,
     setInterval: (fn, ms) => add(fn, ms, ms),

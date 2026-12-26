@@ -84,6 +84,18 @@ def _count_matches(rule: AlertRule, numbers: Iterable[float]) -> int:
     return sum(1 for number in numbers if compare(number, rule.value))
 
 
+def _build_unchecked(view: str, rules: list[AlertRule]) -> ActiveAlert:
+    """ビューのデータを取れず、そのルールを確かめられないことを知らせる「注意」。"""
+    return ActiveAlert(
+        key=view,
+        view=view,
+        column="",
+        level="warning",
+        message="データを取得できないため、確認できないアラートがあります",
+        count=len(rules),
+    )
+
+
 def _build_alert(rule: AlertRule, count: int) -> ActiveAlert:
     return ActiveAlert(
         key=_rule_key(rule),
@@ -109,6 +121,8 @@ class AlertEngine:
         self._lock = threading.Lock()
         #: ビュー名 → (評価したデータのハッシュ, スナップショットの通し番号)。
         self._evaluated: dict[str, tuple[Hashable, int | None]] = {}
+        #: 最後の評価のときにデータを取れなかったビュー。
+        self._unreadable: set[str] = set()
         # 非同期通知のキューとワーカー(#14)。ワーカーは初回通知時に遅延起動する。
         self._notify_queue: queue.Queue[_NotifyItem] = queue.Queue()
         self._worker: threading.Thread | None = None
@@ -275,6 +289,15 @@ class AlertEngine:
     # ------------------------------------------------------------------
     # 評価
     # ------------------------------------------------------------------
+    def note_unreadable(self, view_name: str) -> None:
+        """ビューのデータを取れず、評価できなかったことを記録する(次に評価するまで)。
+
+        「アラートはありません」と出したままにしないよう、画面と API に「注意」として出す。
+        発火中のアラートは最後に確かめた状態のまま残し、通知はしない。
+        """
+        with self._lock:
+            self._unreadable.add(view_name)
+
     def evaluate_view(self, view_name: str, rows: list[dict]) -> list[ActiveAlert]:
         """1 つのビューのデータを評価し、発火/復帰時に通知する。
 
@@ -284,6 +307,7 @@ class AlertEngine:
         スレッドが続けて評価しても、通知が状態の変化と逆の順に届かないように)。
         """
         with self._lock:
+            self._unreadable.discard(view_name)
             # 直接渡されたデータで状態が変わるため、評価済みの記録は無効にする。
             self._evaluated.pop(view_name, None)
             results, edges = self._evaluate_locked(view_name, rows)
@@ -307,6 +331,7 @@ class AlertEngine:
         評価したら True。
         """
         with self._lock:
+            self._unreadable.discard(view_name)
             last = self._evaluated.get(view_name)
             if last is not None:
                 last_digest, last_version = last
@@ -376,7 +401,12 @@ class AlertEngine:
     def active_alerts(self) -> list[dict]:
         """現在アクティブな全アラートを辞書のリストで返す。"""
         with self._lock:
-            return [self._item(a) for a in self._active.values()]
+            unchecked = [
+                _build_unchecked(view, rules)
+                for view, rules in self._by_view.items()
+                if view in self._unreadable
+            ]
+            return [self._item(a) for a in [*self._active.values(), *unchecked]]
 
     def _item(self, a: ActiveAlert) -> dict[str, Any]:
         """画面と API に渡すアラート 1 件。"""

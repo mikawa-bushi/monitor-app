@@ -22,7 +22,9 @@ body.kiosk {
 .kiosk-titles { flex: 1; display: flex; flex-direction: column; gap: 0.2vh; }
 .kiosk-brand { font-size: 1.6vh; color: var(--muted); letter-spacing: 0.05em; }
 .kiosk-header h1 { margin: 0; font-size: 3.4vh; font-weight: 700; }
+.kiosk-side { display: flex; flex-direction: column; align-items: flex-end; line-height: 1.3; }
 .kiosk-clock { font-size: 3vh; font-variant-numeric: tabular-nums; color: var(--muted); }
+.kiosk-stale { font-size: min(2vh, 3vw); font-weight: 600; color: var(--warning-text); }
 
 /* --- ローテーション進行バー(次の切替までの残り時間) --- */
 .kiosk-progress {

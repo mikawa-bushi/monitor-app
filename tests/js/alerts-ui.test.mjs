@@ -106,3 +106,11 @@ test("ブラウザ通知は、開いた後に増えたアラートの文だけ�
   ui.update([alert("critical", "前からある")]);
   assert.deepEqual(notified, ["増えた"]);
 });
+
+test("同じ列・同じ文でも、重さの違うアラートが増えたら通知する", () => {
+  const { MonitorAlerts, banner, notified } = load();
+  const ui = MonitorAlerts.create(banner);
+  ui.update([alert("warning", "温度が高い")]);
+  ui.update([alert("warning", "温度が高い"), alert("critical", "温度が高い")]);
+  assert.deepEqual(notified, ["温度が高い"]);
+});

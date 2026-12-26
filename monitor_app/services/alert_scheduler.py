@@ -61,6 +61,7 @@ class AlertScheduler(PeriodicTask):
                 self._evaluate(view_name)
             except Exception as exc:  # noqa: BLE001 - 1 ビューの失敗で全体を止めない
                 self.note_error(exc)
+                self.engine.note_unreadable(view_name)
                 logger.warning(
                     "alert scheduler: ビュー '%s' の評価に失敗: %s", view_name, exc
                 )
