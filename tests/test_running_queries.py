@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from contextlib import suppress
 from types import SimpleNamespace
 
@@ -155,6 +156,22 @@ def test_a_later_query_is_not_forgotten_when_an_earlier_one_ends(at_once):
     assert [db.run("a"), db.run("a")] == [True, False]
 
 
+@pytest.mark.parametrize("views", [4, running.MOST])
+def test_the_wait_lasts_while_the_latest_query_may_still_end(at, views):
+    """もっと前の SQL が終わらなくても、いちばん新しいものは、まだ終わるかもしれない。"""
+    db = Database()
+    for at.now in range(views):
+        assert db.run(f"view {at.now}")
+    if views == running.MOST:
+        assert not db.run("new")
+        assert at.now == views - 1 + running.PATIENCE
+    for i, at.now in enumerate((50, 60, 70)):
+        assert db.run(f"view {i}")
+    at.now = 75
+    assert not db.run("view 3")
+    assert at.now == 70 + running.PATIENCE
+
+
 def test_nobody_waits_longer_than_the_patience(at):
     """順番を待つ間に、ほかの SQL が次々に終わっては始まっても、待つのは 30 秒まで。"""
     db = Database()
@@ -194,3 +211,33 @@ def test_a_retry_that_failed_does_not_count_as_read(at):
         turn.__exit__(QueryExecutionError, error, None)
     assert db.run("a")  # 前のものは、まだ終わっていないかもしれない
     assert db.running.retrying
+
+
+def test_a_free_place_goes_to_whoever_can_use_it():
+    """先に待っていた SQL がまだ始められなくても、後から待つ SQL が、空いた枠をすぐに使う。"""
+    queries = running.RunningQueries()
+    others = running.MOST - 1 - running.REPEATS
+    names = [*["a"] * (1 + running.REPEATS), *[f"other {i}" for i in range(others)]]
+    turns = [queries.turn(name, "v") for name in names]
+    for turn in turns:
+        turn.__enter__()
+    read = threading.Event()
+
+    def wait(sql: str, then) -> threading.Thread:
+        def run() -> None:
+            with queries.turn(sql, "v"):
+                then()
+
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        time.sleep(0.2)
+        return thread
+
+    threads = [wait("a", lambda: None), wait("new", read.set)]
+    turns.pop().__exit__(None, None, None)
+    assert read.wait(5)
+    for turn in turns:
+        turn.__exit__(None, None, None)
+    for thread in threads:
+        thread.join(5)
+        assert not thread.is_alive()

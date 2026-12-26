@@ -13,6 +13,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import event, text
 from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import TimeoutError as NoConnectionLeft
 
 import monitor_app.db.engine as engine_mod
 from monitor_app.db.engine import Database, describe_url, is_network_path
@@ -446,6 +447,22 @@ def test_server_databases_ping_and_recycle_pooled_connections(url):
         assert db.sqlite_path is None and not db.is_memory
     finally:
         db.dispose()
+
+
+def test_the_number_of_connections_is_the_one_in_the_readme(tmp_path, monkeypatch):
+    """DB のアカウントに認める接続の数を、これで決めてもらう。"""
+    db = Database(_url(tmp_path / "app.db"))
+    monkeypatch.setattr(db.engine.pool, "_timeout", 0.1)
+    connections = [db.engine.connect() for _ in range(18)]
+    try:
+        with pytest.raises(NoConnectionLeft):
+            db.engine.connect()
+    finally:
+        for connection in connections:
+            connection.close()
+        kept_open = db.engine.pool.checkedin()
+        db.dispose()
+    assert kept_open == 5
 
 
 def test_mysql_sessions_keep_explicit_zero_ids():
