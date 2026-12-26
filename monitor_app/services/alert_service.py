@@ -26,6 +26,7 @@ import math
 import operator
 import queue
 import threading
+from collections import Counter
 from collections.abc import Callable, Hashable, Iterable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
@@ -54,16 +55,11 @@ DEFAULT_CLOSE_TIMEOUT = 5.0
 
 @dataclass
 class ActiveAlert:
-    key: str
     view: str
     column: str
     level: str
     message: str
     count: int  # 違反している行数
-
-
-def _rule_key(rule: AlertRule) -> str:
-    return f"{rule.view}:{rule.column}:{rule.op}:{rule.value}"
 
 
 def _numbers(column: str, rows: Iterable[dict]) -> Iterator[float]:
@@ -87,7 +83,6 @@ def _count_matches(rule: AlertRule, numbers: Iterable[float]) -> int:
 def _build_unchecked(view: str, reason: str, count: int) -> ActiveAlert:
     """``count`` 個のルールを確かめられないことを知らせる「注意」(列が空なのは、これだけ)。"""
     return ActiveAlert(
-        key=view,
         view=view,
         column="",
         level="warning",
@@ -100,7 +95,8 @@ def _build_unchecked(view: str, reason: str, count: int) -> ActiveAlert:
 class AlertEngine:
     config: MonitorConfig
     settings: AppSettings
-    _active: dict[str, ActiveAlert] = field(default_factory=dict)
+    #: ルールの鍵(_index)→ 発火中のアラート。
+    _active: dict[Hashable, ActiveAlert] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         self._notifiers = build_notifiers(self.settings)
@@ -125,12 +121,20 @@ class AlertEngine:
         self._warn_unusable_channels()
 
     @staticmethod
-    def _index(config: MonitorConfig) -> dict[str, list[AlertRule]]:
-        """ビューごとのルール。止めてあるルール(``enabled=False``)は入れない。"""
-        by_view: dict[str, list[AlertRule]] = {}
+    def _index(config: MonitorConfig) -> dict[str, dict[Hashable, AlertRule]]:
+        """ビュー → ルールの鍵 → ルール。止めてあるルール(``enabled=False``)は入れない。
+
+        鍵は条件(ビュー・列・比較・閾値)と、同じ条件のルールのうちの何番目か。設定を変えた
+        後も、条件が同じなら同じルールとみなす。同じ条件のルールは、どれも別に発火する。
+        """
+        by_view: dict[str, dict[Hashable, AlertRule]] = {}
+        seen: Counter[Hashable] = Counter()
         for rule in config.alerts:
-            if rule.enabled:
-                by_view.setdefault(rule.view, []).append(rule)
+            if not rule.enabled:
+                continue
+            condition = (rule.view, rule.column, rule.op, rule.value)
+            by_view.setdefault(rule.view, {})[condition, seen[condition]] = rule
+            seen[condition] += 1
         return by_view
 
     def _describe(self, rule: AlertRule) -> str:
@@ -140,7 +144,6 @@ class AlertEngine:
 
     def _build_alert(self, rule: AlertRule, count: int) -> ActiveAlert:
         return ActiveAlert(
-            key=_rule_key(rule),
             view=rule.view,
             column=rule.column,
             level=rule.level,
@@ -158,7 +161,7 @@ class AlertEngine:
         発火中のまま、すぐに新しい値で出す。
         """
         by_view = self._index(config)
-        rules = {_rule_key(rule): rule for group in by_view.values() for rule in group}
+        rules = {key: rule for group in by_view.values() for key, rule in group.items()}
         with self._lock:
             self.config = config
             self._by_view = by_view
@@ -362,10 +365,9 @@ class AlertEngine:
         results: list[ActiveAlert] = []
         edges: list[tuple[str, AlertRule, ActiveAlert | None]] = []
         self._columns[view_name] = set(rows[0]) if rows else None
-        for rule in self._by_view.get(view_name, []):
+        for key, rule in self._by_view.get(view_name, {}).items():
             if self._lacks_column(rule):  # 復帰とは言えないので、発火中なら残す
                 continue
-            key = _rule_key(rule)
             count = _count_matches(rule, _numbers(rule.column, rows))
             was_active = key in self._active
             if count > 0:
@@ -425,7 +427,7 @@ class AlertEngine:
             if view in self._unreadable:
                 yield _build_unchecked(view, "データを取得できない", len(rules))
                 continue
-            missing = [rule.column for rule in rules if self._lacks_column(rule)]
+            missing = [r.column for r in rules.values() if self._lacks_column(r)]
             for column in dict.fromkeys(missing):
                 name = self.config.views[view].labels.get(column) or column
                 reason = f"「{name}」という列がない"

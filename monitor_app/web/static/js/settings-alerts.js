@@ -99,41 +99,51 @@
 
       const matches = h("b", { text: found.matches + " 行" });
       const start = ["いまのデータでは " + found.rows + " 行のうち ", matches];
-      if (ui.model().alert_display[rule.level] === "off") {
+      const style = ui.model().alert_display[rule.level];
+      if (style === "off") {
         const off = "。この重大さは、下の「画面での見せ方」で「出さない」にしてあります";
         return { words: start.concat("が当てはまります", now, off) };
       }
       if (!rule.enabled) {
         return { words: start.concat("が当てはまります", now, "。動かすと、次のように出ます"), row: true };
       }
-      return { words: start.concat("が当てはまり、次のように出ます", now), row: true };
+      const word = Alerts.LEVELS.find((level) => level[0] === rule.level)[1];
+      const folded = style === "summary" ? "。「" + word + "」がほかにもあれば、1 行にまとまります" : "";
+      return { words: start.concat("が当てはまり、次のように出ます", now, folded), row: true };
     }
 
     // -------------------------------------------------------------------------
     // アラート 1 件
     // -------------------------------------------------------------------------
-    // その画面のセルの色分けかグラフの管理線があれば、それを最初の条件にする
+    // 最初の条件。その画面のセルの色分けかグラフの管理線のうち、まだアラートの無いもの
     function firstCondition(viewName) {
       const view = viewOf(viewName) || { styles: [] };
-      for (const style of view.styles) {
-        const column = style.column.trim();
-        const hit = THRESHOLD_OPS.find((pair) => style[pair[0]].value !== null);
-        if (hit && !isMissing(viewName, column)) return { column: column, op: hit[1], value: style[hit[0]].value };
-      }
       const chart = view.chart || {};
-      const column = String(chart.y || "").split(",")[0].trim();
-      if (column && Number.isFinite(chart.ucl)) return { column: column, op: ">", value: chart.ucl };
-      return { column: column || (ui.columns(viewName) || []).slice(-1)[0] || "" };
+      const y = String(chart.y || "").split(",")[0].trim();
+      const limits = view.styles.flatMap((style) =>
+        THRESHOLD_OPS.map(([key, op]) => ({ column: style.column.trim(), op: op, value: style[key].value }))
+      );
+      limits.push({ column: y, op: ">", value: chart.ucl }, { column: y, op: "<", value: chart.lcl });
+      const rules = ui.model().alerts.filter((rule) => rule.view === viewName);
+      const isNew = (limit) => !rules.some((rule) => Object.keys(limit).every((key) => rule[key] === limit[key]));
+      const found = limits.find(
+        (limit) => limit.column && Number.isFinite(limit.value) && !isMissing(viewName, limit.column) && isNew(limit)
+      );
+      return found || { column: y || (ui.columns(viewName) || []).slice(-1)[0] || "", op: ">", value: null };
     }
 
     function addRule(viewName) {
-      const rule = { op: ">", value: null, level: "warning", message: "", notify: [], enabled: true };
-      Object.assign(rule, { view: viewName }, firstCondition(viewName));
+      const rule = Object.assign(
+        { view: viewName, level: "warning", message: "", notify: [], enabled: true },
+        firstCondition(viewName)
+      );
       ui.model().alerts.push(rule);
       opened.add(rule);
       ui.changed();
       render();
-      cardOf(rule).querySelector(".sentence select").focus();
+      const box = cardOf(rule);
+      box.querySelector(".sentence select").focus();
+      box.scrollIntoView({ block: "nearest" });
     }
 
     function cardOf(rule) {
@@ -253,10 +263,12 @@
         if (!answer) return;
         rows.replaceChildren();
         if (!answer.ok) {
+          const why = {
+            404: "この画面はまだ保存していないため、いまのデータでは確かめられません",
+            500: "この画面のデータを取得できないため、いまは確かめられません",
+          };
           text.textContent =
-            answer.status === 404
-              ? "この画面はまだ保存していないため、いまのデータでは確かめられません"
-              : "確かめられませんでした: " + Core.errorMessage(answer.data, answer.status);
+            why[answer.status] || "確かめられませんでした: " + Core.errorMessage(answer.data, answer.status);
           return;
         }
         const found = answer.data;
@@ -391,7 +403,7 @@
       const model = ui.model();
       const names = model.views.map((v) => v.name.trim()).filter(Boolean);
       // 見張る値の決まっている画面があれば、それから始める
-      const first = names.find((name) => "value" in firstCondition(name)) || names[0];
+      const first = names.find((name) => firstCondition(name).value !== null) || names[0];
       const none = "アラートはまだありません。「アラートを追加」を押すと、「在庫数 が 10 より小さい」のような条件で知らせられます。";
       redraws = [];
       panel.replaceChildren(

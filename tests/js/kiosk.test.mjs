@@ -15,6 +15,7 @@ async function openWall({ names = ["a", "b", "c", "d"], alerts = [], display = {
     "kiosk-config",
     "kiosk-title",
     "kiosk-stale",
+    "kiosk-unshown",
     "kiosk-clock",
     "status-light",
     "thead-row",
@@ -48,6 +49,7 @@ async function openWall({ names = ["a", "b", "c", "d"], alerts = [], display = {
     barLeft: () => parseFloat(ids["kiosk-progress-fill"].style.transition.split(" ")[1]) / 1000,
     light: () => ids["status-light"].className,
     stale: () => !ids["kiosk-stale"].hidden,
+    unshown: () => (ids["kiosk-unshown"].hidden ? "" : ids["kiosk-unshown"].textContent),
     banner: () => ids["alert-banner"].textContent,
     press: (name) => ids["kiosk-dots"].children[names.indexOf(name)].click(),
     area: ids["kiosk-main"],
@@ -222,9 +224,13 @@ test("留まらない設定なら、重大なアラートの間も切り替え�
   assert.equal(wall.light(), "status-light critical");
 });
 
-test("出さない重大さのアラートの間も、ランプは「問題なし」の色にしない", async () => {
+test("出さない重大さのアラートの間も、ランプは「問題なし」の色にせず、わけを書く", async () => {
   const wall = await openWall({ alerts: [alert("warning", "c")], display: { warning: "off" } });
   assert.equal(wall.light(), "status-light warning");
+  assert.equal(wall.unshown(), "出さない設定のアラート 1 件");
+  wall.alerts = [];
+  await wall.clock.advance(1000);
+  assert.equal(wall.unshown(), "");
 });
 
 test("アラートの間に押したビューは、次の切り替えまで映す", async () => {

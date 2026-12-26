@@ -3086,6 +3086,117 @@ def test_settings_page_adds_and_deletes_an_alert(server, tab):
         _reset_settings(server)
 
 
+def test_a_new_alert_leaves_the_others_on_the_screens(server, tab):
+    """既にあるアラートの条件は勧めない。同じ条件を打ち込んでも、どちらも画面に出る。"""
+    rows = '[...document.querySelectorAll("#alert-banner .alert-text")]'
+    values = f"""[...document.querySelectorAll('{CARD} .sentence [aria-label]')]
+        .map((el) => el.value)"""
+    chart = {"chart": {"type": "bar", "x": "name", "y": "price", "ucl": 900, "lcl": 90}}
+    try:
+        _save(server, views={"products_view": chart})
+        _open_alert_tab(tab, server)
+        seen = []
+        for view in ["orders_summary"] + ["products_view"] * 4:
+            tab.eval('document.querySelector(".rules-head button").click(); 1')
+            _choose(tab, "画面", view)
+            seen.append(tab.eval(values)[:4])
+            _type(tab, f"{CARD} input[type=number]", seen[-1][2] or "10")
+            tab.eval('[...document.querySelectorAll(".rule__head")].at(-1).click(); 1')
+        assert seen == [
+            ["orders_summary", "amount", "", ">"],
+            ["products_view", "price", "500", "<"],
+            ["products_view", "price", "1000", ">"],
+            ["products_view", "price", "900", ">"],
+            ["products_view", "price", "90", "<"],
+        ]
+        _press_save(tab)
+        tab.goto(_url(server, "/"))
+        for text in (ALERT_MESSAGE, "amountが 10 より大きい"):
+            tab.wait_for(f'{rows}.some((row) => row.textContent.startsWith("{text}"))')
+        assert tab.errors() == []
+    finally:
+        _reset_settings(server)
+
+
+@pytest.mark.parametrize(("width", "height"), [(390, 844), (1024, 768), (1440, 900)])
+def test_new_alert_is_not_hidden_behind_the_save_bar(server, tab, width, height):
+    """足したカードの条件と結果も、フォーカスした欄も、ヘッダーと下の帯のあいだに見える。"""
+    [rule] = _settings(server)["settings"]["alerts"]
+    try:
+        _save(server, alerts=[rule] * 6)
+        _screen(tab, width, height, mobile=width < 600)
+        _open_alert_tab(tab, server)
+        # なめらかに動く途中の位置を読まない
+        tab.eval('document.documentElement.style.scrollBehavior = "auto"; 1')
+        tab.eval('document.querySelector(".rules-head button").click(); 1')
+        tab.wait_for(f"/行/.test({PREVIEW})")
+        hidden = tab.eval(f"""(() => {{
+            const top = document.querySelector(".site-header").getBoundingClientRect().bottom;
+            const bottom = document.querySelector(".settings-bar").getBoundingClientRect().top;
+            const seen = (el) => {{ const box = el.getBoundingClientRect();
+                return box.top >= top && box.bottom <= bottom; }};
+            const card = document.querySelector("{CARD}");
+            const hidden = [...card.querySelectorAll(".sentence, .rule__preview")]
+                .filter((el) => !seen(el)).map((el) => el.className || el.ariaLabel);
+            for (const el of card.querySelectorAll("input, select, button")) {{
+                document.activeElement.blur();
+                scrollTo(0, 0);
+                el.focus();
+                if (!seen(el)) hidden.push(el.ariaLabel || el.type);
+            }}
+            return hidden; }})()""")
+        assert hidden == []
+    finally:
+        _reset_settings(server)
+
+
+def test_expired_login_keeps_the_settings_draft(server, tab):
+    draft = '[data-panel=general] input[type="text"]'
+    try:
+        _login_as_admin(tab, server, "/settings")
+        _settings_loaded(tab)
+        _type(tab, draft, "期限切れの確認")
+        tab.send("Network.clearBrowserCookies")
+        tab.eval('document.getElementById("btn-save").click(); 1')
+        tab.wait_for("!!document.querySelector('#settings-issues a')")
+        link = tab.eval("""(() => { const link = document.querySelector("#settings-issues a");
+            return [link.getAttribute("href"), link.target]; })()""")
+        assert link == [ROOT + "/login?next=/settings", "_blank"]
+        tab.eval(f"""fetch("{ROOT}/api/login", {{ method: "POST",
+            body: new URLSearchParams({{ key: "{ADMIN_KEY}" }}) }}).then(() => 1)""")
+        _press_save(tab)
+        assert _settings(server)["settings"]["app_title"] == "期限切れの確認"
+    finally:
+        _reset_settings(server)
+
+
+def test_lost_connection_is_told_in_plain_words(server, tab):
+    cut = 'window.fetch = () => Promise.reject(new TypeError("offline"));'
+    told = (
+        'document.querySelector("main").innerText.includes("サーバーにつながりません")'
+    )
+    _login_as_admin(tab, server, "/settings")
+    _settings_loaded(tab)
+    tab.eval(f'{cut} document.getElementById("btn-check").click(); 1')
+    tab.wait_for(told)
+
+    tab.goto(_url(server, "/form/locations"))
+    tab.eval(f"""{cut} document.getElementById("f-code").value = "A-09-09";
+        document.querySelector(".btn-submit").click(); 1""")
+    tab.wait_for(told)
+
+
+def test_alert_preview_of_a_view_that_cannot_be_read_says_so(charts, tab):
+    rule = {"view": "broken", "column": "a", "op": ">", "value": 0}
+    try:
+        _save(charts, alerts=[rule])
+        _open_alert_tab(tab, charts)
+        tab.eval('document.querySelector(".rule__head").click(); 1')
+        tab.wait_for(f'{PREVIEW}.includes("この画面のデータを取得できないため")')
+    finally:
+        _reset_settings(charts)
+
+
 def test_table_page_leads_to_the_alerts_of_its_view(server, tab):
     """表のリンクから、ログインを挟んでも、その画面のアラートの編集が開く。"""
     follow = "document.querySelector('.page-head a[href*=\"/settings\"]').click(); 1"
@@ -3130,6 +3241,10 @@ def test_alert_display_is_chosen_on_the_settings_page(server, tab):
 
         tab.eval('document.querySelector(".rule__head").click(); 1')
         tab.wait_for(f'{PREVIEW}.includes("{ALERT_MESSAGE}")')
+        folded = "「注意」がほかにもあれば、1 行にまとまります"
+        assert folded not in tab.eval(PREVIEW)
+        tab.eval(f"document.querySelector('{warning.format('summary')}').click(); 1")
+        tab.wait_for(f'{PREVIEW}.includes("{folded}")')
         tab.eval(f"document.querySelector('{warning.format('off')}').click(); 1")
         tab.wait_for(f'{PREVIEW}.includes("「出さない」にしてあります")')
         assert ALERT_MESSAGE not in tab.eval(PREVIEW)

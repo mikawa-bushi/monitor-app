@@ -7,7 +7,7 @@
 //   #kiosk[data-rotate-seconds|data-refresh-interval]
 //   #kiosk-config(type="application/json"、{views: [{name, title, chart|null}],
 //     alert_display: config.py の AlertDisplay})
-//   #kiosk-title #kiosk-stale #kiosk-clock #status-light #alert-banner
+//   #kiosk-title #kiosk-stale #kiosk-unshown #kiosk-clock #status-light #alert-banner
 //   #kiosk-progress-fill #kiosk-charts #kiosk-table-wrap
 //   #kiosk-main #kiosk-table #thead-row #tbody #kiosk-more #kiosk-dots
 // 依存するスクリプト: core.js(MonitorCore)、alerts-ui.js、table-render.js、
@@ -33,6 +33,7 @@
   const titleEl = document.getElementById("kiosk-title");
   const clockEl = document.getElementById("kiosk-clock");
   const staleEl = document.getElementById("kiosk-stale");
+  const unshownEl = document.getElementById("kiosk-unshown");
   const lightEl = document.getElementById("status-light");
   const mainEl = document.getElementById("kiosk-main");
   const tableEl = document.getElementById("kiosk-table");
@@ -194,7 +195,10 @@
   }
 
   function showAlerts(alerts) {
-    alertUi.update(alerts);
+    // 「出さない」設定のアラートでも、ランプの色は変わる。行が無いので、そのわけを書く
+    const unshown = alertUi.update(alerts);
+    unshownEl.textContent = "出さない設定のアラート " + unshown + " 件";
+    unshownEl.hidden = !unshown;
     setLight(alerts);
     critical = allViews.filter(function (i) {
       return alerts.some(function (a) {

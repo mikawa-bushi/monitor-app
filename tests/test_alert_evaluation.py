@@ -188,8 +188,51 @@ def test_a_disabled_rule_with_the_same_condition_changes_nothing(notified, order
 
 
 # ---------------------------------------------------------------------------
-# HTTP の読み取り経路
+# 条件が同じルール
 # ---------------------------------------------------------------------------
+def test_rules_with_the_same_condition_all_show_and_notify(notified):
+    engine = AlertEngine(
+        _with_rules({"message": "A"}, {"level": "info", "message": "B"}), _settings()
+    )
+    engine.evaluate_view("v", [{"temp": 95}])
+    alerts = [(a["level"], a["message"]) for a in engine.active_alerts()]
+    assert alerts == [("critical", "A"), ("info", "B")]
+    assert [level for _, level in notified] == ["critical", "info"]
+    engine.evaluate_view("v", [{"temp": 20}])
+    assert engine.active_alerts() == []
+    assert [subject for subject, _ in notified][2:] == ["復帰: v"] * 2
+
+
+def test_adding_a_rule_with_the_same_condition_keeps_the_first_one(notified):
+    """発火中の重大なアラートは、同じ条件の軽いアラートを足しても、消しても残る。"""
+    engine = AlertEngine(_config(), _settings())
+    engine.evaluate_view("v", [{"temp": 95}])
+    engine.reconfigure(_with_rules({}, {"level": "info"}))
+    assert _levels(engine) == ["critical"]
+    engine.evaluate_view("v", [{"temp": 95}])
+    assert _levels(engine) == ["critical", "info"]
+    assert [level for _, level in notified] == ["critical", "info"]
+
+    engine.reconfigure(_config())
+    assert _levels(engine) == ["critical"]
+    engine.reconfigure(_with_rules({"level": "info"}))  # 1 つ目を消した
+    assert _levels(engine) == ["info"]
+    engine.evaluate_view("v", [{"temp": 95}])
+    assert len(notified) == 2
+
+
+def test_moving_or_deleting_other_rules_does_not_notify_again(notified):
+    rules = [{"message": "A"}, {"value": 90, "message": "B"}]
+    engine = AlertEngine(_with_rules(*rules), _settings())
+    engine.evaluate_view("v", [{"temp": 95}])
+    for kept in (rules[::-1], rules[1:]):
+        engine.reconfigure(_with_rules(*kept))
+        messages = {alert["message"] for alert in engine.active_alerts()}
+        assert messages == {rule["message"] for rule in kept}
+        engine.evaluate_view("v", [{"temp": 95}])
+    assert len(notified) == 2
+
+
 # ---------------------------------------------------------------------------
 # message の無いルールの文(列の見出しと条件から作る)
 # ---------------------------------------------------------------------------
@@ -258,6 +301,9 @@ def test_alert_display_changes_neither_the_api_nor_the_notifications(notified):
     assert [level for _, level in notified] == ["warning"]
 
 
+# ---------------------------------------------------------------------------
+# HTTP の読み取り経路
+# ---------------------------------------------------------------------------
 def test_paged_get_does_not_evaluate_but_reports_active_alerts(app, evaluations):
     client = TestClient(app)
     page = client.get("/api/views/v", params={"limit": 1}).json()

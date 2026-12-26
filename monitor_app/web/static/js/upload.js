@@ -171,7 +171,7 @@
       tableEl.value = name;
       showTable();
     } catch (e) {
-      show("error", "通信エラーが発生しました");
+      show("error", "サーバーにつながりません");
     } finally {
       submitBtn.disabled = false;
     }
