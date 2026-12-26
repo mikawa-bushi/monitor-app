@@ -1133,7 +1133,7 @@ Errors raised by the app come back as JSON with a code, for example
 - `422 INVALID_PAYLOAD` (a malformed value, or a whole number that does not fit in 64 bits;
   on PostgreSQL/MySQL also text that is too long or a number out of the column's range),
   `422 INVALID_SETTINGS` (the save would add an error, so nothing was saved)
-- `503 DATABASE_BUSY` (the database is locked, for example by a large import; retry after
+- `503 DATABASE_BUSY` (the database is busy, for example with a large import; retry after
   the `Retry-After` seconds)
 - `500` (`DB_SCHEMA_MISMATCH`, `DATABASE_ERROR`, `INTERNAL_ERROR`,
   `QUERY_EXECUTION_ERROR`) with a `ref=` that points to the details in the server log

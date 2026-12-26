@@ -25,7 +25,9 @@ from monitor_app.api.errors import register_exception_handlers
 from monitor_app.db import errors as db_errors
 from monitor_app.db.engine import Database
 from monitor_app.db.registry import TableRegistry
+from monitor_app.main import create_app
 from monitor_app.services.importer import CsvImporter
+from monitor_app.settings.runtime import AppSettings
 
 STMT = "INSERT INTO t ..."
 
@@ -68,6 +70,21 @@ def test_the_api_answers_busy_with_503_and_retry_after(caplog):
     assert res.json()["detail"]["code"] == "DATABASE_BUSY"
     record = next(r for r in caplog.records if "DB busy" in r.getMessage())
     assert record.levelno == logging.WARNING and record.exc_info is None
+
+
+def test_a_write_that_gets_no_connection_in_time_is_told_to_come_back(monkeypatch):
+    """メモリ上の SQLite の接続は 1 本。長い取り込みの間に、待ちきれなかった書き込み。"""
+    config = MonitorConfig(tables={"events": TableDef(columns={"id": "int"})})
+    app = create_app(config, AppSettings(_env_file=None, database_url="sqlite://"))
+    with TestClient(app) as client:
+        db = app.state.db
+        monkeypatch.setattr(db.engine.pool, "_timeout", 0.1)  # ふつうは 30 秒
+        with db.connect():
+            res = client.post("/api/ingest/events", json=[{"id": 1}])
+        assert res.status_code == 503
+        assert res.headers["retry-after"] == "2"
+        assert res.json()["detail"]["code"] == "DATABASE_BUSY"
+        assert client.post("/api/ingest/events", json=[{"id": 1}]).status_code == 200
 
 
 # ---------------------------------------------------------------------------
