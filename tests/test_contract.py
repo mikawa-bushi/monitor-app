@@ -71,7 +71,7 @@ def contract_client():
     client = snapshot.seeded_client(app)
     yield app, client
     client.close()
-    # インメモリ DB(StaticPool の単一の接続)は Services.close() が残すため、ここで閉じる
+    # インメモリ DB(ただ 1 つの接続)は Services.close() が残すため、ここで閉じる
     app.state.services.db.engine.dispose()
 
 

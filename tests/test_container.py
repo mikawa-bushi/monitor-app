@@ -271,7 +271,7 @@ def test_lifespan_starts_tasks_and_closes_db(tmp_path, monkeypatch):
 def test_lifespan_keeps_in_memory_database(tmp_path, url):
     """インメモリ SQLite は lifespan の終了で破棄しない(従来どおりアプリと同じ寿命)。
 
-    StaticPool の単一コネクションを破棄すると表ごと消えるため、lifespan の後に
+    ただ 1 つのコネクションを破棄すると表ごと消えるため、lifespan の後に
     DB の中身を確かめるテストや、同じアプリで 2 回目の lifespan に入る使い方が壊れる。
     """
     app = create_app(_minimal_config(), _settings(tmp_path, database_url=url))
