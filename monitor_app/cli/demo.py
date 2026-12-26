@@ -13,15 +13,15 @@ DB も一時フォルダの中(終了時に削除)で、作業フォルダには
 from __future__ import annotations
 
 import tempfile
+from argparse import ArgumentParser
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import typer
-
 from .. import logging_conf
 from . import server as _server
 from ._common import sqlite_url
+from ._errors import echo
 from .data import run_csv_import
 
 if TYPE_CHECKING:
@@ -56,15 +56,17 @@ def demo_settings(workdir: Path, host: str, port: int) -> AppSettings:
     )
 
 
-def demo_command(
-    host: str | None = typer.Option(
-        None, help="ホスト(既定: MONITOR_HOST または 127.0.0.1)"
-    ),
-    port: int | None = typer.Option(
-        None, help="ポート(既定: MONITOR_PORT または 9990)"
-    ),
-    open_browser: bool = typer.Option(False, "--open", help="起動したらブラウザで開く"),
-) -> None:
+def demo_arguments(parser: ArgumentParser) -> None:
+    _server.address_arguments(parser)
+    parser.add_argument(
+        "--open",
+        dest="open_browser",
+        action="store_true",
+        help="起動したらブラウザで開く",
+    )
+
+
+def demo_command(host: str | None, port: int | None, open_browser: bool) -> None:
     """物流センターの在庫画面のデモを起動する(準備不要。データは架空で、終了すると消える)。"""
     from ..demo import SOURCE, WarehouseSimulator, write_project
     from ..main import create_app, warn_about_unknown_env_keys
@@ -101,17 +103,17 @@ def demo_command(
             f"{_TABLE_LABELS.get(r.table, r.table)} {r.inserted:,}"
             for r in report.results
         )
-        typer.secho(
+        echo(
             "📦 デモ: 物流センターの在庫画面(データは架空。終了すると消えます)",
             bold=True,
         )
-        typer.echo(f"  データ: {counts} 行(今日までの 7 日分)")
-        typer.echo(
+        echo(f"  データ: {counts} 行(今日までの 7 日分)")
+        echo(
             f"  入出庫を {simulator.interval:g} 秒ごとに発生させます"
             "(画面は自動で更新)"
         )
-        typer.echo(f"  この画面の設定: {SOURCE / 'config.py'}")
-        typer.echo(
+        echo(f"  この画面の設定: {SOURCE / 'config.py'}")
+        echo(
             "  自分のプロジェクトにする: "
             "monitor-app startproject my-warehouse --template warehouse"
         )

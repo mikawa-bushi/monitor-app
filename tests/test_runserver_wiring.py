@@ -10,7 +10,7 @@ import socket
 from pathlib import Path
 
 import pytest
-from typer.testing import CliRunner
+from cli_runner import CliRunner
 
 import monitor_app
 from monitor_app import main as main_mod

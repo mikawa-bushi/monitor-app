@@ -18,10 +18,10 @@ from pathlib import Path
 from urllib.parse import quote
 
 import pytest
+from cli_runner import CliRunner
 from contract import helpers
 from fastapi.testclient import TestClient
 from sqlalchemy.engine import make_url
-from typer.testing import CliRunner
 
 from monitor_app.cli import app as cli_app
 from monitor_app.cli import server, zero
@@ -511,7 +511,7 @@ def test_interrupt_before_serving_aborts(tmp_path, runner, monkeypatch):
 
     monkeypatch.setattr(zero, "run_csv_import", interrupted)
     result = runner.invoke(cli_app, ["serve", str(_codes_csv(tmp_path / "i.csv"))])
-    assert result.exit_code not in (0, 143) and calls == []  # click の中断(Aborted!)
+    assert result.exit_code == 130 and calls == []
 
 
 def test_sigterm_handler_is_only_installed_on_the_main_thread():

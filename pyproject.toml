@@ -37,9 +37,6 @@ dependencies = [
     # 2.0.8 未満は PostgreSQL で 256 文字以上の文字列が 255 文字に切り詰められて
     # 保存される(バインド値に ::VARCHAR(255) のキャストが付くため)
     "sqlalchemy>=2.0.8,<3.0",
-    # 0.26 以降は click を同梱し(typer._click)、click への依存と 8.2 未満の
-    # 固定が不要。0.23 以降は例外表示でローカル変数(秘密情報)を出さない
-    "typer>=0.26,<1.0",
     # 3.1.6 未満には既知の脆弱性がある(CVE-2024-22195・CVE-2024-34064・
     # CVE-2024-56201・CVE-2024-56326・CVE-2025-27516)
     "jinja2>=3.1.6,<4.0",
@@ -163,8 +160,8 @@ max-complexity = 20
 "monitor_app/scaffold/*.py" = ["F401"]
 
 [tool.ruff.lint.flake8-bugbear]
-# FastAPI の依存性・パラメータの宣言と Typer の引数の宣言は、既定値に呼び出しを書くのが
-# 正しい使い方なので B008(既定値での関数呼び出し)の対象外にする。
+# FastAPI の依存性・パラメータの宣言は、既定値に呼び出しを書くのが正しい使い方なので
+# B008(既定値での関数呼び出し)の対象外にする。
 extend-immutable-calls = [
     "fastapi.Body",
     "fastapi.Depends",
@@ -173,8 +170,6 @@ extend-immutable-calls = [
     "fastapi.Path",
     "fastapi.Query",
     "fastapi.Security",
-    "typer.Argument",
-    "typer.Option",
 ]
 
 [build-system]

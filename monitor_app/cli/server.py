@@ -11,24 +11,23 @@ import socket
 import threading
 import time
 import webbrowser
+from argparse import ArgumentParser
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager, suppress
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import typer
-
 from .. import __version__, logging_conf
 from ..security import is_loopback_host as is_loopback  # 点検・Host の確認と同じ判定
 from ._common import (
-    CONFIG_HELP,
     check_relative_paths,
+    config_argument,
     fail,
     load_project,
     plan_csv_import,
     same_dir,
 )
-from ._errors import is_address_in_use
+from ._errors import echo, is_address_in_use
 from ._signals import StopRequested, stop_signals
 from .data import run_csv_import
 
@@ -270,36 +269,47 @@ def run_uvicorn(
     )
 
 
-def runserver(
-    config: str = typer.Option("config.py", help=CONFIG_HELP),
-    host: str | None = typer.Option(
-        None, help="ホスト(既定: MONITOR_HOST または 127.0.0.1)"
-    ),
-    port: int | None = typer.Option(
-        None, help="ポート(既定: MONITOR_PORT または 9990)"
-    ),
-    reload: bool = typer.Option(False, "--reload", help="コード変更時に自動リロード"),
-    import_csv: bool = typer.Option(
-        False,
+def address_arguments(parser: ArgumentParser) -> None:
+    """``--host`` と ``--port``(demo・serve・runserver で共通)。"""
+    parser.add_argument("--host", help="ホスト(既定: MONITOR_HOST または 127.0.0.1)")
+    parser.add_argument(
+        "--port", type=int, help="ポート(既定: MONITOR_PORT または 9990)"
+    )
+
+
+def runserver_arguments(parser: ArgumentParser) -> None:
+    config_argument(parser)
+    address_arguments(parser)
+    parser.add_argument(
+        "--reload", action="store_true", help="コード変更時に自動リロード"
+    )
+    parser.add_argument(
         "--import-csv",
+        action="store_true",
         help="起動前に CSV を取り込む(既存行を CSV の内容で置き換える)",
-    ),
-    import_csv_if_empty: bool = typer.Option(
-        False,
+    )
+    parser.add_argument(
         "--import-csv-if-empty",
-        help=(
-            "起動前に、行が 1 件も無いテーブルにだけ CSV を取り込む"
-            "(初回だけ取り込み、画面やフォームで入力した行は再起動しても残す)"
-        ),
-    ),
-    force: bool = typer.Option(
-        False,
+        action="store_true",
+        help="起動前に、行が 1 件も無いテーブルにだけ CSV を取り込む"
+        "(初回だけ取り込み、画面やフォームで入力した行は再起動しても残す)",
+    )
+    parser.add_argument(
         "--force",
-        help=(
-            "--import-csv で、config.py の列が CSV の見出しに無くても置き換える"
-            "(無い列は空になる)"
-        ),
-    ),
+        action="store_true",
+        help="--import-csv で、config.py の列が CSV の見出しに無くても置き換える"
+        "(無い列は空になる)",
+    )
+
+
+def runserver(
+    config: str,
+    host: str | None,
+    port: int | None,
+    reload: bool,
+    import_csv: bool,
+    import_csv_if_empty: bool,
+    force: bool,
 ) -> None:
     """Web サーバー(uvicorn)を起動する。"""
     try:
@@ -343,7 +353,7 @@ def runserver(
         # 無視する設定で起動されたときは無視されるため、そのまま終了コード 0 で終わる
         # (uvicorn の停止と同じ)。
         signal.raise_signal(signal.SIGTERM)
-        raise typer.Exit(0) from None
+        raise SystemExit(0) from None
 
     # app_factory が読む環境変数に設定パスを渡す(config.py のフォルダの .env もそこで読む)。
     os.environ["MONITOR_CONFIG_PATH"] = str(path)
@@ -404,18 +414,18 @@ class _ServingSession(ExitStack):
         open_browser: bool,
     ) -> None:
         if not is_loopback(host) and not settings.api_key:
-            typer.secho(
+            echo(
                 f"警告: {host} で公開していますが API キーが未設定です。同じ"
                 "ネットワークの誰でもデータを変更・削除できます"
                 "(MONITOR_API_KEY を設定してください)",
-                fg=typer.colors.RED,
+                color="red",
                 err=True,
             )
         hint = access_hint(host, port)
         if hint:
-            typer.echo(f"  {hint}")
+            echo(f"  {hint}")
         url = _browser_url(host, port)
-        typer.secho(f"✅ 起動します: {url} (Ctrl+C で終了)", fg=typer.colors.GREEN)
+        echo(f"✅ 起動します: {url} (Ctrl+C で終了)", color="green")
         # uvicorn は停止の処理のあと、受けたシグナルを送り直す(SIGINT は KeyboardInterrupt、
         # SIGTERM はこのブロックでは StopRequested。既定の動作のままだと後片付けの前に
         # プロセスが終わる)。どちらも正常な終了として扱う。
@@ -433,4 +443,4 @@ def serving_session() -> Iterator[_ServingSession]:
         with _ServingSession() as session, stop_signals():
             yield session
     except StopRequested:
-        raise typer.Exit(143) from None
+        raise SystemExit(143) from None

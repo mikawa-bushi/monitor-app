@@ -16,10 +16,10 @@ from __future__ import annotations
 import logging
 
 import pytest
+from cli_runner import CliRunner
 from contract import helpers
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
-from typer.testing import CliRunner
 
 from monitor_app import main as main_mod
 from monitor_app.cli import app
@@ -151,11 +151,9 @@ def test_serve_rejects_ports_out_of_range(tmp_path, runner, monkeypatch):
 
 @pytest.mark.usefixtures("real_port_probe")
 def test_the_port_probe_itself_rejects_ports_out_of_range():
-    import typer
-
     from monitor_app.cli import server
 
-    with pytest.raises(typer.Exit):
+    with pytest.raises(SystemExit):
         server.ensure_port_available("127.0.0.1", 65536)
 
 

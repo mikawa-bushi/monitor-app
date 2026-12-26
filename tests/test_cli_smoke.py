@@ -1,19 +1,16 @@
 """CLI のスモークテスト: すべてのコマンドの ``--help`` と、引数不足時の表示。
 
-インプロセス(``typer.testing.CliRunner``)に加え、利用者と同じ ``python -m monitor_app``
+インプロセス(``CliRunner``)に加え、利用者と同じ ``python -m monitor_app``
 をサブプロセスで 1 回ずつ実行し、エントリポイントの配線まで確かめる。
 """
 
 from __future__ import annotations
 
 import pytest
-import typer.main
+from cli_runner import CliRunner
 from contract import helpers
-from typer.testing import CliRunner
 
-from monitor_app.cli import app
-
-COMMANDS = sorted(typer.main.get_command(app).commands)
+from monitor_app.cli import COMMANDS, app
 
 
 @pytest.fixture(autouse=True)
@@ -38,7 +35,7 @@ def test_app_help_lists_every_command():
 def test_command_help(command):
     result = CliRunner().invoke(app, [command, "--help"])
     assert result.exit_code == 0, result.output
-    assert "Usage" in result.output
+    assert "usage" in result.output
 
 
 def test_help_via_python_m(tmp_path):
@@ -53,7 +50,7 @@ def test_missing_argument_shows_usage_without_traceback():
     result = CliRunner().invoke(app, ["startproject"])
     assert result.exit_code != 0
     assert isinstance(result.exception, SystemExit)  # 例外ではなく usage エラーで終了
-    assert "Usage" in result.output
+    assert "usage" in result.output
     assert "Traceback" not in result.output
 
 
@@ -61,6 +58,6 @@ def test_missing_argument_via_python_m(tmp_path):
     proc = helpers.run_cli("startproject", cwd=tmp_path)
     output = (proc.stdout + proc.stderr).decode("utf-8", "replace")
     assert proc.returncode != 0
-    assert "Usage" in output
+    assert "usage" in output
     assert "Traceback" not in output
     assert list(tmp_path.iterdir()) == []  # 何も作らない

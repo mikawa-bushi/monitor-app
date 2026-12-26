@@ -4,16 +4,15 @@ from __future__ import annotations
 
 import logging
 import os
+from argparse import ArgumentParser
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import typer
-
 from ..settings.loader import ConfigError
 from ._common import (
-    CONFIG_HELP,
+    config_argument,
     fail,
     load_project,
     load_settings,
@@ -22,6 +21,7 @@ from ._common import (
     resolve_config,
     warn_relative_paths,
 )
+from ._errors import echo
 
 if TYPE_CHECKING:
     from ..checks import Issue
@@ -87,8 +87,8 @@ def run_csv_import(
 
 #: check の重要度ごとの見出しと色。
 _LEVELS = (
-    ("error", "エラー", typer.colors.RED),
-    ("warning", "警告", typer.colors.YELLOW),
+    ("error", "エラー", "red"),
+    ("warning", "警告", "yellow"),
     ("info", "情報", None),
 )
 
@@ -99,27 +99,33 @@ def _print_issues(issues: list[Issue]) -> None:
         group = [issue for issue in issues if issue.level == level]
         if not group:
             continue
-        typer.secho(f"{label}({len(group)} 件):", fg=color, bold=True)
+        echo(f"{label}({len(group)} 件):", color=color, bold=True)
         for issue in group:
-            typer.secho(f"  - {issue.message}", fg=color)
+            echo(f"  - {issue.message}", color=color)
             if issue.hint:
-                typer.echo(f"    ヒント: {issue.hint}")
+                echo(f"    ヒント: {issue.hint}")
 
 
-def check(
-    config: str = typer.Option("config.py", help=CONFIG_HELP),
-    data: bool = typer.Option(
-        False, "--data", help="CSV の中身(見出し・型・文字コード)・sources も点検する"
-    ),
-    strict: bool = typer.Option(
-        False, "--strict", help="警告があっても終了コード 1 にする(CI 向け)"
-    ),
-    fix_schema: bool = typer.Option(
-        False,
+def check_arguments(parser: ArgumentParser) -> None:
+    config_argument(parser)
+    parser.add_argument(
+        "--data",
+        action="store_true",
+        help="CSV の中身(見出し・型・文字コード)・sources も点検する",
+    )
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="警告があっても終了コード 1 にする(CI 向け)",
+    )
+    parser.add_argument(
         "--fix-schema",
+        action="store_true",
         help="データベースの表に足りない列を追加してから点検する(migrate と同じ)",
-    ),
-) -> None:
+    )
+
+
+def check(config: str, data: bool, strict: bool, fix_schema: bool) -> None:
     """config.py・SQL・実行時設定・DB の表定義を点検する(起動前の lint)。
 
     エラーがあれば終了コード 1(--strict なら警告でも 1)。
@@ -149,10 +155,10 @@ def check(
     if fix_schema and report is not None and report.missing_columns():
         if has_errors(issues):
             # 誤りのある設定に合わせて DB を変えない
-            typer.secho(
+            echo(
                 "エラーがあるため、足りない列の追加(--fix-schema)は行いません"
                 "(エラーを直してから実行してください)",
-                fg=typer.colors.YELLOW,
+                color="yellow",
             )
         else:
             apply_missing_columns(settings, cfg, report)
@@ -171,9 +177,9 @@ def check(
     if strict and warnings:
         fail(f"❌ --strict のため、警告があると失敗にします({summarize(issues)})")
     counts = f"({summarize(issues)})" if issues else ""
-    typer.secho(
+    echo(
         f"✅ OK — テーブル {len(cfg.tables)} 件 / ビュー {len(cfg.views)} 件{counts}",
-        fg=typer.colors.GREEN,
+        color="green",
     )
 
 
@@ -190,12 +196,12 @@ def _print_project_summary(
     from ..db.engine import describe_url
 
     plan = plan_csv_import(settings, cfg)
-    typer.echo(f"設定: {os.path.abspath(path)}")
-    typer.echo(f"データベース: {describe_url(settings.database_url)}")
-    typer.echo(f"CSV: {plan.describe()}")
+    echo(f"設定: {os.path.abspath(path)}")
+    echo(f"データベース: {describe_url(settings.database_url)}")
+    echo(f"CSV: {plan.describe()}")
     warning = plan.warning()
     if warning:
-        typer.secho(f"⚠️  {warning}", fg=typer.colors.YELLOW)
+        echo(f"⚠️  {warning}", color="yellow")
 
 
 class _SummaryOwnsTheMessages(logging.Filter):
@@ -242,7 +248,7 @@ def _print_result(result: TableImportResult, cfg: MonitorConfig) -> None:
 
     refused = " — 置換を中止(既存の行を残しました)" if result.refused else ""
     existing = f"、既存 {result.duplicates} 行" if result.duplicates else ""
-    typer.echo(
+    echo(
         f"  {result.table}: {result.inserted} 行 (skip {result.skipped}{existing})"
         f"{refused}"
     )
@@ -252,46 +258,46 @@ def _print_result(result: TableImportResult, cfg: MonitorConfig) -> None:
         else None
     )
     if result.matched:
-        typer.echo(f"    一致した列: {_columns(result.matched)}")
+        echo(f"    一致した列: {_columns(result.matched)}")
     if result.renamed:
         pairs = [
             f"'{_visible(cell)}' → {column}" for cell, column in result.renamed.items()
         ]
-        typer.echo(f"    表記ゆれを対応付けた列: {_columns(pairs)}")
+        echo(f"    表記ゆれを対応付けた列: {_columns(pairs)}")
     if result.missing:
         tdef = cfg.tables[result.table]
         auto = "・自動採番" if tdef.numbers_own_keys else ""
         missing = [
             f"{c}(主キー{auto})" if c == tdef.primary_key else c for c in result.missing
         ]
-        typer.echo(f"    CSV に無い列: {_columns(missing)}")
+        echo(f"    CSV に無い列: {_columns(missing)}")
     if result.unknown:
         unknown = [_visible(cell) for cell in result.unknown]
-        typer.echo(f"    取り込まない CSV の列: {_columns(unknown)}")
+        echo(f"    取り込まない CSV の列: {_columns(unknown)}")
     for warning in result.warnings:
         if warning == expected:
-            typer.echo(f"    {warning}")
+            echo(f"    {warning}")
             continue
-        typer.secho(f"    ⚠️  {warning}", fg=typer.colors.YELLOW)
+        echo(f"    ⚠️  {warning}", color="yellow")
 
 
-def import_csv(
-    config: str = typer.Option("config.py", help=CONFIG_HELP),
-    keep: bool = typer.Option(False, "--keep", help="既存行を消さずに追記する"),
-    if_empty: bool = typer.Option(
-        False,
+def import_csv_arguments(parser: ArgumentParser) -> None:
+    config_argument(parser)
+    parser.add_argument("--keep", action="store_true", help="既存行を消さずに追記する")
+    parser.add_argument(
         "--if-empty",
-        help=(
-            "行が 1 件も無いテーブルにだけ取り込む"
-            "(runserver --import-csv-if-empty と同じ。入力済みの行を残す)"
-        ),
-    ),
-    force: bool = typer.Option(
-        False,
+        action="store_true",
+        help="行が 1 件も無いテーブルにだけ取り込む"
+        "(runserver --import-csv-if-empty と同じ。入力済みの行を残す)",
+    )
+    parser.add_argument(
         "--force",
+        action="store_true",
         help="config.py の列が CSV の見出しに無くても置き換える(無い列は空になる)",
-    ),
-) -> None:
+    )
+
+
+def import_csv(config: str, keep: bool, if_empty: bool, force: bool) -> None:
     """csv/ フォルダの CSV をデータベースへ取り込む。
 
     既定は置き換え(テーブルの行を CSV の内容にする)。CSV の見出しに config.py の
@@ -314,9 +320,9 @@ def import_csv(
     for r in report.results:
         _print_result(r, cfg)
     for table in report.skipped_tables:
-        typer.echo(f"  {table}: 行があるため取り込みませんでした(--if-empty)")
+        echo(f"  {table}: 行があるため取り込みませんでした(--if-empty)")
     for unmatched in report.unmatched_files:
-        typer.secho(f"  ⚠️  {unmatched.message}", fg=typer.colors.YELLOW)
+        echo(f"  ⚠️  {unmatched.message}", color="yellow")
 
     refused = [r.table for r in report.results if r.refused]
     if refused:
@@ -332,15 +338,17 @@ def import_csv(
         if report.total_duplicates
         else ""
     )
-    typer.secho(
+    echo(
         f"✅ 取り込み完了: 合計 {report.total_inserted} 行{duplicates}",
-        fg=typer.colors.GREEN,
+        color="green",
     )
 
 
-def sync_sources(
-    config: str = typer.Option("config.py", help=CONFIG_HELP),
-) -> None:
+def sync_sources_arguments(parser: ArgumentParser) -> None:
+    config_argument(parser)
+
+
+def sync_sources(config: str) -> None:
     """全ソースを 1 回同期する(sources が定義されていない場合は何もしない)。
 
     取り込めないソースがあっても残りのソースは取り込み、終了コード 1 にする
@@ -349,7 +357,7 @@ def sync_sources(
     # CSV のフォルダは使わない(config.py のフォルダとのずれは警告だけ)
     _path, settings, cfg = load_project(config, csv=False)
     if not cfg.sources:
-        typer.echo("sources が定義されていません")
+        echo("sources が定義されていません")
         return
 
     from ..container import build_source_connectors
@@ -366,13 +374,13 @@ def sync_sources(
             except Exception as exc:  # noqa: BLE001 - 1 ソースの失敗で他を止めない
                 result = PollResult(error=str(exc))
             if result.error is not None:
-                typer.secho(f"  {name}: エラー — {result.error}", fg=typer.colors.RED)
+                echo(f"  {name}: エラー — {result.error}", color="red")
                 failed.append(name)
             elif result.missing:
                 path = os.path.abspath(connector.path)
-                typer.echo(f"  {name}: 0 行(ファイルがまだありません: {path})")
+                echo(f"  {name}: 0 行(ファイルがまだありません: {path})")
             else:
-                typer.echo(f"  {name}: {result.inserted} 行")
+                echo(f"  {name}: {result.inserted} 行")
                 total += result.inserted
 
     if failed:
@@ -380,4 +388,4 @@ def sync_sources(
             f"❌ 取り込めなかったソースが {len(failed)} 件あります: {', '.join(failed)}"
             f"(ほかのソースは取り込み済み: 合計 {total} 行)"
         )
-    typer.secho(f"✅ 同期完了: 合計 {total} 行", fg=typer.colors.GREEN)
+    echo(f"✅ 同期完了: 合計 {total} 行", color="green")

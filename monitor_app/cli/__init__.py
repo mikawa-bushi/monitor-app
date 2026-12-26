@@ -1,81 +1,143 @@
-"""Typer ベースの CLI。
+"""CLI の入口(:func:`app`)と、コマンドの一覧(:data:`COMMANDS`)。
 
 v1 と異なり ``startproject`` はアプリ本体をコピーしない。生成するのは
 ``config.py`` とサンプル CSV だけで、本体はパッケージから参照する。
 これにより ``pip install -U monitor-app`` だけで UI・API が更新される。
 
-コマンドは役割ごとのモジュールに置き、ここで登録する: ``demo``(demo: 準備なしで
-動くデモ)・``project``(startproject)・
+コマンドは役割ごとのモジュールに、処理の関数と引数を定義する関数(``..._arguments``)を
+並べて置く: ``demo``(demo: 準備なしで動くデモ)・``project``(startproject)・
 ``zero``(serve: 設定ファイルなしの起動)・``server``(runserver)・
 ``data``(check / import-csv / sync-sources)・``maintenance``(migrate / backup /
 restore: データベースの保守)・``deploy``(deploy: 配備用ファイルの生成)。
-``--help`` の一覧はここで登録した順(まず試す → 始め方 → 起動 → 点検・取り込み → 保守
-→ 配備)。
-設定の読み込みなどの共通処理は ``_common``、既知のエラーの短い表示とコマンド群
-(:class:`~monitor_app.cli._errors.MonitorGroup`)は ``_errors``、停止のシグナルの扱いは
-``_signals`` にまとめる。
+引数の読み取りとヘルプの表示は ``_args``、設定の読み込みなどの共通処理は ``_common``、
+表示(:func:`~monitor_app.cli._errors.echo`)と既知のエラーの短い説明は ``_errors``、
+停止のシグナルの扱いは ``_signals`` にまとめる。
 """
 
 from __future__ import annotations
 
-import typer
+import argparse
+import sys
+from typing import NoReturn
 
 from .. import __version__
-from ._errors import MonitorGroup
-from .data import check, import_csv, sync_sources
-from .demo import demo_command
-from .deploy import deploy_command
-from .maintenance import backup, migrate, restore
-from .project import startproject
-from .server import runserver
-from .zero import serve
-
-app = typer.Typer(
-    cls=MonitorGroup,
-    add_completion=False,
-    help="monitor-app コマンドラインツール",
-    # 例外表示にローカル変数を出さない(API キーや DB パスワードが漏れるため)。
-    pretty_exceptions_show_locals=False,
+from ._args import did_you_mean, expand_args, new_parser, parse_args
+from ._errors import make_streams_safe, run_command
+from .data import (
+    check,
+    check_arguments,
+    import_csv,
+    import_csv_arguments,
+    sync_sources,
+    sync_sources_arguments,
 )
+from .demo import demo_arguments, demo_command
+from .deploy import deploy_arguments, deploy_command
+from .maintenance import (
+    backup,
+    backup_arguments,
+    migrate,
+    migrate_arguments,
+    restore,
+    restore_arguments,
+)
+from .project import startproject, startproject_arguments
+from .server import runserver, runserver_arguments
+from .zero import serve, serve_arguments
+
+#: コマンド名 → (処理の関数, 引数を定義する関数)。--help の一覧はこの順
+#: (まず試す → 始め方 → 起動 → 点検・取り込み → 保守 → 配備)。
+COMMANDS = {
+    "demo": (demo_command, demo_arguments),
+    "startproject": (startproject, startproject_arguments),
+    "serve": (serve, serve_arguments),
+    "runserver": (runserver, runserver_arguments),
+    "check": (check, check_arguments),
+    "import-csv": (import_csv, import_csv_arguments),
+    "sync-sources": (sync_sources, sync_sources_arguments),
+    "migrate": (migrate, migrate_arguments),
+    "backup": (backup, backup_arguments),
+    "restore": (restore, restore_arguments),
+    "deploy": (deploy_command, deploy_arguments),
+}
 
 
-def _print_version(value: bool) -> None:
-    if value:
-        typer.echo(f"monitor-app {__version__}")
-        raise typer.Exit()
-
-
-@app.callback()
-def main(
-    version: bool = typer.Option(
-        False,
+def main_parser(prog_name: str) -> argparse.ArgumentParser:
+    """コマンドの前に書く全体のオプションと、ヘルプに出すコマンドの一覧。"""
+    parser = new_parser(prog_name, "monitor-app コマンドラインツール")
+    parser.usage = "%(prog)s [-h] [--version] [--debug] COMMAND ..."
+    parser.add_argument(
         "--version",
         "-V",
-        callback=_print_version,
-        is_eager=True,
+        action="version",
+        version=f"monitor-app {__version__}",
         help="バージョンを表示して終了する",
-    ),
-    debug: bool = typer.Option(
-        False,
+    )
+    parser.add_argument(
         "--debug",
+        action="store_true",
         help="エラー時に詳細なトレースバックを表示する(MONITOR_DEBUG=1 と同じ)",
-    ),
-) -> None:
-    # 共通オプションの受け口。--debug の値は MonitorGroup がエラー表示の
-    # 切り替えに使う(コンテキストの params 経由)。
-    pass
+    )
+    # 一覧に出すためだけの引数。コマンド名は _run が読む
+    listing = parser.add_argument_group("commands")
+    for name, (command, _) in COMMANDS.items():
+        summary = (command.__doc__ or "").partition("\n")[0]
+        listing.add_argument(name, nargs="?", help=summary)
+    return parser
 
 
-app.command("demo")(demo_command)
-app.command()(startproject)
-app.command()(serve)
-app.command()(runserver)
-app.command()(check)
-app.command("import-csv")(import_csv)
-app.command("sync-sources")(sync_sources)
-app.command()(migrate)
-app.command()(backup)
-app.command()(restore)
-app.command("deploy")(deploy_command)
+def command_parser(prog_name: str, name: str) -> argparse.ArgumentParser:
+    """コマンド ``name`` の引数。説明は処理の関数の docstring。"""
+    command, add_arguments = COMMANDS[name]
+    parser = new_parser(f"{prog_name} {name}", command.__doc__)
+    add_arguments(parser)
+    return parser
+
+
+def _run(args: list[str], prog_name: str) -> None:
+    # 全体のオプションはコマンドの前だけ、コマンドのオプションは後ろだけに書ける
+    rest = list(args)
+    global_options = []
+    while rest and rest[0].startswith("-") and rest[0] not in ("-", "--"):
+        global_options.append(rest.pop(0))
+    parser = main_parser(prog_name)
+    debug = parse_args(parser, global_options)["debug"]
+    if rest[:1] == ["--"]:
+        del rest[0]
+    if not rest:
+        parser.error("コマンドを指定してください")
+    name = rest.pop(0)
+    if name not in COMMANDS:
+        parser.error(
+            f"'{name}' というコマンドはありません{did_you_mean(name, COMMANDS)}"
+        )
+    command, _ = COMMANDS[name]
+    options = parse_args(command_parser(prog_name, name), rest)
+    run_command(name, command, options, debug=debug)
+
+
+def app(args: list[str] | None = None, prog_name: str = "monitor-app") -> NoReturn:
+    """``args``(省略時はコマンドラインの引数)のコマンドを実行し、SystemExit で終わる。"""
+    make_streams_safe()
+    if args is None:
+        args = sys.argv[1:]
+        if sys.platform == "win32":
+            args = expand_args(args)
+    try:
+        try:
+            _run(args, prog_name)
+        finally:
+            # argparse は書いた内容を flush せず、書き込みの失敗も知らせない
+            for stream in (sys.stdout, sys.stderr):
+                if stream is not None:
+                    stream.flush()
+    except KeyboardInterrupt:
+        raise SystemExit(130) from None
+    except BrokenPipeError:
+        # 読む側が先に終わった(| head など)。Python の終了時の flush でエラーを出さない
+        sys.stdout = sys.stderr = None
+        raise SystemExit(1) from None
+    raise SystemExit(0)
+
 
 __all__ = ["app"]

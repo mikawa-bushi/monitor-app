@@ -14,8 +14,8 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
+from cli_runner import CliRunner
 from contract import helpers
-from typer.testing import CliRunner
 
 from monitor_app.cli import app, maintenance
 

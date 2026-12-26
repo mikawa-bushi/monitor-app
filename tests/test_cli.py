@@ -1,4 +1,4 @@
-"""Typer CLI の単体テスト(``CliRunner``)。
+"""CLI の単体テスト(``CliRunner``)。
 
 実サーバ起動やネットワークは行わず、scaffold 生成・設定検証・CSV 取り込み・
 ソース同期・``runserver``(uvicorn はモック)の各コマンドの分岐を検証する。
@@ -13,7 +13,7 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
-from typer.testing import CliRunner
+from cli_runner import CliRunner
 
 from monitor_app.cli import app
 

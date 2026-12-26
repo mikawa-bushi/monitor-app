@@ -12,10 +12,10 @@ import logging
 import sqlite3
 
 import pytest
+from cli_runner import CliRunner
 from contract import helpers
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import DBAPIError
-from typer.testing import CliRunner
 
 import monitor_app.db.bulk as bulk_mod
 from monitor_app import MonitorConfig, TableDef

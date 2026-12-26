@@ -11,7 +11,7 @@ import errno
 import socket
 
 import pytest
-from typer.testing import CliRunner
+from cli_runner import CliRunner
 
 from monitor_app.cli import app
 from monitor_app.cli import data as data_mod

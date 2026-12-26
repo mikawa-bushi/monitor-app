@@ -14,11 +14,11 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
+from cli_runner import CliRunner
 from contract import helpers
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.exc import DBAPIError
-from typer.testing import CliRunner
 
 from monitor_app import MonitorConfig, Retention, TableDef, ViewDef
 from monitor_app.cli import app as cli_app

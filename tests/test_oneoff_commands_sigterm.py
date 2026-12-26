@@ -15,8 +15,8 @@ import sys
 import time
 
 import pytest
+from cli_runner import CliRunner
 from contract import helpers
-from typer.testing import CliRunner
 
 from monitor_app.cli import app
 from monitor_app.cli._errors import SELF_MANAGED_SIGNAL_COMMANDS

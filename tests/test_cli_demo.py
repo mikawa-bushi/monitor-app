@@ -16,10 +16,10 @@ import time
 from pathlib import Path
 
 import pytest
+from cli_runner import CliRunner
 from contract import helpers
 from fastapi.testclient import TestClient
 from sqlalchemy.engine import make_url
-from typer.testing import CliRunner
 
 from monitor_app.cli import app as cli_app
 from monitor_app.cli import demo as demo_mod
@@ -288,7 +288,7 @@ def test_interrupt_before_serving_aborts_and_cleans_up(runner, temp_root, monkey
 
     monkeypatch.setattr(demo_mod, "run_csv_import", interrupted)
     result = runner.invoke(cli_app, ["demo"])
-    assert result.exit_code not in (0, 143) and calls == []  # click の中断(Aborted!)
+    assert result.exit_code == 130 and calls == []
     assert list(temp_root.iterdir()) == []
 
 

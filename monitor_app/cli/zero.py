@@ -15,15 +15,15 @@ from __future__ import annotations
 
 import logging
 import tempfile
+from argparse import ArgumentParser
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import typer
-
 from . import server as _server
 from ._common import fail, load_settings, sqlite_url
+from ._errors import echo
 from .data import run_csv_import
 
 if TYPE_CHECKING:
@@ -108,29 +108,27 @@ def _encoding_label(encoding: str) -> str:
 
 def print_inferred_project(project: InferredProject) -> None:
     """推論した設定(ファイル → テーブル・列の型・主キー・グラフ・注意)を表示する。"""
-    typer.secho(
+    echo(
         f"CSV {len(project.files)} ファイルから設定を推論しました: {project.csv_dir}",
         bold=True,
     )
     for item in project.files:
-        typer.echo(
+        echo(
             f"  {item.path.name} → テーブル {item.table}"
             f"({_encoding_label(item.encoding)}・{item.rows_label})"
         )
         columns = ", ".join(
             f"{name}:{logical}" for name, logical in item.columns.items()
         )
-        typer.echo(f"    列: {columns}")
+        echo(f"    列: {columns}")
         auto = "(自動採番)" if item.synthetic_pk else ""
-        typer.echo(f"    主キー: {item.primary_key}{auto}")
+        echo(f"    主キー: {item.primary_key}{auto}")
         if item.chart_y:
-            typer.echo(
-                f"    グラフ: 折れ線 x={item.chart_x} / y={', '.join(item.chart_y)}"
-            )
+            echo(f"    グラフ: 折れ線 x={item.chart_x} / y={', '.join(item.chart_y)}")
         for note in item.notes:
-            typer.secho(f"    注意: {note}", fg=typer.colors.YELLOW)
+            echo(f"    注意: {note}", color="yellow")
     for note in project.notes:
-        typer.secho(f"  注意: {note}", fg=typer.colors.YELLOW)
+        echo(f"  注意: {note}", color="yellow")
 
 
 def _write_config(path: Path, project: InferredProject) -> None:
@@ -152,8 +150,8 @@ def _write_config(path: Path, project: InferredProject) -> None:
             f"{path} に書き出せません: {exc.strerror or exc}",
             "書き込みできる場所のファイル名を --write-config に指定してください",
         )
-    typer.secho(f"✅ 設定を書き出しました: {path}", fg=typer.colors.GREEN)
-    typer.echo(
+    echo(f"✅ 設定を書き出しました: {path}", color="green")
+    echo(
         f"   この設定で運用するには、.env に MONITOR_CSV_DIR={project.csv_dir} を書き、"
         f"monitor-app runserver --config {path} --import-csv-if-empty で起動します"
     )
@@ -199,11 +197,11 @@ def _print_appended(counts: dict[str, int | None]) -> None:
     """``--append`` の起動前の取り込み(:meth:`IngestWatcher.import_existing`)の結果。"""
     for table, inserted in counts.items():
         if inserted is None:
-            typer.echo(
+            echo(
                 f"  取り込み {table}: 既存の行を残し、CSV の末尾から追記を取り込みます"
             )
         else:
-            typer.echo(f"  取り込み {table}: {inserted:,} 行")
+            echo(f"  取り込み {table}: {inserted:,} 行")
 
 
 def _shown_warnings(report: ImportReport) -> set[str]:
@@ -217,14 +215,14 @@ def _shown_warnings(report: ImportReport) -> set[str]:
 
 def _print_import(report: ImportReport) -> None:
     for result in report.results:
-        typer.echo(
+        echo(
             f"  取り込み {result.table}: {result.inserted:,} 行 (skip {result.skipped})"
         )
         for warning in result.warnings[:MAX_IMPORT_WARNINGS]:
-            typer.secho(f"    ⚠️  {warning}", fg=typer.colors.YELLOW)
+            echo(f"    ⚠️  {warning}", color="yellow")
         rest = len(result.warnings) - MAX_IMPORT_WARNINGS
         if rest > 0:
-            typer.secho(f"    ⚠️  ほか {rest} 件の警告", fg=typer.colors.YELLOW)
+            echo(f"    ⚠️  ほか {rest} 件の警告", color="yellow")
 
 
 class _HoldRecords(logging.Filter):
@@ -262,38 +260,54 @@ def _summary_replaces_import_logs() -> Iterator[set[str]]:
                 logger.handle(record)
 
 
-def serve(
-    paths: list[Path] | None = typer.Argument(
-        None,
+def serve_arguments(parser: ArgumentParser) -> None:
+    parser.add_argument(
+        "paths",
+        nargs="*",
+        type=Path,
         help="CSV ファイル(同じフォルダのもの)かフォルダ。"
         "既定: ./csv があればそこ、なければ現在のフォルダ",
-        show_default=False,
-    ),
-    host: str | None = typer.Option(
-        None, help="ホスト(既定: MONITOR_HOST または 127.0.0.1)"
-    ),
-    port: int | None = typer.Option(
-        None, help="ポート(既定: MONITOR_PORT または 9990)"
-    ),
-    db: Path | None = typer.Option(
-        None,
+    )
+    _server.address_arguments(parser)
+    parser.add_argument(
         "--db",
+        type=Path,
+        metavar="FILE",
         help="データを保存する SQLite ファイル(既定: 一時ファイル。終了時に削除)",
-    ),
-    append: bool = typer.Option(
-        False,
+    )
+    parser.add_argument(
         "--append",
+        action="store_true",
         help="CSV に追記された行だけを取り込む(ログ・計測値など追記される CSV 向け)",
-    ),
-    no_watch: bool = typer.Option(
-        False, "--no-watch", help="CSV の変更を監視しない(起動時に 1 回だけ取り込む)"
-    ),
-    write_config: Path | None = typer.Option(
-        None,
+    )
+    parser.add_argument(
+        "--no-watch",
+        action="store_true",
+        help="CSV の変更を監視しない(起動時に 1 回だけ取り込む)",
+    )
+    parser.add_argument(
         "--write-config",
+        type=Path,
+        metavar="FILE",
         help="推論した設定を config.py として書き出す(既存のファイルは上書きしない)",
-    ),
-    open_browser: bool = typer.Option(False, "--open", help="起動したらブラウザで開く"),
+    )
+    parser.add_argument(
+        "--open",
+        dest="open_browser",
+        action="store_true",
+        help="起動したらブラウザで開く",
+    )
+
+
+def serve(
+    paths: list[Path],
+    host: str | None,
+    port: int | None,
+    db: Path | None,
+    append: bool,
+    no_watch: bool,
+    write_config: Path | None,
+    open_browser: bool,
 ) -> None:
     """設定ファイルなしで、CSV からダッシュボードを起動する(型・グラフを自動推論)。"""
     from ..main import create_app, warn_about_unknown_env_keys
@@ -301,7 +315,7 @@ def serve(
 
     base = load_settings()
     warn_about_unknown_env_keys(base)
-    targets = list(paths) if paths else [_default_path()]
+    targets = paths or [_default_path()]
     try:
         project = infer_project(
             targets, encodings=inference_encodings(base), bound_all_views=append
@@ -383,8 +397,8 @@ def serve(
             where = "一時ファイル(終了時に削除。残すには --db FILE)"
         else:
             where = str(db_path)
-        typer.echo(f"  データ: {where}")
+        echo(f"  データ: {where}")
         if not no_watch:
             mode = "追記された行だけ" if append else "変更されたファイルを置き換えて"
-            typer.echo(f"  CSV の変更を監視し、{mode}取り込みます")
+            echo(f"  CSV の変更を監視し、{mode}取り込みます")
         session.serve(app, settings, host, port, open_browser=open_browser)

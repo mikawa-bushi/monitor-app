@@ -14,9 +14,9 @@ import importlib.util
 import sys
 
 import pytest
+from cli_runner import CliRunner
 from contract import helpers
 from sqlalchemy.exc import NoSuchModuleError
-from typer.testing import CliRunner
 
 from monitor_app.cli import app
 from monitor_app.cli._errors import explain_error

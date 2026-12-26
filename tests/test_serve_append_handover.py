@@ -16,10 +16,10 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
+from cli_runner import CliRunner
 from contract import helpers
 from fastapi.testclient import TestClient
 from sqlalchemy.engine import make_url
-from typer.testing import CliRunner
 
 from monitor_app import MonitorConfig, TableDef
 from monitor_app.cli import app as cli_app

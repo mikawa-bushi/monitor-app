@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import argparse
 import csv
 import importlib
 import inspect
@@ -297,80 +298,51 @@ def _operation(op: dict) -> dict:
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
-#: click の型名の表記ゆれ(版によって "text"/"str" など)を吸収する。
-_CLI_TYPE_ALIASES = {
-    "text": "str",
-    "string": "str",
-    "integer": "int",
-    "integer range": "int range",
-    "boolean": "bool",
-}
-
-
 def cli_contract() -> dict:
-    """Typer アプリ(``monitor_app.cli:app``)のコマンドと引数・オプション。"""
-    import typer.main
+    """CLI(``monitor_app.cli``)のコマンドと引数・オプション。"""
+    from monitor_app.cli import COMMANDS, command_parser, main_parser
 
-    from monitor_app.cli import app
-
-    group = typer.main.get_command(app)
+    # 全体の位置引数は、ヘルプに並べるコマンドの一覧
+    group = _cli_params(main_parser("monitor-app"))
     return {
-        "group_params": [_cli_param(p) for p in group.params],
+        "group_params": [param for param in group if param["kind"] == "option"],
         "commands": {
-            name: {"params": [_cli_param(p) for p in command.params]}
-            for name, command in sorted(group.commands.items())
+            name: {"params": _cli_params(command_parser("monitor-app", name))}
+            for name in sorted(COMMANDS)
         },
     }
 
 
-#: typer 0.29 がパスの種類に付ける名前 → click の表記(ほかは同じ)。
-_CLI_PATH_KINDS = {"dir": "directory"}
-
-
-def _cli_type_name(param: Any) -> str:
-    """引数・オプションの型名(click の表記)。
-
-    typer 0.29 以降のパラメータは click の型(``param.type``)を持たず、Python の型と
-    制約(範囲・パスの種類・選択肢)を ``type_descriptor`` に持つ。そこから click と
-    同じ表記を作る。型だけを見ると、``min=`` を足すような変更を見逃す。
-    """
-    click_type = getattr(param, "type", None)
-    if click_type is not None:
-        return str(getattr(click_type, "name", type(click_type).__name__)).lower()
-    descriptor = param.type_descriptor
-    info = descriptor.parameter_info
-    if descriptor.is_tuple:
-        raise NotImplementedError(f"{param.name}: タプルの型名は未対応です")
-    if info.parser is not None:
-        return info.parser.__name__.lower()
-    if descriptor.is_choice:
-        return "choice"
-    if descriptor.is_file:
-        return "filename"
-    annotation = descriptor.annotation
-    (item,) = typing.get_args(annotation) or (annotation,)  # list[Path] → Path
-    if item in (int, float) and (info.min is not None or info.max is not None):
-        return f"{item.__name__} range"
-    if item is Path:
-        return _CLI_PATH_KINDS.get(descriptor.path_type, descriptor.path_type)
-    return item.__name__.lower()
-
-
-def _cli_param(param: Any) -> dict:
-    type_name = _cli_type_name(param)
-    default = param.default
-    return {
-        "name": param.name,
-        "kind": param.param_type_name,  # "option" / "argument"
-        "opts": list(param.opts),
-        "secondary_opts": list(param.secondary_opts),
-        "is_flag": bool(getattr(param, "is_flag", False)),
-        "default": "<callable>" if callable(default) else to_jsonable(default),
-        "required": bool(param.required),
-        "multiple": bool(param.multiple),
-        "nargs": param.nargs,
-        "type": _CLI_TYPE_ALIASES.get(type_name, type_name),
-    }
+def _cli_params(parser: argparse.ArgumentParser) -> list[dict]:
+    """``--help`` を除く引数・オプション(ベースラインを作った click の表記にする)。"""
+    params = []
+    for action in parser._actions:
+        if action.dest == "help":
+            continue
+        is_flag = action.nargs == 0
+        if is_flag:
+            type_name = "bool"
+        elif action.choices:
+            type_name = "choice"
+        else:
+            type_name = action.type.__name__.lower() if action.type else "str"
+        # --version には既定値が無い
+        default = False if action.default == argparse.SUPPRESS else action.default
+        params.append(
+            {
+                "name": action.dest,
+                "kind": "option" if action.option_strings else "argument",
+                "opts": list(action.option_strings) or [action.dest],
+                "secondary_opts": [],
+                "is_flag": is_flag,
+                "default": to_jsonable(default),
+                "required": action.required,
+                "multiple": False,
+                "nargs": -1 if action.nargs == "*" else 1,
+                "type": type_name,
+            }
+        )
+    return params
 
 
 # ---------------------------------------------------------------------------

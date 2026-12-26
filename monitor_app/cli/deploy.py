@@ -3,9 +3,8 @@
 from __future__ import annotations
 
 import shlex
+from argparse import ArgumentParser
 from pathlib import Path
-
-import typer
 
 from ..deploy import (
     DeployError,
@@ -17,6 +16,7 @@ from ..deploy import (
     write_deploy_files,
 )
 from ._common import fail
+from ._errors import echo
 
 #: 対象ごとの見出し。
 _TITLES = {"systemd": "Linux・systemd", "windows": "Windows"}
@@ -63,24 +63,24 @@ def _ensure_api_key(project: Path) -> None:
     try:
         result = ensure_api_key(project)
     except DeployError as exc:
-        typer.secho(
+        echo(
             f"⚠️  {exc}。.env に MONITOR_API_KEY=<推測されにくい文字列> を書いてください",
-            fg=typer.colors.YELLOW,
+            color="yellow",
         )
         return
     if result.generated:
-        typer.secho(
+        echo(
             f"✅ API キーを生成して {result.path} に書きました(MONITOR_API_KEY)。",
-            fg=typer.colors.GREEN,
+            color="green",
         )
-        typer.echo(
+        echo(
             "  データの追加・変更・削除には、画面のログインでこのキーを入力します"
             "(API では X-API-Key ヘッダ)。閲覧はキーなしでできます"
         )
     for problem in result.problems:
-        typer.secho(
+        echo(
             f"⚠️  {result.path}: {problem.message}({problem.hint})",
-            fg=typer.colors.YELLOW,
+            color="yellow",
         )
 
 
@@ -112,31 +112,29 @@ def generate(
 
     root = Path(project).expanduser().resolve()
     if written:
-        typer.secho(
-            f"✅ デプロイ用のファイルを作成しました: {root}", fg=typer.colors.GREEN
-        )
+        echo(f"✅ デプロイ用のファイルを作成しました: {root}", color="green")
         for file in written:
-            typer.echo(f"  {file.path.name}({_TITLES[file.target]})")
+            echo(f"  {file.path.name}({_TITLES[file.target]})")
     if skipped:
         names = ", ".join(file.path.name for file in skipped)
-        typer.secho(
+        echo(
             f"⚠️  既にあるため上書きしませんでした: {names}(上書きするには --force)",
-            fg=typer.colors.YELLOW,
+            color="yellow",
         )
     if is_ephemeral_python():
-        typer.secho(
+        echo(
             "⚠️  uvx などの一時的な環境の Python を起動ファイルに書きました。この環境が"
             "消えると起動できません。uv tool install monitor-app(または pip install)"
             "で入れてから、もう一度生成してください",
-            fg=typer.colors.YELLOW,
+            color="yellow",
         )
     for target in foreign_targets(dict.fromkeys(file.target for file in written)):
         where, command = _REGENERATE[target]
         names = ", ".join(f.path.name for f in written if f.target == target)
-        typer.secho(
+        echo(
             f"⚠️  {names} には、この PC の Python とフォルダのパスを書きました。"
             f"{where}で「{command}」を実行して作り直してください",
-            fg=typer.colors.YELLOW,
+            color="yellow",
         )
     _ensure_api_key(root)
 
@@ -170,38 +168,46 @@ def _check_config(
             f"このままでは {' / '.join(_TITLES[t] for t in targets)} の起動ファイルが"
             "起動に失敗します。それでも生成するなら --force を付けてください",
         )
-    typer.secho(f"⚠️  {message}", fg=typer.colors.YELLOW)
+    echo(f"⚠️  {message}", color="yellow")
+
+
+def deploy_arguments(parser: ArgumentParser) -> None:
+    parser.add_argument(
+        "targets",
+        nargs="*",
+        metavar="TARGET",
+        help="生成する対象: systemd / windows / all"
+        "(既定: この OS 向けのもの。Linux なら systemd、Windows なら windows)。"
+        "複数指定やカンマ区切りもできる",
+    )
+    parser.add_argument(
+        "--project",
+        type=Path,
+        default=Path("."),
+        metavar="DIR",
+        help="プロジェクトのフォルダ(config.py のある場所)。既定: %(default)s",
+    )
+    parser.add_argument(
+        "--force", action="store_true", help="既にあるファイルも上書きする"
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        help="待ち受けるポート(既定: .env の MONITOR_PORT または 9990)",
+    )
+    parser.add_argument(
+        "--config",
+        help="設定ファイル(プロジェクトのフォルダからの相対パスか絶対パス。"
+        "既定: config.py)。起動ファイルの runserver に --config として渡す",
+    )
 
 
 def deploy_command(
-    targets: list[str] | None = typer.Argument(
-        None,
-        metavar="[TARGET]...",
-        help=(
-            "生成する対象: systemd / windows / all"
-            "(既定: この OS 向けのもの。Linux なら systemd、Windows なら windows)。"
-            "複数指定やカンマ区切りもできる"
-        ),
-        show_default=False,
-    ),
-    project: Path = typer.Option(
-        Path("."), "--project", help="プロジェクトのフォルダ(config.py のある場所)"
-    ),
-    force: bool = typer.Option(False, "--force", help="既にあるファイルも上書きする"),
-    port: int | None = typer.Option(
-        None,
-        "--port",
-        help="待ち受けるポート(既定: .env の MONITOR_PORT または 9990)",
-    ),
-    config: str | None = typer.Option(
-        None,
-        "--config",
-        help=(
-            "設定ファイル(プロジェクトのフォルダからの相対パスか絶対パス。"
-            "既定: config.py)。起動ファイルの runserver に --config として渡す"
-        ),
-        show_default=False,
-    ),
+    targets: list[str],
+    project: Path,
+    force: bool,
+    port: int | None,
+    config: str | None,
 ) -> None:
     """systemd・Windows 向けの起動ファイルを生成する。
 
@@ -210,7 +216,7 @@ def deploy_command(
     キーを生成して書く。
     """
     try:
-        names = parse_targets(targets or [])
+        names = parse_targets(targets)
     except DeployError as exc:
         fail(str(exc))
     root = project.expanduser()
@@ -222,6 +228,6 @@ def deploy_command(
         )
     _check_config(root, names, config, force=force)
     generate(root, names, force=force, port=port, config=config)
-    typer.echo("次のステップ:")
+    echo("次のステップ:")
     for line in next_steps(root.resolve(), names):
-        typer.echo(line)
+        echo(line)

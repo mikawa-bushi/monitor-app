@@ -11,8 +11,8 @@ from __future__ import annotations
 import logging
 
 import pytest
+from cli_runner import CliRunner
 from sqlalchemy import text
-from typer.testing import CliRunner
 
 import monitor_app.db.bulk as bulk_mod
 from monitor_app import MonitorConfig, TableDef

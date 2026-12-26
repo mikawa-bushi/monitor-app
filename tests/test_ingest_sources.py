@@ -9,8 +9,8 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import MagicMock
 
+from cli_runner import CliRunner
 from fastapi.testclient import TestClient
-from typer.testing import CliRunner
 
 from monitor_app import MonitorConfig, TableDef
 from monitor_app.cli import app as cli_app
@@ -336,7 +336,6 @@ def test_cli_sync_sources_with_data(tmp_path):
         cli_app,
         ["sync-sources", "--config", str(config_file)],
         env={"MONITOR_DATABASE_URL": f"sqlite:///{db_path}"},
-        catch_exceptions=False,
     )
     assert result.exit_code == 0, result.output
     assert "ev: 1 行" in result.output
@@ -363,7 +362,6 @@ def test_cli_sync_sources_empty_sources(tmp_path):
         cli_app,
         ["sync-sources", "--config", str(config_file)],
         env={"MONITOR_DATABASE_URL": f"sqlite:///{db_path}"},
-        catch_exceptions=False,
     )
     assert result.exit_code == 0, result.output
     assert "sources が定義されていません" in result.output

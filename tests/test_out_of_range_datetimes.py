@@ -12,9 +12,9 @@ import sqlite3
 from contextlib import closing
 
 import pytest
+from cli_runner import CliRunner
 from contract import helpers
 from fastapi.testclient import TestClient
-from typer.testing import CliRunner
 
 from monitor_app import MonitorConfig, TableDef
 from monitor_app.cli import app as cli_app

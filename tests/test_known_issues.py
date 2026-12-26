@@ -14,9 +14,9 @@ from pathlib import Path
 from urllib.parse import unquote
 
 import pytest
+from cli_runner import CliRunner
 from contract import helpers, snapshot
 from fastapi.testclient import TestClient
-from typer.testing import CliRunner
 
 from monitor_app import AlertRule, MonitorConfig, TableDef, ViewDef
 from monitor_app.cli import app as cli_app
