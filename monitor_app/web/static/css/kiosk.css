@@ -1,4 +1,6 @@
-/* Andon / 大型表示モードのテーマ(フェーズ1・B)。 */
+/* Andon / 大型表示モードのテーマ(フェーズ1・B)。
+   大きさは、画面の短い方の辺で決める(vmin)。同じ画面なら、縦に置いても横に置いても文字の大きさは同じ。
+   小さな画面でも読めるように、文字には下限(max の px)を付ける。 */
 
 body.kiosk {
   height: 100vh;
@@ -9,7 +11,7 @@ body.kiosk {
   display: flex;
   flex-direction: column;
   height: 100vh;
-  padding: 1.5vh 2vw;
+  padding: 1.5vmin 2vw;
 }
 
 /* --- ヘッダー(信号灯 + タイトル + 時計)--- */
@@ -17,22 +19,22 @@ body.kiosk {
   display: flex;
   align-items: center;
   gap: 1.5vw;
-  margin-bottom: 1.5vh;
+  margin-bottom: 1.5vmin;
 }
-.kiosk-titles { flex: 1; display: flex; flex-direction: column; gap: 0.2vh; }
-.kiosk-brand { font-size: 1.6vh; color: var(--muted); letter-spacing: 0.05em; }
-.kiosk-header h1 { margin: 0; font-size: 3.4vh; font-weight: 700; }
+.kiosk-titles { flex: 1; display: flex; flex-direction: column; gap: 0.2vmin; }
+.kiosk-brand { font-size: max(11px, 1.6vmin); color: var(--muted); letter-spacing: 0.05em; }
+.kiosk-header h1 { margin: 0; font-size: max(17px, 3.4vmin); font-weight: 700; }
 .kiosk-side { display: flex; flex-direction: column; align-items: flex-end; line-height: 1.3; }
-.kiosk-clock { font-size: 3vh; font-variant-numeric: tabular-nums; color: var(--muted); }
-.kiosk-stale { font-size: min(2vh, 3vw); font-weight: 600; color: var(--warning-text); }
+.kiosk-clock { font-size: max(15px, 3vmin); font-variant-numeric: tabular-nums; color: var(--muted); }
+.kiosk-stale { font-size: max(12px, 2vmin); font-weight: 600; color: var(--warning-text); }
 
 /* --- ローテーション進行バー(次の切替までの残り時間) --- */
 .kiosk-progress {
-  height: 0.35vh;
+  height: 0.35vmin;
   background: var(--border);
   border-radius: 999px;
   overflow: hidden;
-  margin-bottom: 1.2vh;
+  margin-bottom: 1.2vmin;
 }
 #kiosk-progress-fill {
   height: 100%;
@@ -41,12 +43,12 @@ body.kiosk {
 }
 body.alert-critical #kiosk-progress-fill { background: var(--critical); }
 
-/* --- 数字のカード(大型用に拡大。縦長の画面では幅に合わせて小さくする) --- */
+/* --- 数字のカード(大型用に拡大) --- */
 body.kiosk .kpi-grid {
-  grid-template-columns: repeat(auto-fit, minmax(12.5em, 1fr));
-  gap: 1vh 1vw;
-  margin-bottom: 1.5vh;
-  font-size: clamp(12px, 2.4vw, 1.8vh);
+  grid-template-columns: repeat(auto-fit, minmax(12em, 1fr));
+  gap: 1vmin 1vw;
+  margin-bottom: 1.5vmin;
+  font-size: max(12px, 1.8vmin);
 }
 body.kiosk .kpi-card { padding: 0.7em 1em; }
 body.kiosk .kpi-title { font-size: 1em; }
@@ -62,11 +64,13 @@ body.kiosk .kpi-foot { padding-top: 0.2em; font-size: 1em; }
   background: var(--surface);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow);
-  padding: 2vh 1.5vw;
+  padding: 2vmin 1.5vw;
   position: relative;
 }
 .kiosk-chart-card.active { display: flex; }
-.kiosk-chart-card .chart { font-size: min(2vh, 4vw); }
+/* 下が切れるくらいなら低いグラフにする(app.css の下限の高さをやめる) */
+.kiosk-chart-card .chart { min-height: 0; font-size: max(12px, 2vmin); }
+.kiosk-chart-card .chart-plot { min-height: 0; }
 
 /* --- アンドン動作: critical 中は画面全体を点滅枠で強調 --- */
 body.alert-critical #kiosk {
@@ -75,33 +79,33 @@ body.alert-critical #kiosk {
 /* color-mix は使わない。Chromium 111 より前は値ごと捨てるため、古い壁面ブラウザで警報の枠が出なくなる。 */
 @keyframes kiosk-frame-pulse {
   0%, 100% { box-shadow: inset 0 0 0 0 transparent; }
-  50% { box-shadow: inset 0 0 0 1.2vh var(--andon-critical); }
+  50% { box-shadow: inset 0 0 0 1.2vmin var(--andon-critical); }
 }
 
 /* 全体ステータス信号灯。JS が ok/warning/critical を付け替える。 */
 .status-light {
-  width: 4vh;
-  height: 4vh;
+  width: 4vmin;
+  height: 4vmin;
   border-radius: 50%;
   background: var(--idle);
 }
-.status-light.ok { background: var(--ok); box-shadow: 0 0 2vh var(--ok); }
-.status-light.warning { background: var(--warning); box-shadow: 0 0 2vh var(--warning); }
+.status-light.ok { background: var(--ok); box-shadow: 0 0 2vmin var(--ok); }
+.status-light.warning { background: var(--warning); box-shadow: 0 0 2vmin var(--warning); }
 .status-light.critical {
   background: var(--critical);
-  box-shadow: 0 0 2.5vh var(--critical);
+  box-shadow: 0 0 2.5vmin var(--critical);
   animation: kiosk-blink 0.8s steps(1) infinite;
 }
 /* 取得失敗(stale): 灰の点滅で「更新されていない」ことを大型表示でも明示(#E9) */
 .status-light.stale {
   background: var(--idle);
-  box-shadow: 0 0 2vh var(--idle);
+  box-shadow: 0 0 2vmin var(--idle);
   animation: kiosk-blink 1s steps(1) infinite;
 }
 @keyframes kiosk-blink { 50% { opacity: 0.35; } }
 
 /* --- アラートの行(大型用に拡大。1 行ずつ、その重大さの濃い色で塗る)--- */
-body.kiosk .alert-banner { margin-bottom: 1.5vh; font-size: min(3.4vh, 5vw); line-height: 1.3; }
+body.kiosk .alert-banner { margin-bottom: 1.5vmin; font-size: max(16px, 3.4vmin); line-height: 1.3; }
 body.kiosk .alert-item { gap: 0.1em 0.8em; padding: 0.3em 0.7em; }
 body.kiosk .alert-item.level-critical { color: var(--on-andon-critical); background: var(--andon-critical); }
 body.kiosk .alert-item.level-warning { color: var(--on-andon-warning); background: var(--andon-warning); }
@@ -111,7 +115,7 @@ body.kiosk .alert-count { color: inherit; }
 body.kiosk .alert-source,
 body.kiosk .alert-more > summary { font-size: 0.7em; }
 body.kiosk .alert-more > summary { padding: 0.4em 1em; }
-/* 縦長の画面: 文字が幅に対して大きく、1 行に収まらないので、スマホと同じ 2 段にする */
+/* 縦長の画面: 1 行に収まらないので、スマホと同じ 2 段にする */
 @media (max-aspect-ratio: 1/1) {
   body.kiosk .alert-item { grid-template-columns: auto minmax(0, 1fr); }
   body.kiosk .alert-text { grid-row: 2; grid-column: 1 / -1; }
@@ -125,8 +129,8 @@ body.kiosk .alert-more > summary { padding: 0.4em 1em; }
   position: sticky;
   bottom: 0;
   margin: 0;
-  padding: 1vh 1.5vw;
-  font-size: 2vh;
+  padding: 1vmin 1.5vw;
+  font-size: max(12px, 2vmin);
   line-height: 1.4;
   color: var(--muted);
   background: var(--bg);
@@ -137,15 +141,15 @@ table.kiosk-table thead th {
   top: 0;
   background: var(--bg);
   color: var(--muted);
-  font-size: 2vh;
+  font-size: max(12px, 2vmin);
   font-weight: 500;
   text-align: left;
-  padding: 1.2vh 1.5vw;
+  padding: 1.2vmin 1.5vw;
   border-bottom: 1px solid var(--border);
 }
 table.kiosk-table tbody td {
-  font-size: 2.6vh;
-  padding: 1.2vh 1.5vw;
+  font-size: max(14px, 2.6vmin);
+  padding: 1.2vmin 1.5vw;
   border-bottom: 1px solid var(--border);
 }
 
@@ -155,11 +159,11 @@ table.kiosk-table tbody td {
   flex-wrap: wrap;
   justify-content: center;
   gap: 1vw;
-  padding-top: 1.2vh;
+  padding-top: 1.2vmin;
 }
 .kiosk-dots .view-pill {
-  font-size: 1.7vh;
-  padding: 0.6vh 1.2vw;
+  font-size: max(11px, 1.7vmin);
+  padding: 0.6vmin 1.2vw;
   border: none;
   border-radius: 999px;
   background: var(--surface);

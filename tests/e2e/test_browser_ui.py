@@ -1085,6 +1085,7 @@ config = MonitorConfig(
         "one": ViewDef(query=rows(("A", 40)), chart=bar),
         "broken": ViewDef(query="SELECT nope AS x, 1 AS a FROM t", chart=bar),
         "empty": ViewDef(query=rows(("A", 1)) + " LIMIT 0", chart=bar),
+        "empty_table": ViewDef(query=rows(("A", 1)) + " LIMIT 0"),
         "long": ViewDef(query=rows(*((i, i) for i in range(60)))),
         "short": ViewDef(query=rows(*((i, i) for i in range(3)))),
     },
@@ -1310,46 +1311,164 @@ def test_wall_chart_text_grows_with_the_screen(charts, tab):
     assert big[0] > small[0] * 1.5 and big[1] > small[1] * 1.5, sizes
 
 
-@pytest.mark.parametrize(("width", "height"), [(1080, 1920), (390, 844)])
-def test_wall_chart_fits_a_portrait_screen(charts, tab, width, height):
-    """縦長の画面でも、グラフがはみ出してスクロールバーが出ることはない。"""
-    _open_wall(tab, charts, width, height)
-    hidden = tab.eval("""(() => { const area = document.querySelector(".kiosk-main");
-        return [area.scrollWidth - area.clientWidth,
-                area.scrollHeight - area.clientHeight]; })()""")
-    assert hidden == [0, 0]
+def test_wall_text_is_as_big_on_a_screen_turned_upright(charts, tab):
+    """同じ画面なら、横に置いても縦に置いても文字の大きさは同じ。"""
+    sizes = []
+    for width, height in ((1920, 1080), (1080, 1920)):
+        _open_wall(tab, charts, width, height)
+        _press_pill(tab, "long")
+        tab.wait_for('!!document.querySelector("#tbody td")')
+        sizes.append(
+            tab.eval("""["h1", ".kiosk-clock", "th", "#tbody td", ".view-pill"].map((name) =>
+                getComputedStyle(document.querySelector(name)).fontSize)""")
+        )
+    assert sizes[0] == sizes[1]
 
 
-@pytest.mark.parametrize(("width", "height"), [(1920, 1080), (1080, 1920)])
-def test_wall_says_how_many_rows_do_not_fit(charts, tab, width, height):
-    """壁の画面はスクロールできない。見える行と「ほか N 行」で、全部の行になる。"""
+def test_nobody_can_hide_a_line_on_the_wall(charts, tab):
+    """大型表示の凡例は押せない(誰かが触って消した線は、戻す人がいない)。"""
+    _open_wall(tab, charts, 1920, 1080)
+    assert _texts(tab, ".active .chart-key") == ["a", "上限 90", "下限 65"]
+    assert tab.eval('document.querySelectorAll(".kiosk-main button").length') == 0
+
+
+def _press_pill(tab: Tab, title: str) -> None:
+    """大型表示の下に並ぶ名前を押して、そのビューが出るのを待つ。"""
+    tab.eval(f"""[...document.querySelectorAll(".view-pill")]
+        .find((pill) => pill.textContent === {json.dumps(title)}).click(); 1""")
+    tab.wait_for(
+        f'document.getElementById("kiosk-title").textContent === {json.dumps(title)}'
+    )
+
+
+def _wall_table(tab: Tab, all_rows: int, all_columns: int) -> tuple[int, int]:
+    """大型表示の表で、見えている行と列の数。
+
+    途中で切れて見えるものが無く、残りの数が表の下の「ほか …」と同じことも確かめる。
+    """
+    (rows, cut_rows), (columns, cut_columns), text, *others = tab.eval("""(() => {
+        const area = document.querySelector(".kiosk-main");
+        const edges = area.getBoundingClientRect();
+        const note = document.getElementById("kiosk-more");
+        const bottom = note.hidden ? edges.bottom : note.getBoundingClientRect().top;
+        const count = (selector, from, to, edge) => {
+            const boxes = [...document.querySelectorAll(selector)]
+                .filter((el) => el.checkVisibility()).map((el) => el.getBoundingClientRect());
+            return [boxes.filter((box) => box[to] <= edge + 1).length,
+                    boxes.filter((box) => box[from] < edge - 1 && box[to] > edge + 1).length];
+        };
+        return [count("#tbody tr", "top", "bottom", bottom),
+                count("#thead-row th", "left", "right", edges.right),
+                note.hidden ? "" : note.innerText,
+                note.scrollHeight - note.clientHeight,
+                area.offsetWidth - area.clientWidth]; })()""")
+    # 切れた行・切れた列・「ほか …」のはみ出し・スクロールバーの幅
+    assert [cut_rows, cut_columns, *others] == [0, 0, 0, 0]
+    rest = []
+    if rows < all_rows:
+        rest.append(f"{all_rows - rows} 行(全 {all_rows} 行)")
+    if columns < all_columns:
+        rest.append(f"{all_columns - columns} 列(全 {all_columns} 列)")
+    assert text == ("ほか " + "、".join(rest) if rest else "")
+    return rows, columns
+
+
+@pytest.mark.parametrize(
+    ("width", "height", "least"),
+    [
+        (1920, 1080, 4),
+        (1080, 1920, 10),
+        (768, 1024, 5),
+        (800, 480, 2),
+        (390, 844, 3),
+        (844, 390, 1),
+    ],
+)
+def test_wall_shows_whole_charts_and_rows_on_every_screen(
+    board, tab, width, height, least
+):
+    """アラート 2 件と数字のカード 5 枚の下でも、グラフは切れず、表は least 行より少なくならない。"""
+    kpi = {"title": "期限 14 日以内のロット", "query": "SELECT 1", "unit": "品目"}
+    _save(
+        board,
+        alerts=[
+            {
+                "view": view,
+                "column": column,
+                "op": ">",
+                "value": 0,
+                "level": "warning",
+                "message": "賞味期限まで 2 日以内のロットが残っています",
+            }
+            for view, column in (("hourly", "a"), ("stock", "column_1"))
+        ],
+        kpis={name: {**kpi, "target": 5} for name in ("soon", "late")},
+        kiosk={"views": ["hourly", "stock"], "rotate_seconds": 60},
+    )
+    _screen(tab, width, height)
+    tab.goto(_url(board, "/kiosk"))
+    tab.wait_for(
+        f'document.querySelectorAll(".alert-item").length === 2 && !!{CHART}'
+        ' && document.querySelectorAll(".kpi-value").length === 5'
+    )
+    # カードが後から出ても、グラフは縮んで、下まで見える
+    tab.wait_for("""(() => { const area = document.querySelector(".kiosk-main");
+        const chart = area.querySelector(".active canvas").getBoundingClientRect();
+        return chart.height > 60 && chart.bottom <= area.getBoundingClientRect().bottom
+            && area.scrollHeight === area.clientHeight; })()""")
+    assert tab.eval('document.getElementById("kiosk").scrollHeight - innerHeight') == 0
+    _press_pill(tab, "在庫一覧")
+    rows, columns = _wall_table(tab, 12, 12)
+    assert rows >= least and columns > 1
+    assert columns < 12 or width > 1080  # 幅の狭い画面では、入りきらない列がある
+    _screen(tab, 3000, min(width, height))  # 広くなれば、隠した列が戻る
+    tab.wait_for('!document.querySelector("#thead-row [hidden]")')
+    assert _wall_table(tab, 12, 12)[1] == 12
+
+
+def test_wall_counts_the_rows_again_when_the_room_changes(charts, tab):
+    """アラートの行や数字のカードが後から出たり消えたりしても、数は合う。"""
     note = 'document.getElementById("kiosk-more")'
+    _open_wall(tab, charts, 1920, 1080)
+    _press_pill(tab, "long")
+    header = 'document.querySelector(".kiosk-header").style.height'
+    seen = [_wall_table(tab, 60, 2)[0]]
+    for height in ("50vh", "calc(100vh - 160px)"):
+        tab.eval(f'window.__text = {note}.innerText; {header} = "{height}"; 1')
+        tab.wait_for(f"{note}.innerText !== window.__text")
+        seen.append(_wall_table(tab, 60, 2)[0])
+    first, half, none = seen
+    assert first > half > none == 0
+    _press_pill(tab, "empty_table")
+    assert tab.eval(f"{note}.hidden")  # 「データがありません」の文は、行に数えない
+    tab.eval(f'{header} = ""; 1')
+    _press_pill(tab, "long")
+    assert _wall_table(tab, 60, 2) == (first, 2)
+    _press_pill(tab, "short")
+    assert _wall_table(tab, 3, 2) == (3, 2)
 
-    def press(title: str) -> None:
-        tab.eval(f"""[...document.querySelectorAll(".view-pill")]
-            .find((pill) => pill.textContent === "{title}").click(); 1""")
 
-    def rows_seen() -> int:
-        text = tab.eval(f"{note}.innerText")
-        edge = tab.eval(f"{note}.getBoundingClientRect().top")
-        rows = tab.eval("""[...document.querySelectorAll("#tbody tr")].map((row) => {
-            const box = row.getBoundingClientRect(); return [box.top, box.bottom]; })""")
-        seen = sum(bottom <= edge + 1 for _, bottom in rows)
-        assert text == f"ほか {60 - seen} 行(全 60 行)"
-        assert rows[seen][0] >= edge - 1  # 途中で切れて見える行は無い
-        return seen
-
-    _open_wall(tab, charts, width, height)
-    press("long")
-    tab.wait_for(f"!{note}.hidden")
-    before = rows_seen()
-    # アラートの行や数字のカードが後から出て、表の場所が狭くなったとき
-    tab.eval(f"""window.__text = {note}.innerText;
-        document.querySelector(".kiosk-header").style.height = "50vh"; 1""")
-    tab.wait_for(f"{note}.innerText !== window.__text")
-    assert 0 < rows_seen() < before
-    press("short")
-    tab.wait_for(f"{note}.hidden")
+def test_wall_waits_for_someone_who_moves_the_table(charts, tab):
+    """表を動かしている間は先頭へ戻さない。やめると、次の番で戻る(切り替えは 1 秒ごと)。"""
+    top = 'document.querySelector(".kiosk-main").scrollTop'
+    try:
+        _save(charts, kiosk={"views": ["long"], "rotate_seconds": 1})
+        _screen(tab, 1920, 1080)
+        tab.goto(_url(charts, "/kiosk"))
+        tab.wait_for('document.querySelectorAll("#tbody tr").length === 60')
+        positions = []
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            tab.send(
+                "Input.dispatchMouseEvent",
+                {"type": "mouseWheel", "x": 900, "y": 600, "deltaX": 0, "deltaY": 60},
+            )
+            tab.cdp.pump(0.2)
+            positions.append(tab.eval(top))
+        assert positions == sorted(positions) and positions[-1] > 500, positions
+        tab.wait_for(f"{top} === 0")
+    finally:
+        _reset_settings(charts)
 
 
 def test_tooltip_has_the_full_date_and_only_the_values(charts, tab):
@@ -1890,11 +2009,11 @@ def test_held_card_can_be_put_back(board, tab, touch):
     pointer.move(x + to_x - from_x, y + to_y - from_y)
     tab.wait_for(f"{ORDER_JS}('#edit-cards').indexOf('枠') > 0")
     if touch:
-        pointer.cancel()
+        pointer.cancel()  # Chrome の返事は、ページが受け取るより先に来ることがある
     else:
         _key(tab, "Escape")
         pointer.release()
-    assert _order(tab) == CHARTS
+    tab.wait_for(f"{ORDER_JS}('#edit-cards').join() === '{','.join(CHARTS)}'")
     assert _live(tab) == "元の場所に戻しました"
     assert _status(tab) == "変更はありません"
 

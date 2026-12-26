@@ -11,6 +11,7 @@
 //     x_label: string|null, y_label: string|null,
 //     ucl: number|null, lcl: number|null, target: number|null }
 // opts.compact === true … 小さなカード用。軸の名前と折れ線の点を省き、目盛りを減らす
+// opts.fixed === true   … 大型表示用。凡例を押せなくする(誰かが触って消した線は、戻す人がいない)
 //
 // 見分ける線が 2 つ以上あれば、上に凡例を出す。押すとその線を消し、もう一度押すと戻す。
 //
@@ -41,6 +42,7 @@
 
   function create(parent, cfg, opts) {
     const compact = Boolean(opts && opts.compact);
+    const fixed = Boolean(opts && opts.fixed);
     const isBar = cfg.type === "bar";
     const box = make("div", "chart", parent);
     const legend = make("div", "chart-legend", box);
@@ -95,14 +97,15 @@
       const lines = series.concat(limits);
       if (lines.length < 2) return;
       lines.forEach((line) => {
-        const button = make("button", "chart-key", legend);
-        button.type = "button";
-        button.setAttribute("aria-pressed", "true");
-        make("span", "chart-mark " + line.mark, button).style.color = "var(" + line.color + ")";
-        button.append(line.label);
-        button.addEventListener("click", () => {
+        const key = make(fixed ? "span" : "button", "chart-key", legend);
+        make("span", "chart-mark " + line.mark, key).style.color = "var(" + line.color + ")";
+        key.append(line.label);
+        if (fixed) return;
+        key.type = "button";
+        key.setAttribute("aria-pressed", "true");
+        key.addEventListener("click", () => {
           line.shown = !line.shown;
-          button.setAttribute("aria-pressed", String(line.shown));
+          key.setAttribute("aria-pressed", String(line.shown));
           draw();
         });
       });

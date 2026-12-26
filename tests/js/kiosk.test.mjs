@@ -202,3 +202,12 @@ test("表を動かしたままにされても、切り替えの時刻に先頭�
   await wall.watch(1);
   assert.equal(wall.area.scrollTop, 0);
 });
+
+test("誰かが表を動かしている間は切り替えず、手を止めたら、次の切り替えの時刻に替わる", async () => {
+  const wall = await openWall({ names: ["a", "b"] });
+  await wall.watch(9);
+  wall.area.listeners.scroll();
+  assert.equal(wall.barLeft(), 10);
+  assert.equal(await wall.watch(9), "a");
+  assert.equal(await wall.watch(1), "a b");
+});
