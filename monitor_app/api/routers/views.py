@@ -28,15 +28,11 @@ from fastapi.responses import Response, StreamingResponse
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 from uvicorn import Server
 
-from ...exceptions import (
-    DatabaseUnavailableError,
-    QueryExecutionError,
-    ViewNotFoundError,
-)
+from ...exceptions import QueryExecutionError, ViewNotFoundError
 from ...security import neutralize_formula
 from ...services.alert_service import AlertEngine
 from ...services.view_cache import ComputationPending
-from ...services.view_service import ViewService, ViewSnapshot, dumps
+from ...services.view_service import ViewService, ViewSnapshot, dumps, no_answer
 from ...settings.declarative import MonitorConfig
 from ...web.serving import GZIP_COMPRESSLEVEL, GZIP_MINIMUM_SIZE, accepts_gzip
 from ..deps import get_alert_engine, get_config, get_view_service, require_read_auth
@@ -65,6 +61,8 @@ _FLIGHT_WAIT = 30.0
 #: SSE が次のデータを待つ上限(秒)。超えたら、取得できないと画面に知らせる。画面が自分で
 #: 取得するときの上限(core.js の REQUEST_TIMEOUT_MS)と同じにしてある。
 _FRAME_WAIT = 60.0
+#: 一括取得が、終わらないビューを待つ上限(秒)。画面があきらめる前に、残りのビューを返す。
+_BATCH_WAIT = 50.0
 #: SSE の配信が、サーバーの停止を確かめる間隔(秒)。
 _STOP_POLL = 0.5
 
@@ -140,31 +138,24 @@ def get_views_batch(
 ):
     """複数ビューを 1 リクエストでまとめて返す(ダッシュボード用)。
 
-    存在しないビュー名は黙って無視する。SQL が失敗したビューは ``failed`` に名前を
-    並べ、ほかのビューは返す。共有キャッシュを通すため、同一ビューを各カードが
-    個別取得するより DB 負荷が下がる。
+    存在しないビュー名は黙って無視する。SQL が失敗したビューと、50 秒たっても終わらない
+    ビューは ``failed`` に名前を並べ、ほかのビューは返す。共有キャッシュを通すため、同一
+    ビューを各カードが個別取得するより DB 負荷が下がる。
     """
     head_names = {name.strip() for name in head.split(",")}
+    heads = {
+        name: HEAD_ROWS if name in head_names else None
+        for name in map(str.strip, names.split(","))
+    }
     snaps: dict[str, ViewSnapshot] = {}
     failures: list[str] = []
-    for raw in names.split(","):
-        name = raw.strip()
-        if not name or name in snaps or name in failures:
-            continue
-        head_rows = HEAD_ROWS if name in head_names else None
-        try:
-            snap = service.get_snapshot(name, head=head_rows)
-        except ViewNotFoundError:
-            continue
-        except DatabaseUnavailableError:
-            raise  # 残りのビューも、同じだけ待って失敗する
-        except QueryExecutionError as exc:
+    for name, result in service.get_snapshots(heads, _BATCH_WAIT).items():
+        if isinstance(result, QueryExecutionError):
             failures.append(name)
-            service.log_failure(name, exc, head=head_rows)
             continue
-        if head_rows is None:  # 一部の行ではアラートを評価しない
-            _evaluate_full(engine, name, snap)
-        snaps[name] = snap
+        if heads[name] is None:  # 一部の行ではアラートを評価しない
+            _evaluate_full(engine, name, result)
+        snaps[name] = result
     alerts = dumps(engine.active_alerts())
     failed = dumps(failures)
     keys = [dumps(name) for name in snaps]
@@ -503,9 +494,7 @@ async def _sse_event_stream(
             with anyio.move_on_after(_FRAME_WAIT) as wait:
                 frame = await _next_frame(service, engine, view_name, last_key, servers)
             if wait.cancelled_caught:
-                raise QueryExecutionError(
-                    f"ビュー '{view_name}': {_FRAME_WAIT:g} 秒たっても応答がありません"
-                )
+                raise no_answer(view_name, _FRAME_WAIT)
         except QueryExecutionError as exc:
             service.log_failure(view_name, exc)
             event, key = "failed", (exc.code,)

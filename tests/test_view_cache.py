@@ -400,6 +400,75 @@ def test_followers_of_an_interrupted_leader_share_one_recompute():
     assert calls == ["own"]  # 相乗りしていた呼び出し同士で 1 回の計算を共有した
 
 
+# ---------------------------------------------------------------------------
+# 計算を始めるだけで、待たない(begin)
+# ---------------------------------------------------------------------------
+def test_a_begun_compute_is_shared_and_stored():
+    cache, _ = _cache(1000)
+    release = threading.Event()
+    computes: list[str] = []
+
+    def compute() -> int:
+        computes.append(threading.current_thread().name)
+        release.wait(5)
+        return 7
+
+    flight = cache.begin("k", compute)
+    assert cache.begin("k", compute) is flight
+    with pytest.raises(LookupError):
+        flight.outcome()
+    release.set()
+    assert flight.done.wait(5)
+    assert [flight.outcome(), cache.begin("k", compute).outcome()] == [7, 7]
+    assert cache.get_or_compute("k", compute) == 7
+    assert len(computes) == 1
+
+
+def test_a_begun_compute_that_never_ends_is_tried_again():
+    cache, clock = _cache(60_000, wait_timeout=30)
+    release = threading.Event()
+    endless = cache.begin("k", lambda: release.wait(5))
+    clock.advance(29)
+    assert cache.begin("k", lambda: 2) is endless
+    clock.advance(1)
+    again = cache.begin("k", lambda: 2)
+    assert again.done.wait(5) and again.outcome() == 2
+    release.set()
+    assert endless.done.wait(5)
+    assert cache.begin("k", lambda: 3).outcome() == 2  # 前の計算の値で上書きしない
+
+
+def test_a_begun_compute_keeps_its_error_for_the_caller(monkeypatch):
+    """スレッドの例外としては残さない(画面が取得し直すたびに、ログがあふれる)。"""
+    unhandled: list[object] = []
+    monkeypatch.setattr(threading, "excepthook", unhandled.append)
+    threads: list[threading.Thread] = []
+
+    def fail() -> None:
+        threads.append(threading.current_thread())
+        raise ZeroDivisionError
+
+    cache, _ = _cache(1000)
+    flight = cache.begin("k", fail)
+    assert flight.done.wait(5)
+    with pytest.raises(ZeroDivisionError):
+        flight.outcome()
+    threads[0].join(5)
+    assert unhandled == []
+    assert cache.get_or_compute("k", lambda: 7) == 7
+
+
+def test_a_compute_begins_in_place_when_no_thread_can_be_started(monkeypatch):
+    """始められなかった計算に、後の呼び出しがいつまでも相乗りしないように。"""
+
+    def refuse(_thread) -> None:
+        raise RuntimeError("can't start new thread")
+
+    cache, _ = _cache(0)
+    monkeypatch.setattr(threading.Thread, "start", refuse)
+    assert cache.begin("k", lambda: 7, turn=nullcontext).outcome() == 7
+
+
 def test_uncacheable_results_are_shared_but_not_stored():
     cache = ViewCache(60_000)
     release = threading.Event()

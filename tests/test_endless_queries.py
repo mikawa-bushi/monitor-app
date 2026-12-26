@@ -18,7 +18,7 @@ from monitor_app import AlertRule, KpiCard, MonitorConfig, TableDef, ViewDef
 from monitor_app.api.routers import views as views_router
 from monitor_app.db import running
 from monitor_app.main import create_app
-from monitor_app.services import alert_scheduler
+from monitor_app.services import alert_scheduler, view_service
 from monitor_app.settings.runtime import AppSettings
 
 
@@ -38,8 +38,9 @@ def make_app(tmp_path, monkeypatch):
     ``waits`` は、終わるのを待っている SQL の数。``unlock`` を立てると、どれも終わる。
     """
     monkeypatch.setattr(running, "PATIENCE", 0.5)
-    monkeypatch.setattr(alert_scheduler, "PATIENCE", 0.2)
-    monkeypatch.setattr(alert_scheduler, "IMPATIENCE", 0.02)
+    for module in (alert_scheduler, view_service):
+        monkeypatch.setattr(module, "PATIENCE", 0.2)
+        monkeypatch.setattr(module, "IMPATIENCE", 0.02)
     monkeypatch.setattr(alert_scheduler, "LIMIT", 0.5)
     unlock = threading.Event()
 
@@ -60,8 +61,11 @@ def make_app(tmp_path, monkeypatch):
             config, AppSettings(_env_file=None, database_url=url, **settings)
         )
         waits: list[None] = []
+        reachable = threading.Event()
 
         def wait_for_lock() -> int:
+            if reachable.is_set():
+                return 95
             waits.append(None)
             unlock.wait(30)
             waits.pop()
@@ -78,7 +82,12 @@ def make_app(tmp_path, monkeypatch):
         client = TestClient(app, raise_server_exceptions=False)
         client.post("/api/ingest/t", json=[{"id": 1, "temp": 95}])
         return SimpleNamespace(
-            app=app, client=client, check=scheduler.run_once, waits=waits, unlock=unlock
+            app=app,
+            client=client,
+            check=scheduler.run_once,
+            waits=waits,
+            unlock=unlock,
+            reconnect=reachable.set,
         )
 
     yield make
@@ -180,6 +189,49 @@ def test_the_other_views_are_checked_soon_when_many_are_endless(make_app, monkey
     s.check()
     assert _alerting_views(s.client) == ["free"]
     assert time.monotonic() - started < 4  # 1 つずつ待つと 8 秒かかる
+
+
+def _batch(s: SimpleNamespace, locked: int) -> tuple[list[str], list[str], float]:
+    """トップページのまとめての取得。(返ったビュー, 取得できなかったビュー, 秒数)。"""
+    names = ",".join([*(f"locked{i}" for i in range(locked)), "free"])
+    started = time.monotonic()
+    body = s.client.get(f"/api/views/batch?names={names}").json()
+    return list(body["views"]), body["failed"], time.monotonic() - started
+
+
+def test_the_dashboard_waits_only_once_for_all_endless_views(make_app, monkeypatch):
+    """終わらないビューがいくつあっても、画面があきらめる前に、残りのグラフと表を返す。"""
+    monkeypatch.setattr(views_router, "_BATCH_WAIT", 1.0)
+    monkeypatch.setattr(view_service, "PATIENCE", 1.0)  # 1 つずつ待つと 5 秒かかる
+    s = make_app(5)
+    locked = [f"locked{i}" for i in range(5)]
+    views, failed, seconds = _batch(s, 5)
+    assert (views, failed) == (["free"], locked)
+    assert 0.9 < seconds < 3
+    views, failed, seconds = _batch(s, 5)  # 止まったと分かったビューは、もう待たない
+    assert (views, failed) == (["free"], locked)
+    assert seconds < 0.9
+    s.unlock.set()
+    assert _eventually(lambda: _batch(s, 5)[1] == [])
+
+
+def test_the_dashboard_waits_for_a_slow_view(make_app, monkeypatch):
+    """遅いだけのビューは、終わるまで待って、ほかと一緒に返す。"""
+    monkeypatch.setattr(views_router, "_BATCH_WAIT", 20)
+    s = make_app(2)
+    threading.Timer(0.6, s.unlock.set).start()
+    views, failed, _ = _batch(s, 2)
+    assert (views, failed) == (["locked0", "locked1", "free"], [])
+
+
+def test_the_dashboard_tries_an_endless_view_again(make_app, monkeypatch):
+    """通信が切れて終わらない SQL は、やり直せば読める。画面を開き直さなくても、元に戻る。"""
+    monkeypatch.setattr(views_router, "_BATCH_WAIT", 0.5)
+    s = make_app(1)
+    s.app.state.view_service.cache.wait_timeout = 0.5
+    assert _batch(s, 1)[1] == ["locked0"]
+    s.reconnect()
+    assert _eventually(lambda: _batch(s, 1)[1] == [])
 
 
 def test_the_batch_names_an_endless_view_and_returns_the_others(make_app, monkeypatch):

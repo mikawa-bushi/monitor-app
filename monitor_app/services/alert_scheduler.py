@@ -9,7 +9,7 @@ FastAPI lifespan から asyncio タスクとして起動/停止する(ループ�
 
 ビューの確認は、1 つずつ別のスレッドで行う。表のロックや DB との通信の切断で、SQL が
 いつまでも終わらないビューがあっても、ほかのビューのアラートを見逃さないため:
-:data:`PATIENCE` 秒待って終わらなければ、そのビューを残して次へ進む。:data:`LIMIT` 秒たっても
+``PATIENCE`` 秒待って終わらなければ、そのビューを残して次へ進む。:data:`LIMIT` 秒たっても
 終わらなければ、確認できないことを画面に出し、確認をやり直す(DB との通信が切れただけなら、
 新しい接続で直る)。やり直しで接続を使い切らないようにするのは、:mod:`monitor_app.db.running`。
 """
@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING
 
 from ..cancel import TaskStopped, raise_if_stop_requested, stop_scope
 from .periodic import PeriodicTask
+from .view_service import IMPATIENCE, PATIENCE
 
 logger = logging.getLogger("monitor_app.alerts")
 
@@ -31,10 +32,6 @@ if TYPE_CHECKING:
     from .view_service import ViewService
 
 
-#: 1 つのビューの確認が終わるのを待ち、次のビューへ進むまでの秒数。
-PATIENCE = 5.0
-#: 終わらない確認があった回に、残りのビューを待つ秒数(同じ表を読むビューは、続けて終わらない)。
-IMPATIENCE = 0.5
 #: 終わらない確認をあきらめるまでの秒数(画面も、応答を同じだけ待つ。core.js)。
 LIMIT = 60.0
 
