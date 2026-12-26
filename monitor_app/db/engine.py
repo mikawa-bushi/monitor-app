@@ -106,11 +106,16 @@ _CONNECT_TIMEOUT_ARGS: dict[str, tuple[str, bool]] = {
 #: DB の機械の OS が確認に答えるので、切れない。同じビューの SQL を実行し直すまでの 30 秒
 #: (``ViewCache``)より短くして、実行し直す SQL が、切れた接続を受け取らないようにする。
 _KEEPALIVE = {
+    "SO_KEEPALIVE": 1,
     "TCP_KEEPIDLE": 10,  # 秒。通信が途絶えてから、確認を始めるまで
     "TCP_KEEPALIVE": 10,  # 同じもの(macOS)
     "TCP_KEEPINTVL": 5,  # 秒。確認の間隔
     "TCP_KEEPCNT": 3,  # 回。答えが無いとき、あきらめるまでの確認の数
 }
+#: 送ったものが届かないとき、OS があきらめるまでの時間。届くまでは上の確認をせず、既定では
+#: 15 分ほど送り直す。書き込みに使う間は外す。大きな取り込みがロックを待つ間、DB は送られた
+#: ものを受け取らないことがあり、切断と区別できないため。
+_SEND_LIMIT = {"TCP_USER_TIMEOUT": 10_000}  # ミリ秒(Linux だけ)
 #: 起動待ちの残り時間(:meth:`Database.wait_until_ready` が設定する。スレッドごと)。
 _wait_deadline = threading.local()
 #: 起動待ちを打ち切る停止のシグナル(uvicorn が受けるものと同じ)。
@@ -412,6 +417,12 @@ class Database:
             name.startswith("keepalives") for name in parsed.query
         ):
             event.listen(self.engine, "connect", _notice_lost_connection)
+        self._limits_sending = (
+            self.backend != "sqlite" and "tcp_user_timeout" not in parsed.query
+        )
+        if self._limits_sending:
+            event.listen(self.engine, "checkin", _limit_sending)
+            event.listen(self.engine, "checkout", _lift_send_limit)
         #: サーバー DB へ 1 回接続するときの待ちの上限(秒。None はドライバの既定)。
         self.connect_timeout = connect_timeout if self.backend != "sqlite" else None
         timeout_arg = _CONNECT_TIMEOUT_ARGS.get(self.engine.dialect.driver)
@@ -615,6 +626,8 @@ class Database:
         """
         begin_sql, end_sql = _READONLY_SQL.get(self.engine.dialect.name, (None, None))
         with self.engine.connect() as conn:
+            if self._limits_sending:
+                _limit_sending(conn.connection.dbapi_connection)
             if begin_sql:
                 conn.execute(text(begin_sql))
             try:
@@ -761,24 +774,40 @@ def _pg8000_no_read_timeout(dbapi_conn: Any, _record: Any) -> None:
 
 
 def _notice_lost_connection(dbapi_conn: Any, _record: Any) -> None:
-    """新しい接続に :data:`_KEEPALIVE` を設定する。設定できない接続は、そのまま使う。"""
+    """新しい接続に :data:`_KEEPALIVE` を設定する。"""
+    _set_socket_options(dbapi_conn, _KEEPALIVE)
+
+
+def _limit_sending(dbapi_conn: Any, _record: Any = None) -> None:
+    """プールに戻る接続と読む接続に :data:`_SEND_LIMIT` を設定する。"""
+    _set_socket_options(dbapi_conn, _SEND_LIMIT)
+
+
+def _lift_send_limit(dbapi_conn: Any, _record: Any, _proxy: Any) -> None:
+    """プールから出した接続の :data:`_SEND_LIMIT` を外す(生存確認は済んでいる)。"""
+    _set_socket_options(dbapi_conn, dict.fromkeys(_SEND_LIMIT, 0))
+
+
+def _set_socket_options(dbapi_conn: Any, options: dict[str, int]) -> None:
+    """接続のソケットに OS の設定をする。設定できない接続は、そのまま使う。"""
     # pg8000 は _usock、PyMySQL は _sock に、Python のソケットを持つ
     sock = getattr(dbapi_conn, "_usock", None) or getattr(dbapi_conn, "_sock", None)
-    # AttributeError はソケットの分からないドライバ、OSError は TCP でない接続
-    with suppress(AttributeError, OSError):
+    # ソケットの分からないドライバ、TCP でない接続、もう閉じた接続では失敗する。例外を
+    # 出すと、使い終わった接続がプールに戻らない
+    with suppress(Exception):
         if sock is not None:
-            _set_keepalive(sock)
+            _set_options(sock, options)
         else:  # psycopg など、番号だけが分かるもの
             number = dbapi_conn.fileno()
             with socket.fromfd(number, socket.AF_INET, socket.SOCK_STREAM) as copy:
-                _set_keepalive(copy)
+                _set_options(copy, options)
 
 
-def _set_keepalive(sock: socket.socket) -> None:
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
-    for name, value in _KEEPALIVE.items():
+def _set_options(sock: socket.socket, options: dict[str, int]) -> None:
+    for name, value in options.items():
         if hasattr(socket, name):
-            sock.setsockopt(socket.IPPROTO_TCP, getattr(socket, name), value)
+            level = socket.SOL_SOCKET if name.startswith("SO_") else socket.IPPROTO_TCP
+            sock.setsockopt(level, getattr(socket, name), value)
 
 
 def _fetch_mode(cur: Any) -> str | None:

@@ -16,6 +16,8 @@ from monitor_app.db.engine import Database
 
 
 class _RecordingConnection:
+    connection = SimpleNamespace(dbapi_connection=None)
+
     def __init__(self) -> None:
         self.sql: list[str] = []
 

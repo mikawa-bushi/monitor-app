@@ -11,6 +11,9 @@ from __future__ import annotations
 import json
 import logging
 import socket
+import threading
+import time
+from contextlib import suppress
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -18,12 +21,13 @@ import pytest
 from cli_runner import CliRunner
 from contract import helpers
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, inspect, text
+from sqlalchemy import create_engine, inspect, make_url, text
 from sqlalchemy.exc import DBAPIError
 from test_db_lost_connection import seconds_until_noticed
 
 from monitor_app import MonitorConfig, Retention, TableDef, ViewDef
 from monitor_app.cli import app as cli_app
+from monitor_app.db import engine as engine_module
 from monitor_app.db.bulk import insert_rows
 from monitor_app.db.engine import Database
 from monitor_app.db.registry import TableRegistry
@@ -457,12 +461,141 @@ def test_pool_pre_ping_replaces_connections_killed_by_the_server(server_url):
 def test_a_lost_connection_is_noticed_by_the_system(server_url):
     db = Database(server_url)
     try:
+        with (
+            db.connect() as conn,
+            _socket_of(conn.connection.dbapi_connection) as sock,
+        ):
+            assert seconds_until_noticed(sock) < 30
+    finally:
+        db.dispose()
+
+
+class Relay:
+    """DB との間に入る中継。``lose()`` の後、それまでの接続には何も届かない。"""
+
+    def __init__(self, url: str) -> None:
+        self._database = make_url(url)
+        self._server = socket.create_server(("127.0.0.1", 0))
+        self._sockets = [self._server]
+        self._lost = threading.Event()
+        threading.Thread(target=self._accept, daemon=True).start()
+        self.url = self._database.set(
+            host="127.0.0.1", port=self._server.getsockname()[1]
+        ).render_as_string(hide_password=False)
+
+    def _accept(self) -> None:
+        with suppress(OSError):
+            while True:
+                app, _ = self._server.accept()
+                database = socket.create_connection(
+                    (self._database.host, self._database.port)
+                )
+                self._sockets += app, database
+                for ends in ((app, database), (database, app)):
+                    threading.Thread(
+                        target=self._pass_on, args=(*ends, self._lost), daemon=True
+                    ).start()
+
+    @staticmethod
+    def _pass_on(source, target, lost) -> None:
+        with suppress(OSError):
+            while (data := source.recv(65536)) and not lost.is_set():
+                target.sendall(data)
+
+    def lose(self, raw) -> None:
+        """もう読まない。受け取る側をいっぱいにして、次に送るものを届かなくする。"""
+        self._lost.set()
+        self._lost = threading.Event()
+        with _socket_of(raw) as sock, suppress(BlockingIOError):
+            while True:
+                sock.send(bytes(65536), socket.MSG_DONTWAIT)
+
+    def close(self) -> None:
+        for sock in self._sockets:
+            with suppress(OSError):
+                sock.shutdown(socket.SHUT_RDWR)
+            sock.close()
+
+
+def _socket_of(raw) -> socket.socket:
+    holder = getattr(raw, "_usock", None) or getattr(raw, "_sock", None) or raw
+    return socket.fromfd(holder.fileno(), socket.AF_INET, socket.SOCK_STREAM)
+
+
+@pytest.fixture
+def losing(server_url, monkeypatch):
+    """切れた接続を 1 秒であきらめる DB と、その前の中継。15 秒たつと、中継が閉じる。"""
+    if not hasattr(socket, "TCP_USER_TIMEOUT"):
+        pytest.skip("Linux だけにある設定")
+    monkeypatch.setitem(engine_module._SEND_LIMIT, "TCP_USER_TIMEOUT", 1000)
+    relay = Relay(server_url)
+    give_up = threading.Timer(15, relay.close)
+    give_up.start()
+    db = Database(relay.url)
+    yield db, relay
+    give_up.cancel()
+    relay.close()
+    db.dispose()
+
+
+def test_a_dead_idle_connection_does_not_hold_up_the_next_sql(losing):
+    """通信が切れたとき、使っていなかった接続の生存確認で、15 分止まらない。"""
+    db, relay = losing
+    with db.connect() as conn:
+        raw = conn.connection.dbapi_connection
+    relay.lose(raw)
+    start = time.monotonic()
+    with db.connect() as conn:
+        assert conn.execute(text("SELECT 1")).scalar() == 1
+    assert time.monotonic() - start < 10
+
+
+def test_a_view_sent_into_a_dead_connection_ends(losing):
+    """生存確認の直後に通信が切れても、ビューの SQL は 15 分残らない。"""
+    db, relay = losing
+    start = time.monotonic()
+    with pytest.raises(DBAPIError), db.readonly() as conn:
+        relay.lose(conn.connection.dbapi_connection)
+        conn.execute(text("SELECT 1"))
+    assert time.monotonic() - start < 10
+
+
+def test_a_limit_in_the_url_is_kept(server_url):
+    if "psycopg" not in server_url or not hasattr(socket, "TCP_USER_TIMEOUT"):
+        pytest.skip("Linux の psycopg だけにある指定")
+    db = Database(server_url + "?tcp_user_timeout=90000")
+    try:
+        for use in (db.readonly, db.connect):
+            with use() as conn, _socket_of(conn.connection.dbapi_connection) as sock:
+                option = (socket.IPPROTO_TCP, socket.TCP_USER_TIMEOUT)
+                assert sock.getsockopt(*option) == 90000
+    finally:
+        db.dispose()
+
+
+def test_an_import_is_not_cut_while_it_waits_for_a_lock(server_url, monkeypatch):
+    """ロックを待つ間、DB は送られたものを受け取らないことがある。それは切断ではない。"""
+    monkeypatch.setitem(engine_module._SEND_LIMIT, "TCP_USER_TIMEOUT", 500)
+    db = Database(server_url)
+    names = [f"name{i}" for i in range(20)]
+    columns = {"id": "int", **dict.fromkeys(names, "str")}
+    registry = TableRegistry(MonitorConfig(tables={"items": TableDef(columns=columns)}))
+    registry.create_all(db)
+    # 10 MB。ソケットに入りきらない量
+    rows = [{"id": i, **dict.fromkeys(names, "x" * 250)} for i in range(1, 2001)]
+    lock = "LOCK TABLES items WRITE"
+    if db.backend == "postgresql":
+        lock = "LOCK TABLE items IN ACCESS EXCLUSIVE MODE"
+    try:
+        with db.connect(), db.connect():
+            pass  # 取り込みには、プールにあった接続を使う
+        other = db.engine.connect()
+        other.detach()  # 閉じると、ロックも外れる
+        other.execute(text(lock))
+        threading.Timer(3, other.close).start()
         with db.connect() as conn:
-            raw = conn.connection.dbapi_connection
-            holder = getattr(raw, "_usock", None) or getattr(raw, "_sock", None) or raw
-            sock = socket.fromfd(holder.fileno(), socket.AF_INET, socket.SOCK_STREAM)
-            with sock:
-                assert seconds_until_noticed(sock) < 30
+            insert_rows(conn, registry.get("items"), rows)
+        assert _count(server_url, "items") == len(rows)
     finally:
         db.dispose()
 
