@@ -17,11 +17,11 @@
      5. ページレイアウト(page, page-head, section-head, 控えめなボタン)
      6. カード
      7. テーブル
-     8. ビュー一覧
+     8. ほかの画面へのリンク
      9. 状態インジケータ
     10. アラートの行・知らせの枠(設定ページの知らせ・点検と取り込みの結果)
     11. グラフ
-    12. KPIカード
+    12. 数字のカード(KPI)
     13. 入力フォーム
     14. table-collapse
     15. 補助クラス
@@ -229,7 +229,9 @@ textarea:focus {
 }
 
 .side-link {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 9px;
   margin: 1px 0;
   padding: 7px 10px;
   border-radius: var(--radius);
@@ -248,14 +250,12 @@ textarea:focus {
   box-shadow: var(--shadow);
 }
 
+.side-link .icon { color: var(--muted); }
+.side-link.active .icon { color: var(--accent); }
+
 .nav-section-divider {
   margin: 12px 0;
   border-top: 1px solid var(--border);
-}
-
-.side-link--kiosk,
-.side-link--admin {
-  color: var(--muted);
 }
 
 .sidebar-overlay {
@@ -436,6 +436,7 @@ textarea:focus {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-height: 36px;
   padding: 6px 12px;
   font-size: 13px;
   font-weight: 500;
@@ -448,6 +449,7 @@ textarea:focus {
   box-shadow: var(--shadow);
   cursor: pointer;
 }
+.back-link .icon { color: var(--muted); }
 .back-link:hover,
 .notify-enable-btn:hover,
 .settings-btn:hover:not(:disabled) { background-image: var(--hover-layer); }
@@ -506,7 +508,7 @@ table.data tbody td {
 table.data tbody tr:last-child td { border-bottom: none; }
 table.data tbody tr:hover { background: var(--hover); }
 
-/* --- 8. ビュー一覧 ------------------------------------------------------- */
+/* --- 8. ほかの画面へのリンク --------------------------------------------- */
 .view-list {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
@@ -652,50 +654,56 @@ a.alert-source::after { content: " →"; }
 .chart-card { padding: 20px; height: 420px; margin-bottom: 16px; }
 .chart-card canvas { width: 100% !important; height: 100% !important; }
 
-/* --- 12. KPIカード(フェーズ2・E)-------------------------------------- */
+/* --- 12. 数字のカード(KPI。kpis.js が描く)------------------------------ */
 .kpi-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
   gap: 12px;
-  margin-bottom: 8px;
+  margin-bottom: 12px;
 }
 .kpi-card {
-  position: relative;
+  display: flex;
+  flex-direction: column;
   padding: 16px 18px;
+  color: inherit;
+  text-decoration: none;
 }
-.kpi-card .kpi-title { color: var(--muted); font-size: 13px; }
-.kpi-card .kpi-value {
+a.kpi-card:hover { background-image: var(--hover-layer); }
+.kpi-title {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.kpi-value {
   margin-top: 6px;
   font-size: 30px;
   font-weight: 650;
   font-variant-numeric: tabular-nums;
   line-height: 1.15;
 }
-.kpi-card .kpi-unit { font-size: 13px; font-weight: 400; color: var(--muted); margin-left: 4px; }
-.kpi-card .kpi-target-row { margin-top: 6px; }
-
-/* kpis.js が付与する status クラス(API は good / bad / neutral を返す)*/
-.kpi-card.good::after,
-.kpi-card.ok::after,
-.kpi-card.bad::after {
-  content: "";
-  position: absolute;
-  top: 22px;
-  right: 18px;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--ok);
+.kpi-unit { font-size: 13px; font-weight: 400; color: var(--muted); margin-left: 4px; }
+/* 達成・未達と目標。カードの下端にそろえる */
+.kpi-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-top: auto;
+  padding-top: 8px;
+  color: var(--muted);
+  font-size: 12.5px;
 }
-.kpi-card.bad::after { background: var(--critical); }
+.kpi-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 650;
+}
+.kpi-card.good .kpi-state { color: var(--ok-text); }
+.kpi-card.bad .kpi-state,
 .kpi-card.bad .kpi-value { color: var(--error-text); }
-
-/* link_view 付き KPI(<a> として描画される)。クリックで関連ビューへ */
-a.kpi-card {
-  color: inherit;
-  text-decoration: none;
-}
-a.kpi-card:hover { background-image: var(--hover-layer); }
 
 /* --- 13. 入力フォーム(フェーズ3・F)----------------------------------- */
 /* タッチ操作向けに入力欄・ボタンを大きめにする。 */
@@ -710,6 +718,7 @@ a.kpi-card:hover { background-image: var(--hover-layer); }
 .form-row { display: flex; flex-direction: column; gap: 6px; margin-bottom: 16px; }
 .form-grid .form-row { margin-bottom: 0; }
 .form-row label { font-weight: 500; font-size: 13.5px; }
+.required { margin-left: 4px; color: var(--error-text); font-size: 12px; }
 .form-row input:where(:not([type="checkbox"], [type="radio"])),
 .form-row select,
 .form-row textarea {
@@ -786,7 +795,8 @@ code {
   font-size: 0.9em;
 }
 
-.empty {
+.empty,
+table.data tbody td.empty {
   padding: 24px 16px;
   text-align: center;
   color: var(--muted);

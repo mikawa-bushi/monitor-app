@@ -195,7 +195,7 @@ def _page_json(html: str, element_id: str) -> dict:
 
 
 def _listed(html: str) -> list[str]:
-    """カードの下の「ビュー一覧」のリンク(サイドバーのリンクは含めない)。"""
+    """カードの下の「そのほかの画面」のリンク(サイドバーのリンクは含めない)。"""
     lists = re.findall(r'<nav class="view-list"[^>]*>(.*?)</nav>', html, re.S)
     return re.findall(r'href="[^"]*/table/([^"]+)"', "".join(lists))
 
@@ -263,7 +263,7 @@ def test_wall_display_and_api_ignore_the_layout():
     client = _client(config)
     wall = client.get("/kiosk").text
     assert [v["name"] for v in _page_json(wall, "kiosk-config")["views"]] == list(VIEWS)
-    assert 'id="kiosk-kpis"' in wall
+    assert 'id="kpi-grid"' in wall
     assert [k["key"] for k in client.get("/api/kpis").json()["kpis"]] == ["x"]
     client.get("/api/views/a")
     assert [a["view"] for a in client.get("/api/alerts").json()["alerts"]] == ["a"]

@@ -9,7 +9,7 @@
     favicon_path : str  — favicon の static パス(例 "img/favicon.ico")
     nav_groups   : list[dict]  — [{group: str, views: [{name, title}, ...]}]
     current_view : str  — 現在表示中のビュー名(強調に使う)
-    current_page : str  — 管理の画面("settings" / "upload")を開いているとき(強調に使う)
+    current_page : str  — ビュー以外の画面("dashboard" / "upload" / "settings")を開いているとき(強調に使う)
 
   子テンプレートが上書きできるブロック:
     title      — <title> の中身(既定は app_title)
@@ -51,7 +51,12 @@
         <div class="sidebar-brand">
             <a href="{{ url_for('index') }}" title="{{ header_text }}">{{ header_text }}</a>
         </div>
-        <nav class="sidebar-nav" aria-label="ビューのメニュー">
+        {% set page = current_page | default('') %}
+        <nav class="sidebar-nav" aria-label="メニュー">
+            <a href="{{ url_for('index') }}"
+               class="side-link{% if page == 'dashboard' %} active{% endif %}"
+               {% if page == 'dashboard' %}aria-current="page"{% endif %}>
+                <svg class="icon" aria-hidden="true"><use href="#i-dashboard"/></svg>ダッシュボード</a>
             {% for group in nav_groups | default([]) %}
                 {% if group.group and (nav_groups | length > 1 or group.group != "") %}
                 <div class="nav-group-label">{{ group.group }}</div>
@@ -67,14 +72,16 @@
                 {% endfor %}
             {% endfor %}
             <div class="nav-section-divider"></div>
-            <a href="{{ url_for('kiosk') }}" class="side-link side-link--kiosk">大型表示</a>
-            {% set page = current_page | default('') %}
+            <a href="{{ url_for('kiosk') }}" class="side-link">
+                <svg class="icon" aria-hidden="true"><use href="#i-screen"/></svg>大型表示</a>
             <a href="{{ url_for('upload_page') }}"
-               class="side-link side-link--admin{% if page == 'upload' %} active{% endif %}"
-               {% if page == 'upload' %}aria-current="page"{% endif %}>CSV の取り込み</a>
+               class="side-link{% if page == 'upload' %} active{% endif %}"
+               {% if page == 'upload' %}aria-current="page"{% endif %}>
+                <svg class="icon" aria-hidden="true"><use href="#i-upload"/></svg>CSV の取り込み</a>
             <a href="{{ url_for('settings_page') }}"
-               class="side-link side-link--admin{% if page == 'settings' %} active{% endif %}"
-               {% if page == 'settings' %}aria-current="page"{% endif %}>設定</a>
+               class="side-link{% if page == 'settings' %} active{% endif %}"
+               {% if page == 'settings' %}aria-current="page"{% endif %}>
+                <svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg>設定</a>
         </nav>
     </aside>
 
@@ -88,7 +95,7 @@
             </button>
             <span class="site-header__title">{% block title_text %}{{ app_title }}{% endblock %}</span>
             <div class="site-header__actions">
-                <button id="theme-toggle" class="theme-toggle-btn" type="button" onclick="window.MonitorTheme.toggle()" aria-label="テーマ切替">
+                <button id="theme-toggle" class="theme-toggle-btn" type="button" onclick="window.MonitorTheme.toggle()">
                     <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">
                         <circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" stroke-width="1.5"/>
                         <path d="M8 1.75a6.25 6.25 0 0 1 0 12.5z" fill="currentColor"/>

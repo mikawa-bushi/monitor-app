@@ -1,6 +1,7 @@
 /* theme.js — ダークテーマ管理 (IIFE + ES5 風 var JS)
  *
  * 契約(U00 §3):
+ *   - 切り替えのボタン:   #theme-toggle(ログインページには無い)。押すと何が起きるかを名前にする
  *   - localStorage キー: "monitor-theme"  ("dark" | "light")
  *   - data-theme 属性:   <html data-theme="dark"> で切替
  *   - CustomEvent:        "monitor:themechange"
@@ -49,9 +50,17 @@
     return document.documentElement.getAttribute("data-theme") || "light";
   }
 
+  function labelButton() {
+    var button = document.getElementById("theme-toggle");
+    if (!button) return;
+    button.title = currentTheme() === "dark" ? "画面を明るい色にする" : "画面を暗い色にする";
+    button.setAttribute("aria-label", button.title);
+  }
+
   function toggle() {
     var next = currentTheme() === "dark" ? "light" : "dark";
     applyTheme(next);
+    labelButton();
     saveTheme(next);
     document.dispatchEvent(new CustomEvent("monitor:themechange", { detail: { theme: next } }));
   }
@@ -59,6 +68,7 @@
   // 即時適用(FOUC防止)
   var initial = getInitialTheme();
   applyTheme(initial);
+  document.addEventListener("DOMContentLoaded", labelButton);
 
   // 公開 API
   window.MonitorTheme = {

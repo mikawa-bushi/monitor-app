@@ -39,46 +39,18 @@ body.kiosk {
 }
 body.alert-critical #kiosk-progress-fill { background: var(--critical); }
 
-/* --- KPI ストリップ(大型表示用の横並びカード) --- */
-.kiosk-kpis {
-  display: flex;
-  gap: 1vw;
-  padding: 1px 1px 1vh;
-  margin-bottom: 0.5vh;
-  overflow-x: auto;
+/* --- 数字のカード(大型用に拡大。縦長の画面では幅に合わせて小さくする) --- */
+body.kiosk .kpi-grid {
+  grid-template-columns: repeat(auto-fit, minmax(12.5em, 1fr));
+  gap: 1vh 1vw;
+  margin-bottom: 1.5vh;
+  font-size: clamp(12px, 2.4vw, 1.8vh);
 }
-.kiosk-kpi {
-  position: relative;
-  flex: 1;
-  min-width: 12vw;
-  background: var(--surface);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow);
-  padding: 1.2vh 1.2vw;
-}
-.kiosk-kpi.good::after,
-.kiosk-kpi.ok::after,
-.kiosk-kpi.bad::after {
-  content: "";
-  position: absolute;
-  top: 1.9vh;
-  right: 1.2vw;
-  width: 1.1vh;
-  height: 1.1vh;
-  border-radius: 50%;
-  background: var(--ok);
-}
-.kiosk-kpi.bad::after { background: var(--critical); }
-a.kiosk-kpi { color: inherit; text-decoration: none; cursor: pointer; }
-a.kiosk-kpi:hover { background-image: var(--hover-layer); }
-.kiosk-kpi-title { font-size: 1.7vh; color: var(--muted); white-space: nowrap; }
-.kiosk-kpi-value {
-  font-size: 4vh;
-  font-weight: 650;
-  font-variant-numeric: tabular-nums;
-  line-height: 1.2;
-}
-.kiosk-kpi-unit { font-size: 1.8vh; font-weight: 400; color: var(--muted); margin-left: 0.4vw; }
+body.kiosk .kpi-card { padding: 0.7em 1em; }
+body.kiosk .kpi-title { font-size: 1em; }
+body.kiosk .kpi-value { margin-top: 0; font-size: 2.2em; line-height: 1.2; }
+body.kiosk .kpi-unit { font-size: 0.45em; }
+body.kiosk .kpi-foot { padding-top: 0.2em; font-size: 1em; }
 
 /* --- チャート表示(ビューごとの canvas を切り替え) --- */
 .kiosk-charts { height: 100%; padding: 1px; }

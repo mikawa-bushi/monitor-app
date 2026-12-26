@@ -2,6 +2,7 @@
 
 テスト対象:
 - / と /table/<view_name> にサイドバー nav 要素とテーマトグルボタンが含まれる
+- メニューはダッシュボードから始まり、いま開いている画面だけに印が付く
 - ビューリンクが title で表示される
 - group 付き config でグループ見出しが出る
 - theme.js が /static/js/theme.js で 200 を返す
@@ -9,6 +10,9 @@
 
 from __future__ import annotations
 
+import re
+
+import pytest
 from fastapi.testclient import TestClient
 
 from monitor_app import MonitorConfig, ViewDef
@@ -76,15 +80,38 @@ def test_table_page_sidebar_shows_view_title(client: TestClient) -> None:
 
 
 # ---------------------------------------------------------------------------
-# aria-current="page" が current_view のリンクに付く
+# メニュー(サイドバーのリンク)
 # ---------------------------------------------------------------------------
 
 
-def test_current_view_has_aria_current(client: TestClient) -> None:
-    """/table/users_view では users_view リンクに aria-current="page" が付く。"""
-    res = client.get("/table/users_view")
-    assert res.status_code == 200
-    assert 'aria-current="page"' in res.text
+def _menu(html: str) -> str:
+    nav = re.search(r'<nav[^>]*aria-label="メニュー">(.*?)</nav>', html, re.S)
+    assert nav, "メニューが無い"
+    return nav[1]
+
+
+def test_menu_starts_with_the_dashboard(client: TestClient) -> None:
+    menu = _menu(client.get("/").text)
+    links = re.findall(r'<a href="([^"]*)".*?>(.*?)</a>', menu, re.S)
+    assert [(href, re.sub("<[^>]*>", "", body).strip()) for href, body in links] == [
+        ("/", "ダッシュボード"),
+        ("/table/users_view", "ユーザー"),
+        ("/table/orders_summary", "注文"),
+        ("/kiosk", "大型表示"),
+        ("/upload", "CSV の取り込み"),
+        ("/settings", "設定"),
+    ]
+    # 絵は飾りなので、読み上げない
+    icons = re.findall(
+        r'<svg class="icon" aria-hidden="true"><use href="#i-(\w+)', menu
+    )
+    assert icons == ["dashboard", "screen", "upload", "settings"]
+
+
+@pytest.mark.parametrize("page", ["/", "/table/users_view"])
+def test_menu_marks_only_the_open_page(client: TestClient, page: str) -> None:
+    menu = _menu(client.get(page).text)
+    assert re.findall(r'<a href="([^"]*)"[^>]*aria-current="page"', menu) == [page]
 
 
 # ---------------------------------------------------------------------------

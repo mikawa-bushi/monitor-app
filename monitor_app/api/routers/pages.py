@@ -96,7 +96,7 @@ def index(
     config: MonitorConfig = Depends(get_config),
     _: None = Depends(page_auth_guard),
 ):
-    """ビュー一覧を表示するホームページ。"""
+    """ダッシュボード(トップページ)。"""
     templates = request.app.state.templates
 
     layout = dashboard_layout(config)
@@ -128,7 +128,8 @@ def index(
         _ctx(
             config,
             views=list(config.views.keys()),
-            has_kiosk=config.kiosk is not None,
+            current_page="dashboard",
+            has_charts=any(v["chart"] for v in dash_views),
             has_kpis=bool(layout.kpis),
             has_alert_rules=any(rule.enabled for rule in config.alerts),
             refresh_interval_ms=config.refresh_interval_ms,

@@ -123,7 +123,8 @@ def test_results_with_a_failed_kpi_are_not_kept(memory_db):
     cache = ViewCache(60_000)
     service = KpiService(config, memory_db, cache=cache)
     results = {r["key"]: r for r in service.evaluate_all()}
-    assert results["bad"]["value"] is None and results["good"]["value"] == 42.0
+    assert results["bad"]["value"] is None and results["bad"]["failed"] is True
+    assert results["good"]["value"] == 42.0 and results["good"]["failed"] is False
     assert cache.size == 0  # 一時的な失敗を含む結果をキャッシュに残さない
 
 
@@ -145,6 +146,7 @@ def test_returned_cards_are_copies(memory_db):
             "target": None,
             "higher_is_better": True,
             "status": "neutral",
+            "failed": False,
             "link_view": None,
         }
     ]

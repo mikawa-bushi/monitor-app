@@ -24,6 +24,7 @@
   "use strict";
 
   const Core = window.MonitorCore;
+  const make = Core.make;
 
   // 重大さと、画面に出す言葉(設定ページの選択肢も同じ)。重い順
   const LEVELS = [
@@ -36,14 +37,6 @@
 
   function bySeverity(alerts) {
     return LEVELS.flatMap((level) => alerts.filter((a) => a.level === level[0]));
-  }
-
-  // children の文字列は、HTML ではなく文字として入る
-  function make(tag, className, ...children) {
-    const node = document.createElement(tag);
-    node.className = className;
-    node.append(...children);
-    return node;
   }
 
   function makeRow(alert, opts) {

@@ -22,7 +22,7 @@
     #status, #status-text … 接続状態インジケータ
     #thead-row       … 見出し行(<th> をここに追加)
     #tbody           … データ行(<tr> をここに追加)
-    #row-count       … データテーブル summary の行数バッジ(chart 付き時のみ)
+    #row-count       … 「表で見る」に添える行数(chart 付き時のみ)
     #chart           … Chart.js の canvas(chart 付き時のみ)
     #chart-config    … ChartDef JSON(chart 付き時のみ)
     #app-data[data-view-name|data-refresh-interval|data-refresh-mode] … JS への設定受け渡し
@@ -41,7 +41,7 @@
     </div>
     <div class="page-head__actions">
         {# CSV エクスポート(フェーズ4・H)。bom=1 で BOM 付き UTF-8 にし、Excel で文字化けさせない #}
-        <a class="back-link" href="{{ url_for('export_view', view_name=view_name) }}?format=csv&amp;bom=1">CSV 出力</a>
+        <a class="back-link" href="{{ url_for('export_view', view_name=view_name) }}?format=csv&amp;bom=1">CSV をダウンロード</a>
         <span id="status" class="status">
             <span class="dot"></span>
             <span id="status-text">読み込み中</span>
@@ -62,7 +62,7 @@
 <script id="chart-config" type="application/json">{{ chart_json | safe }}</script>
 
 <details class="table-collapse">
-    <summary>データテーブル <span id="row-count"></span></summary>
+    <summary><span>表で見る<span id="row-count"></span></span></summary>
     <div class="card">
         <div class="table-wrap">
             <table class="data" id="data-table">
