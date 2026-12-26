@@ -2,7 +2,7 @@
 // アラートの行(#alert-banner)と最終更新の時刻(#status-bar)を /api/alerts から描き、グラフと表の
 // カード(#dashboard-grid)を並べる。数字のカードは kpis.js が描く。
 //
-// #dashboard-config の JSON: { columns: int, views: [{name, title, chart, table, width}], kpis }
+// #dashboard-config の JSON: { columns: int, views: [{name, title, chart, table, width}], kpis, alert_display }
 //
 // 取得は MonitorCore.poll(前回の取得が終わるまで次を始めない。失敗時は間隔を伸ばす)。
 // 応答が前回と同じなら描き直さない(「最終更新」の時刻だけ進める)。
@@ -12,13 +12,20 @@
   "use strict";
 
   var Core = window.MonitorCore;
+  var config = JSON.parse(document.getElementById("dashboard-config").textContent);
 
   // ---- アラートと最終更新の時刻 --------------------------------------
   var statusBar = document.getElementById("status-bar");
   var interval = parseInt(statusBar.dataset.refreshInterval, 10);
 
   var noAlertsEl = document.getElementById("no-alerts"); // ルールが 1 つも無ければ、要素も無い
-  var alertUi = window.MonitorAlerts.create(document.getElementById("alert-banner"));
+  var bannerEl = document.getElementById("alert-banner");
+  var alertUi = window.MonitorAlerts.create(bannerEl, { display: config.alert_display });
+  // 「出さない」設定のアラートが出ている間に、そのことだけを書く行
+  var unshownEl = document.createElement("p");
+  unshownEl.className = "no-alerts";
+  unshownEl.hidden = true;
+  bannerEl.after(unshownEl);
   var alertTracker = Core.tracker();
   var lastUpdate = ""; // 最後に成功した時刻(失敗中に時刻だけ進まないように)
 
@@ -31,7 +38,9 @@
     try {
       var body = await Core.getJson("/api/alerts", alertTracker);
       if (body !== Core.UNCHANGED) {
-        alertUi.update(body.alerts);
+        var unshown = alertUi.update(body.alerts);
+        unshownEl.textContent = "画面に出さない設定のアラートが " + unshown + " 件あります";
+        unshownEl.hidden = !unshown;
         if (noAlertsEl) noAlertsEl.hidden = body.alerts.length > 0;
       }
     } catch (e) {
@@ -49,7 +58,6 @@
 
   // ---- グラフと表のカード --------------------------------------------
   function showCards(grid) {
-    var config = JSON.parse(document.getElementById("dashboard-config").textContent);
     var cards = config.views.map(function (view) {
       var card = window.MonitorCards.create(view);
       card.node.dataset.width = view.width;

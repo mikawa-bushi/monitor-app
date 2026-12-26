@@ -2,7 +2,7 @@
   index.html — ダッシュボード(トップページ)。
 
   base.html を継承する。base.html の共通コンテキストに加えて受け取る変数:
-    dashboard_json      : str  — JSON文字列。{columns, views:[{name,title,chart,table,width}], kpis}
+    dashboard_json      : str  — JSON文字列。{columns, views:[{name,title,chart,table,width}], kpis, alert_display}
     layout              : DashboardLayout — 出すカードと、隠したカード
     can_edit            : bool — 並びを編集する画面を、(ログインすれば)使えるか
     has_charts          : bool — グラフのカードがあるか(Chart.js 読込判定)

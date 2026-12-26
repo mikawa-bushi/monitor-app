@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Collection
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse
@@ -137,16 +138,18 @@ def index(
     ]
     dashboard_json = _escape_json_for_script(
         json.dumps(
-            {"columns": layout.columns, "views": dash_views, "kpis": layout.kpis},
+            {
+                "columns": layout.columns,
+                "views": dash_views,
+                "kpis": layout.kpis,
+                "alert_display": config.alert_display.model_dump(),
+            },
             ensure_ascii=False,
         )
     )
 
     # カードになっていないビューへのリンク一覧(隠したカードのビューも開けるように)
     list_views = _nav_groups(config, skip={card.view for card in layout.cards})
-
-    problem = _admin_problem(request)
-    may_edit = problem is None or problem.status_code == 401
 
     return templates.TemplateResponse(
         request,
@@ -156,7 +159,7 @@ def index(
             views=list(config.views.keys()),
             current_page="dashboard",
             layout=layout,
-            can_edit=may_edit and bool(config.views or config.kpis),
+            can_edit=bool(config.views or config.kpis) and _offers_admin(request),
             has_charts=any(not card.table for card in layout.cards),
             has_tables=any(card.table for card in layout.cards),
             has_alert_rules=any(rule.enabled for rule in config.alerts),
@@ -255,7 +258,13 @@ def kiosk(
         _ctx(
             config,
             kiosk_json=_escape_json_for_script(
-                json.dumps({"views": kiosk_views}, ensure_ascii=False)
+                json.dumps(
+                    {
+                        "views": kiosk_views,
+                        "alert_display": config.alert_display.model_dump(),
+                    },
+                    ensure_ascii=False,
+                )
             ),
             has_kiosk_charts=any(v["chart"] for v in kiosk_views),
             has_kpis=bool(config.kpis),
@@ -287,7 +296,7 @@ def login_page(
             "error": bool(error),
             "next": target,
             # 管理の画面から来たときは、管理者の鍵でログインすることを示す
-            "admin_login": target in _ADMIN_PAGES and bool(settings.admin_key),
+            "admin_login": target.startswith(_ADMIN_PAGES) and bool(settings.admin_key),
             "has_admin_key": bool(settings.admin_key),
         },
     )
@@ -301,6 +310,12 @@ def _admin_problem(request: Request) -> HTTPException | None:
     """管理の機能を使えない理由(使えるなら None)。"""
     settings = request.app.state.settings
     return admin_access_problem(settings, request, request.headers.get("x-api-key"))
+
+
+def _offers_admin(request: Request) -> bool:
+    """管理の機能への入口を出すか。ログインすれば使えるとき(401)も出す。"""
+    problem = _admin_problem(request)
+    return problem is None or problem.status_code == 401
 
 
 def _admin_page_problem(request: Request, path: str) -> str | None:
@@ -320,21 +335,24 @@ def _admin_page_problem(request: Request, path: str) -> str | None:
 @router.get("/settings", response_class=HTMLResponse)
 def settings_page(
     request: Request,
+    view: str = "",
     config: MonitorConfig = Depends(get_config),
     _: None = Depends(page_auth_guard),
 ):
     """設定ページ(管理の機能)。表示・ビュー・KPI・アラートなどを画面で編集する。
 
-    設定の内容は settings.js が /api/settings から読み、保存する。
+    設定の内容は settings.js が /api/settings から読み、保存する。``view`` を付けて開くと、
+    そのビューのアラートの編集から始まる(ログインを挟んでも引き継ぐ)。
     """
     templates = request.app.state.templates
+    path = "/settings" + (f"?view={quote(view, safe='')}" if view else "")
     return templates.TemplateResponse(
         request,
         "settings.html",
         _ctx(
             config,
             current_page="settings",
-            admin_disabled=_admin_page_problem(request, "/settings"),
+            admin_disabled=_admin_page_problem(request, path),
         ),
     )
 
@@ -387,8 +405,10 @@ def show_table(
             view_description=vdef.description,
             refresh_interval_ms=config.refresh_interval_ms,
             refresh_mode=config.refresh_mode,
+            alert_display_json=config.alert_display.model_dump_json(),
             has_chart=vdef.chart is not None,
             chart_json=chart_json,
             current_view=view_name,
+            can_set_alerts=_offers_admin(request),
         ),
     )

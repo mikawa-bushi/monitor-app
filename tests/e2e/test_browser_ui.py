@@ -643,6 +643,31 @@ def test_kiosk_goes_to_the_view_with_a_critical_alert_and_stays(server, tab):
         _reset_settings(server)
 
 
+def test_kiosk_follows_the_alert_display(server, tab):
+    """重大なアラートの間も、設定で切り替えを続け、枠とランプを点いたままにできる。"""
+    title = 'document.getElementById("kiosk-title").textContent'
+    try:
+        _change_alert(server, level="critical")
+        _save(server, alert_display={"hold_kiosk": False, "blink": False})
+        tab.goto(_url(server, "/kiosk"))
+        tab.wait_for('document.body.classList.contains("alert-critical")')
+        frame, shadow, light = tab.eval("""(() => {
+            const style = (id) => getComputedStyle(document.getElementById(id));
+            return [style("kiosk").animationName, style("kiosk").boxShadow,
+                    style("status-light").animationName]; })()""")
+        assert (frame, light) == ("none", "none")
+        assert "inset" in shadow, shadow
+        seen = set()
+        deadline = time.monotonic() + 7
+        while time.monotonic() < deadline:
+            seen.add(tab.eval(title))
+            tab.cdp.pump(0.25)
+        assert len(seen) >= 3, seen
+        assert tab.errors() == []
+    finally:
+        _reset_settings(server)
+
+
 def test_kiosk_uses_the_full_screen_width(server, tab):
     tab.send(
         "Emulation.setDeviceMetricsOverride",
@@ -999,6 +1024,42 @@ def test_dashboard_says_no_alerts_only_while_it_can_tell(server, tab):
         assert tab.eval(shown) is False
         tab.eval("window.fetch = window.__fetch; 1")
         tab.wait_for(f'{shown} && {status}.startsWith("最終更新")', timeout=15)
+    finally:
+        _reset_settings(server)
+
+
+def test_dashboard_and_table_follow_the_alert_display(server, tab):
+    """まとめる設定では 1 行に、出さない設定では「出していない」ことだけを書いた 1 行にする。"""
+    banner = 'document.getElementById("alert-banner").innerText'
+    price = {"view": "products_view", "column": "price", "op": ">", "value": 0}
+    try:
+        [rule] = _settings(server)["settings"]["alerts"]
+        _save(
+            server,
+            alerts=[rule, {**price, "message": "価格の確認"}],
+            alert_display={"warning": "summary"},
+        )
+        tab.goto(_url(server, "/"))
+        tab.wait_for(f'{banner}.includes("ほか 1 件")')
+        rows = 'document.querySelectorAll("#alert-banner > ul > li").length'
+        assert tab.eval(rows) == 1
+        tab.eval('document.querySelector("#alert-banner summary").click(); 1')
+        assert ALERT_MESSAGE in tab.eval(banner) and "価格の確認" in tab.eval(banner)
+
+        # 開いている画面は自分で読み直す。その途中はまだ body が無い
+        _save(server, alert_display={"warning": "off"})
+        tab.wait_for(
+            "document.body?.innerText"
+            '.includes("画面に出さない設定のアラートが 2 件あります")',
+            timeout=15,
+        )
+        assert tab.eval(banner) == ""
+        assert tab.eval('document.getElementById("no-alerts").hidden') is True
+
+        tab.goto(_url(server, "/table/users_view"))
+        tab.wait_for('document.querySelectorAll("#tbody tr").length > 0')
+        assert tab.eval(banner) == ""
+        assert tab.errors() == []
     finally:
         _reset_settings(server)
 
@@ -2454,6 +2515,11 @@ def _login_as_admin(tab: Tab, server: int, page: str) -> None:
     tab.goto(_url(server, page))
     assert tab.eval("location.pathname") == ROOT + "/login"
     assert tab.eval("decodeURIComponent(location.search)") == f"?next={page}"
+    _send_admin_key(tab, page)
+
+
+def _send_admin_key(tab: Tab, page: str) -> None:
+    """ログインの画面で管理者の鍵を送り、元のページに戻るのを待つ。"""
     tab.eval(
         f'document.getElementById("key").value = "{ADMIN_KEY}";'
         ' document.querySelector("form").submit(); 1'
@@ -2562,39 +2628,298 @@ def test_settings_check_reports_sql_errors_without_saving(server, tab):
     assert tab.errors() == []
 
 
-def test_settings_page_adds_an_alert_from_the_alert_tab(server, tab):
+def test_settings_tabs_have_addresses(server, tab):
+    """戻るボタンと読み込み直しで、同じタブに戻る。"""
+    shown = (
+        '[...document.querySelectorAll("[data-panel]")]'
+        ".filter((p) => !p.hidden).map((p) => p.dataset.panel).join()"
+    )
+    _login_as_admin(tab, server, "/settings")
+    _settings_loaded(tab)
+    assert tab.eval(shown) == "general"
+    for name in ("alerts", "kpis"):
+        tab.eval(f'document.querySelector("[data-tab={name}]").click(); 1')
+        tab.wait_for(f'{shown} === "{name}"')
+    tab.eval("history.back(); 1")
+    tab.wait_for(f'{shown} === "alerts"')
+    tab.eval("window.__beforeReload = true; location.reload(); 1")
+    tab.wait_for("window.__beforeReload !== true && document.readyState === 'complete'")
+    _settings_loaded(tab)
+    assert tab.eval(shown) == "alerts"
+
+
+#: 開いているアラートのカードと、その中の「いまのデータでは…」
+CARD = ".rule__body:not([hidden])"
+PREVIEW = f'document.querySelector("{CARD} .rule__preview").innerText'
+
+
+def _open_alert_tab(tab: Tab, server: int) -> None:
+    _login_as_admin(tab, server, "/settings")
+    _settings_loaded(tab)
+    tab.eval('document.querySelector("[data-tab=alerts]").click(); 1')
+    tab.wait_for('!document.querySelector("[data-panel=alerts]").hidden')
+
+
+def _choose(tab: Tab, name: str, value: str) -> None:
+    """開いているカードの文の中で、name の選択肢を選ぶ。"""
+    tab.eval(f"""(() => {{
+        const el = document.querySelector('{CARD} [aria-label="{name}"]');
+        el.value = {json.dumps(value)};
+        el.dispatchEvent(new Event("change", {{ bubbles: true }})); return 1; }})()""")
+
+
+def _press_save(tab: Tab) -> None:
+    tab.eval('document.getElementById("btn-save").click(); 1')
+    tab.wait_for('document.getElementById("settings-status").className.includes("ok")')
+
+
+def test_alert_is_edited_with_a_preview_of_the_current_data(server, tab):
+    """値を変えると、保存する前に、いまのデータで何行が当てはまるかが分かる。"""
+    message = f'{CARD} input[type="text"]'
+    head = 'document.querySelector(".rule__head").innerText'
+    _, body = _request(server, "GET", ROOT + "/api/views/orders_summary")
+    amounts = [row["amount"] for row in json.loads(body)["data"]]
+    hits = sum(amount > 10 for amount in amounts)
+    try:
+        _open_alert_tab(tab, server)
+        assert "注文サマリー の amount が 10 より大きい" in tab.eval(head)
+        tab.eval('document.querySelector(".rule__head").click(); 1')
+        now = f"(amountは今 {min(amounts):g}〜{max(amounts):g})"
+        tab.wait_for(
+            f'{PREVIEW}.includes("{len(amounts)} 行のうち {hits} 行が当てはまり")'
+        )
+        assert now in tab.eval(PREVIEW) and ALERT_MESSAGE in tab.eval(PREVIEW)
+
+        _type(tab, f"{CARD} input[type=number]", "999999")
+        tab.wait_for(f'{PREVIEW}.includes("当てはまる行はありません{now}")')
+        assert ALERT_MESSAGE not in tab.eval(PREVIEW)
+        assert "999999 より大きい" in tab.eval(head)
+        assert _settings(server)["settings"]["alerts"][0]["value"] == 10
+
+        _type(tab, message, "")
+        tab.wait_for(
+            f"document.querySelector('{message}').placeholder"
+            ' === "amountが 999999 より大きい行があります"'
+        )
+        _press_save(tab)
+        [saved] = _settings(server)["settings"]["alerts"]
+        assert (saved["value"], saved["message"]) == (999999, "")
+        assert tab.errors() == []
+    finally:
+        _reset_settings(server)
+
+
+def test_alert_preview_drops_an_answer_that_comes_too_late(server, tab):
+    _open_alert_tab(tab, server)
+    tab.eval("""(() => { const send = MonitorCore.send;
+        window.asked = []; window.late = false;
+        MonitorCore.send = async (method, path, body) => {
+            window.asked.push(body.value);
+            const answer = await send(method, path, body);
+            if (body.value === 1) {
+                await new Promise((done) => setTimeout(done, 1500));
+                window.late = true;
+            }
+            return answer; }; return 1; })()""")
+    tab.eval('document.querySelector(".rule__head").click(); 1')
+    _type(tab, f"{CARD} input[type=number]", "1")
+    tab.wait_for("window.asked.includes(1)")
+    _type(tab, f"{CARD} input[type=number]", "999999")
+    tab.wait_for(f'{PREVIEW}.includes("当てはまる行はありません")')
+    assert tab.eval("window.late") is False
+    tab.wait_for("window.late")
+    tab.cdp.pump(0.2)
+    assert "当てはまる行はありません" in tab.eval(PREVIEW)
+    assert tab.errors() == []
+
+
+def test_alert_preview_rounds_the_range_like_a_table_cell(server, tab):
+    _open_alert_tab(tab, server)
+    tab.eval("""(() => { const send = MonitorCore.send;
+        MonitorCore.send = async (...asked) => {
+            const answer = await send(...asked);
+            Object.assign(answer.data, { min: 0.1 + 0.2, max: 12.345678 });
+            return answer; }; return 1; })()""")
+    tab.eval('document.querySelector(".rule__head").click(); 1')
+    tab.wait_for(f'{PREVIEW}.includes("は今 0.3〜12.35)")')
+    assert tab.errors() == []
+
+
+def test_switching_an_alert_off_clears_it_from_an_open_dashboard(
+    server, tab, other_tab
+):
+    # 保存すると、開いている画面は自分で読み直す。その途中はまだ欄が無い
+    banner = 'document.getElementById("alert-banner")?.innerText'
+    try:
+        other_tab.goto(_url(server, "/"))
+        other_tab.wait_for(f'{banner}.includes("{ALERT_MESSAGE}")')
+        _open_alert_tab(tab, server)
+        tab.eval('document.querySelector(".rule .switch").click(); 1')
+        assert "止めています" in tab.eval('document.querySelector(".rule").innerText')
+        _press_save(tab)
+        other_tab.wait_for(f'{banner} === ""', timeout=15)
+        assert _settings(server)["settings"]["alerts"][0]["enabled"] is False
+        assert tab.errors() == other_tab.errors() == []
+    finally:
+        _reset_settings(server)
+
+
+def test_settings_page_adds_and_deletes_an_alert(server, tab):
+    try:
+        _open_alert_tab(tab, server)
+        tab.eval('document.querySelector(".rules-head button").click(); 1')
+        assert tab.eval('document.querySelectorAll(".rule").length') == 2
+        focused = "document.activeElement.getAttribute('aria-label')"
+        assert tab.eval(focused) == "画面"
+        # 画面を選ぶと、その画面のセルの色分けと同じ条件から始まる
+        _choose(tab, "画面", "products_view")
+        values = f"""[...document.querySelectorAll('{CARD} .sentence [aria-label]')]
+            .map((el) => el.value)"""
+        assert tab.eval(values) == ["products_view", "price", "500", "<", "warning"]
+        _type(tab, f"{CARD} input[type=number]", "300")
+        _type(tab, f'{CARD} input[type="text"]', "安い商品があります")
+        _press_save(tab)
+        added = _settings(server)["settings"]["alerts"][-1]
+        assert added == {
+            "view": "products_view",
+            "column": "price",
+            "op": "<",
+            "value": 300,
+            "level": "warning",
+            "message": "安い商品があります",
+            "notify": [],
+            "enabled": True,
+        }
+
+        tab.eval('document.querySelector(".rule__head").click(); 1')
+        tab.eval(
+            f'document.querySelector("{CARD} .settings-btn--danger").click(); 1'
+        )  # 1 件目を消すと、残った 1 件に移る
+        assert "安い商品があります" in tab.eval("document.activeElement.innerText")
+        _press_save(tab)
+        assert _settings(server)["settings"]["alerts"] == [added]
+        assert tab.errors() == []
+    finally:
+        _reset_settings(server)
+
+
+def test_table_page_leads_to_the_alerts_of_its_view(server, tab):
+    """表のリンクから、ログインを挟んでも、その画面のアラートの編集が開く。"""
+    follow = "document.querySelector('.page-head a[href*=\"/settings\"]').click(); 1"
+    view = f"""document.querySelector('{CARD} [aria-label="画面"]').value"""
+    tab.goto(_url(server, "/table/orders_summary"))
+    tab.eval(follow)
+    tab.wait_for(
+        "location.pathname.endsWith('/login') && document.readyState === 'complete'"
+    )
+    _send_admin_key(tab, "/settings?view=orders_summary")
+    _settings_loaded(tab)
+    tab.wait_for(f"!!document.querySelector('{CARD}')")
+    assert tab.eval(view) == "orders_summary"
+    assert tab.eval('document.getElementById("btn-save").disabled') is True
+
+    # アラートの無い画面からは、新しい 1 件を書くところから始まる
+    tab.goto(_url(server, "/table/users_view"))
+    tab.eval(follow)
+    tab.wait_for(
+        f'location.pathname === "{ROOT}/settings" && location.hash === "#alerts"'
+    )
+    tab.wait_for("document.readyState === 'complete'")
+    _settings_loaded(tab)
+    tab.wait_for(f"!!document.querySelector('{CARD}')")
+    assert tab.eval(view) == "users_view"
+    assert tab.eval("document.activeElement.getAttribute('aria-label')") == "画面"
+    assert tab.eval('document.getElementById("btn-save").disabled') is False
+    assert tab.errors() == []
+
+
+def test_alert_display_is_chosen_on_the_settings_page(server, tab):
+    warning = '.display-row.level-warning input[value="{}"]'
+    try:
+        _open_alert_tab(tab, server)
+        # 重大なアラートを隠す選択肢は無い
+        off = "[...document.querySelectorAll('.display-row input[value=off]')].length"
+        assert tab.eval(off) == 2
+        tab.eval(f"document.querySelector('{warning.format('summary')}').click(); 1")
+        tab.eval('document.getElementById("btn-discard").click(); 1')
+        rows = f"document.querySelector('{warning.format('rows')}').checked"
+        assert tab.eval(rows) is True
+
+        tab.eval('document.querySelector(".rule__head").click(); 1')
+        tab.wait_for(f'{PREVIEW}.includes("{ALERT_MESSAGE}")')
+        tab.eval(f"document.querySelector('{warning.format('off')}').click(); 1")
+        tab.wait_for(f'{PREVIEW}.includes("「出さない」にしてあります")')
+        assert ALERT_MESSAGE not in tab.eval(PREVIEW)
+        _press_save(tab)
+        display = _settings(server)["settings"]["alert_display"]
+        assert (display["critical"], display["warning"]) == ("rows", "off")
+        assert tab.errors() == []
+    finally:
+        _reset_settings(server)
+
+
+def test_alert_tab_follows_unsaved_changes_of_a_view(server, tab):
+    """ほかのタブで変えた画面の名前と、点検で無くなったと分かった列が、すぐに分かる。"""
+    head = 'document.querySelector(".rule__head").innerText'
+    _login_as_admin(tab, server, "/settings")
+    _settings_loaded(tab)
+    # 注文サマリーの名前を変え、SQL からアラートの列(amount)を外す
+    tab.eval(
+        """(() => { const view = [...document.querySelectorAll("[data-panel=views] details")]
+        .find((item) => item.querySelector("textarea").value.includes("o.amount"));
+        const title = view.querySelector('input[type="text"]');
+        title.value = "注文の一覧";
+        title.dispatchEvent(new Event("input"));
+        const sql = view.querySelector("textarea");
+        sql.value = "SELECT id FROM orders";
+        sql.dispatchEvent(new Event("input")); return 1; })()"""
+    )
+    tab.eval('document.querySelector("[data-tab=alerts]").click(); 1')
+    tab.wait_for(f'{head}.includes("注文の一覧 の amount が 10")')
+    tab.eval('document.getElementById("btn-check").click(); 1')
+    tab.wait_for(f'{head}.includes("amount(この列はありません)")')
+    tab.eval('document.querySelector(".rule__head").click(); 1')
+    columns = f"""[...document.querySelector('{CARD} [aria-label="列"]').options]
+        .map((option) => option.value)"""
+    assert tab.eval(columns) == ["id", "amount"]
+    tab.wait_for(f'{PREVIEW}.includes("この列がないため、このアラートは出ません")')
+    assert tab.errors() == []
+
+
+def test_alert_editor_fits_a_narrow_screen(server, tab):
+    """画面の名前が長くても、スマホの幅で横にはみ出さない。"""
+    try:
+        _save(server, views={"orders_summary": {"title": "注文の一覧(担当者別)" * 6}})
+        tab.send(
+            "Emulation.setDeviceMetricsOverride",
+            {"width": 390, "height": 844, "deviceScaleFactor": 1, "mobile": True},
+        )
+        _open_alert_tab(tab, server)
+        tab.eval('document.querySelector(".rule__head").click(); 1')
+        tab.wait_for(f'{PREVIEW}.includes("{ALERT_MESSAGE}")')
+        assert tab.eval("document.documentElement.scrollWidth") <= 390
+        widest = """Math.max(...[...document.querySelectorAll(".rule *, .display-row *")]
+            .map((el) => el.getBoundingClientRect().right))"""
+        assert tab.eval(widest) <= 390 - 16
+    finally:
+        _reset_settings(server)
+
+
+def test_saving_next_to_an_old_error_says_so(server, tab):
+    """前からあるエラーは保存を止めない。保存で増えたエラーのようには書かない。"""
     try:
         _login_as_admin(tab, server, "/settings")
         _settings_loaded(tab)
-        tab.eval('document.querySelector("[data-tab=alerts]").click(); 1')
-        before = tab.eval('document.querySelectorAll(".settings-alert").length')
-        words = tab.eval('document.querySelector(".settings-alert").textContent')
-        assert "重大注意お知らせ" in words  # 画面の行と同じ言葉で選ぶ
-        tab.eval(
-            "[...document.querySelectorAll('[data-panel=alerts] > button')]"
-            ".pop().click(); 1"
-        )
-        tab.wait_for(
-            f'document.querySelectorAll(".settings-alert").length === {before + 1}'
-        )
-        tab.eval(
-            """(() => { const card = [...document.querySelectorAll(".settings-alert")].pop();
-            const view = card.querySelector("select");
-            view.value = "products_view"; view.dispatchEvent(new Event("change"));
-            const column = card.querySelector('input[type="text"]');
-            column.value = "price"; column.dispatchEvent(new Event("input"));
-            const value = card.querySelector('input[type="number"]');
-            value.value = "999999"; value.dispatchEvent(new Event("input"));
-            return 1; })()"""
-        )
-        tab.eval('document.getElementById("btn-save").click(); 1')
-        tab.wait_for(
-            'document.getElementById("settings-status").className.includes("ok")'
-        )
-        alerts = _settings(server)["settings"]["alerts"]
-        assert alerts[-1]["view"] == "products_view"
-        assert (alerts[-1]["column"], alerts[-1]["value"]) == ("price", 999999)
-        assert tab.errors() == []
+        tab.eval("""(() => { const send = MonitorCore.send;
+            MonitorCore.send = async (method, path, body) => {
+                const answer = await send(method, path, body);
+                answer.data.ok = false;
+                answer.data.issues = [{ level: "error", message: "表がありません", blocking: false }];
+                return answer; }; return 1; })()""")
+        _type(tab, '[data-panel=general] input[type="text"]', "前からのエラーの確認")
+        _press_save(tab)
+        text = tab.eval('document.getElementById("settings-issues").innerText')
+        assert "保存しました" in text and "前からあるエラー: 表がありません" in text
     finally:
         _reset_settings(server)
 
@@ -2641,20 +2966,43 @@ def test_upload_page_imports_a_csv_file(server, tab, tmp_path):
 def test_admin_pages_are_readable_in_both_themes(server, tab, page, theme):
     _login_as_admin(tab, server, page)
     tab.eval(f'localStorage.setItem("monitor-theme", "{theme}")')
-    tab.goto(_url(server, page))
-    if page == "/settings":
+    if page == "/upload":
+        tab.goto(_url(server, page))
+        result = tab.eval(CONTRAST_JS)
+        assert result["checked"] > 0
+        assert result["failing"] == [], result["failing"]
+        assert tab.errors() == []
+        return
+    try:
+        # アラートは、すべての重大さと、止めてあるもの・文章の無いものを並べる
+        [rule] = _settings(server)["settings"]["alerts"]
+        _save(
+            server,
+            alerts=[
+                rule,
+                {**rule, "level": "critical", "message": ""},
+                {**rule, "level": "info", "enabled": False},
+            ],
+        )
+        tab.goto(_url(server, page))
         _settings_loaded(tab)
         for name in ("general", "views", "kpis", "alerts", "display"):
             tab.eval(f'document.querySelector("[data-tab={name}]").click(); 1')
+            tab.wait_for(f'!document.querySelector("[data-panel={name}]").hidden')
             tab.eval(
                 'document.querySelectorAll("details").forEach(d => d.open = true); 1'
             )
+            if name == "alerts":
+                tab.eval(
+                    'document.querySelectorAll(".rule__head").forEach(b => b.click()); 1'
+                )
+                tab.wait_for(
+                    'document.querySelectorAll(".rule__preview .alert-item").length === 3'
+                )
             tab.cdp.pump(0.2)
             result = tab.eval(CONTRAST_JS)
             assert result["theme"] == theme
             assert result["failing"] == [], (name, result["failing"])
-    else:
-        result = tab.eval(CONTRAST_JS)
-        assert result["checked"] > 0
-        assert result["failing"] == [], result["failing"]
-    assert tab.errors() == []
+        assert tab.errors() == []
+    finally:
+        _reset_settings(server)

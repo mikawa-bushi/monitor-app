@@ -6,6 +6,8 @@
    (タッチ向けに大きくしているのは作業者の入力フォーム)。
    ============================================================================ */
 
+.settings { word-break: auto-phrase; } /* 日本語の文を、言葉の途中で折り返さない(対応するブラウザで) */
+
 /* --- ボタン -------------------------------------------------------------- */
 .settings-btn:disabled { cursor: default; opacity: 0.55; }
 .settings-btn--primary { color: var(--on-accent); background-color: var(--accent); font-weight: 600; }
@@ -39,7 +41,7 @@
 }
 
 /* --- カード・項目 -------------------------------------------------------- */
-.settings-card { padding: 20px; margin-bottom: 12px; }
+.settings-card { padding: 16px; margin-bottom: 12px; }
 .settings-card h3 { margin: 0 0 12px; font-size: 15px; font-weight: 600; }
 .settings-item { margin-bottom: 8px; }
 .settings-item__summary {
@@ -59,7 +61,6 @@
 .settings-item__summary code { color: var(--muted); }
 .settings-item__body { padding: 0 16px 16px; border-top: 1px solid var(--border); }
 .settings-item__footer { display: flex; justify-content: flex-end; margin-top: 12px; }
-.settings-alert { padding: 12px 16px; margin-bottom: 8px; }
 .settings-name { margin: 0.75rem 0; color: var(--muted); }
 
 .settings-badge {
@@ -130,7 +131,7 @@
 .settings-inline > input[type="number"] { width: 9rem; flex: 0 0 9rem; }
 .settings-inline > span.settings-inline__label { min-width: 6rem; align-self: center; }
 .settings-check { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.9rem; }
-.settings-check input { width: 1.05rem; height: 1.05rem; }
+.settings .settings-check input { width: 1.05rem; height: 1.05rem; }
 .settings-channels { display: flex; flex-wrap: wrap; gap: 0.4rem 1.25rem; }
 .settings-color { display: inline-flex; align-items: center; gap: 0.4rem; }
 .settings-color select { width: auto; }
@@ -142,6 +143,127 @@
   text-align: center;
   border: 1px solid var(--border);
   border-radius: var(--radius);
+}
+
+/* --- アラート(settings-alerts.js)-------------------------------------- */
+.rules-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-bottom: 12px;
+}
+.rules-head .form-hint { flex: 1 1 20rem; }
+
+.rule {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  margin-bottom: 8px;
+  scroll-margin-bottom: 80px; /* 下に貼り付いた保存の帯に隠れないように */
+}
+.rule > .switch { margin-left: 16px; }
+.rule__head {
+  display: grid;
+  grid-template-columns: 6.6em minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 12px 16px 12px 12px;
+  color: inherit;
+  text-align: left;
+  background: none;
+  border: none;
+  border-radius: var(--radius-lg);
+  cursor: pointer;
+}
+.rule__head:focus-visible { outline-offset: -2px; }
+.rule__title { display: block; font-weight: 600; }
+.rule__condition { display: block; font-size: 13px; color: var(--muted); }
+.rule__action { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+.rule__head:hover .rule__action { color: var(--text); }
+.rule__head[aria-expanded="true"] .rule__action .icon { transform: rotate(180deg); }
+.rule.is-off .rule__title { color: var(--muted); }
+.rule.is-off > .rule__head .alert-level { color: var(--muted); background: var(--bg); }
+.rule__body { grid-column: 1 / -1; padding: 0 16px 16px; border-top: 1px solid var(--border); }
+.rule__body ::placeholder { color: var(--muted); opacity: 1; }
+
+/* 入力欄を文の中に置く。続く「の」「が」が別の行に離れないように、入力欄と組にする */
+.sentence {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 16px 0;
+  font-size: 15px;
+}
+.sentence > span { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; }
+.settings .sentence input,
+.settings .sentence select {
+  width: auto;
+  min-height: 40px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.settings .sentence input[type="number"] { width: 7em; text-align: right; }
+.settings .sentence select { max-width: 22em; field-sizing: content; } /* 幅は、長い選択肢ではなく選んだものに合わせる */
+
+/* いまのデータでの結果。行は alerts-ui.js が描く、本物と同じもの */
+.rule__preview { margin-top: 16px; padding: 12px 14px; background: var(--bg); border-radius: 12px; }
+.rule__preview[aria-busy] { opacity: 0.6; }
+.rule__range { display: inline-block; } /* 「(残日数は今 1〜12)」を、できるだけ 1 行に置く */
+.rule__preview .alert-rows { margin-top: 8px; overflow: hidden; background: var(--surface); border-radius: var(--radius); }
+.rule__preview .alert-rows:empty { display: none; }
+
+.switch {
+  position: relative;
+  flex: none;
+  width: 40px;
+  height: 24px;
+  margin: 0;
+  appearance: none;
+  background: var(--muted);
+  border-radius: 999px;
+  cursor: pointer;
+}
+.switch::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  background: var(--surface);
+  border-radius: 50%;
+}
+.switch:checked { background: var(--ok); }
+.switch:checked::before { left: 19px; }
+.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.display-row { display: grid; grid-template-columns: 6.6em minmax(0, 1fr); align-items: center; gap: 6px 12px; margin-top: 12px; }
+.display-row + .settings-channels { margin-top: 16px; }
+.segments {
+  display: flex;
+  flex-wrap: wrap;
+  justify-self: start;
+  padding: 2px;
+  background: var(--bg);
+  border-radius: var(--radius);
+}
+.segments label { position: relative; }
+.segments input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.segments span { display: block; padding: 5px 10px; font-size: 13px; color: var(--muted); border-radius: 8px; }
+.segments input:checked + span { color: var(--text); font-weight: 600; background: var(--surface); box-shadow: var(--shadow); }
+.segments input:focus-visible + span { outline: 2px solid var(--accent); }
+
+/* スマホの幅では、重大さと「変える」を 1 行目に、文を 2 行目に置く */
+@media (max-width: 599px) {
+  .rule { align-items: start; }
+  .rule > .switch { margin: 12px 0 0 14px; }
+  .rule__head { grid-template-columns: minmax(0, 1fr) auto; padding-right: 14px; }
+  .rule__text { grid-row: 2; grid-column: 1 / -1; }
+  .rule__body { padding: 0 14px 14px; }
+  .display-row { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* --- 知らせ・点検の結果・保存の帯 --------------------------------------- */

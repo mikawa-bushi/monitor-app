@@ -9,7 +9,7 @@ import { FakeElement, fakeDocument, run } from "./fakes.mjs";
 function load() {
   const notified = [];
   function Notification(title, options) {
-    notified.push(options.body);
+    notified.push(title + ": " + options.body);
   }
   Notification.permission = "granted";
   const window = { Notification };
@@ -94,17 +94,87 @@ test("文や名前に入った HTML は、文字のまま出す", () => {
   assert.equal(banner.querySelector("img"), null);
 });
 
-test("ブラウザ通知は、開いた後に増えたアラートの文だけを送る", () => {
+test("ブラウザ通知は、開いた後に増えたアラートだけを、重大さと文で送る", () => {
   const { MonitorAlerts, banner, notified } = load();
   const ui = MonitorAlerts.create(banner);
   ui.update([alert("critical", "前からある")]);
   assert.deepEqual(notified, []);
 
   ui.update([alert("critical", "前からある", { count: 9 }), alert("warning", "増えた")]);
-  assert.deepEqual(notified, ["増えた"]);
+  assert.deepEqual(notified, ["注意: 増えた"]);
 
   ui.update([alert("critical", "前からある")]);
-  assert.deepEqual(notified, ["増えた"]);
+  assert.deepEqual(notified, ["注意: 増えた"]);
+});
+
+test("1 行にまとめる重大さは、最初の文と残りの件数を 1 行に出し、開くと 1 件ずつの行がある", () => {
+  const { MonitorAlerts, banner } = load();
+  const ui = MonitorAlerts.create(banner, { display: { warning: "summary" } });
+  const alerts = [
+    alert("warning", "a"),
+    alert("info", "お知らせ"),
+    alert("warning", "b", { view_title: "棚" }),
+    alert("critical", "重大"),
+    alert("warning", "c"),
+  ];
+
+  ui.update(alerts);
+  const group = banner.querySelector("details");
+  assert.deepEqual(texts(group.querySelector("summary"), ".alert-text"), ["a ほか 2 件"]);
+  assert.deepEqual(texts(group.querySelector("ul"), ".alert-text"), ["a 3 件", "b 3 件", "c 3 件"]);
+  assert.deepEqual(texts(group.querySelector("ul"), ".alert-source"), ["在庫", "棚", "在庫"]);
+  // まとめた行も、重い順の中に並ぶ
+  assert.deepEqual(
+    banner.querySelector("ul").children.map((row) => row.querySelector(".alert-level").textContent),
+    ["重大", "注意", "お知らせ"]
+  );
+
+  group.open = true; // 開いて読んでいる間に件数が変わっても、閉じない
+  ui.update(alerts.map((a) => ({ ...a, count: 4 })));
+  assert.equal(banner.querySelector("details").open, true);
+});
+
+test("まとめる重大さでも、1 件だけならその行をそのまま出す", () => {
+  const { MonitorAlerts, banner } = load();
+  MonitorAlerts.create(banner, { display: { warning: "summary" } }).update([alert("warning", "a")]);
+  assert.equal(banner.querySelector("details"), null);
+  assert.deepEqual(texts(banner, ".alert-text"), ["a 3 件"]);
+});
+
+test("まとめた行は、たたむときの 5 行のうちの 1 行に数え、たたんだ件数にはまとめた全部を数える", () => {
+  const { MonitorAlerts, banner } = load();
+  const criticals = ["a", "b", "c", "d", "e"].map((m) => alert("critical", m));
+  const infos = ["x", "y", "z"].map((m) => alert("info", m));
+  const ui = MonitorAlerts.create(banner, { display: { info: "summary" } });
+
+  ui.update([...criticals.slice(0, 4), ...infos]);
+  assert.equal(banner.querySelector(".alert-more"), null);
+
+  ui.update([...criticals, ...infos]);
+  assert.equal(banner.querySelector(".alert-more").querySelector("summary").textContent, "ほか 3 件を見る");
+});
+
+test("出さない重大さは、行にも通知にも出さず、その件数を返す", () => {
+  const { MonitorAlerts, banner, notified } = load();
+  const ui = MonitorAlerts.create(banner, { display: { warning: "off" } });
+  assert.equal(ui.update([]), 0);
+  assert.equal(ui.update([alert("warning", "a"), alert("warning", "b")]), 2);
+  assert.equal(banner.querySelector("li"), null);
+  assert.equal(banner.classList.contains("is-empty"), true);
+
+  assert.equal(ui.update([alert("warning", "a"), alert("info", "c")]), 1);
+  assert.deepEqual(texts(banner, ".alert-text"), ["c 3 件"]);
+  assert.deepEqual(notified, ["お知らせ: c"]);
+});
+
+test("確認できないアラートがあることは、「注意」を出さない設定でも出す", () => {
+  const { MonitorAlerts, banner, notified } = load();
+  const ui = MonitorAlerts.create(banner, { display: { warning: "off" } });
+  ui.update([]);
+  const unchecked = alert("warning", "確認できない", { column: "" });
+  assert.equal(ui.update([alert("warning", "a"), unchecked]), 1);
+  assert.deepEqual(texts(banner, ".alert-text"), ["確認できない 3 件"]);
+  assert.deepEqual(notified, ["注意: 確認できない"]);
 });
 
 test("同じ列・同じ文でも、重さの違うアラートが増えたら通知する", () => {
@@ -112,5 +182,5 @@ test("同じ列・同じ文でも、重さの違うアラートが増えたら�
   const ui = MonitorAlerts.create(banner);
   ui.update([alert("warning", "温度が高い")]);
   ui.update([alert("warning", "温度が高い"), alert("critical", "温度が高い")]);
-  assert.deepEqual(notified, ["温度が高い"]);
+  assert.deepEqual(notified, ["重大: 温度が高い"]);
 });

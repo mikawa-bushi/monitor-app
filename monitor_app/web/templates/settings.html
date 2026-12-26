@@ -6,7 +6,8 @@
                      None なら編集画面を出す
 
   このテンプレートは器だけを出力する。設定の読み込み・編集・点検・保存は
-  static/js/settings.js が /api/settings を使って行う。
+  static/js/settings.js が /api/settings を使って行う(「アラート」のタブの中身は
+  settings-alerts.js)。
 
   settings.js との契約(JS はこれらの id / data-* 属性に依存している):
     #settings-app            … 編集画面の全体(aria-busy は読み込み中)
@@ -76,6 +77,7 @@
 <link href="{{ static_url('css/settings.css') }}" rel="stylesheet">
 {% if not admin_disabled %}
 <script src="{{ static_url('js/alerts-ui.js') }}"></script>
+<script src="{{ static_url('js/settings-alerts.js') }}"></script>
 <script src="{{ static_url('js/settings.js') }}"></script>
 {% endif %}
 {% endblock %}

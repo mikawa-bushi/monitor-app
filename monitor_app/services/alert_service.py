@@ -96,17 +96,6 @@ def _build_unchecked(view: str, rules: list[AlertRule]) -> ActiveAlert:
     )
 
 
-def _build_alert(rule: AlertRule, count: int) -> ActiveAlert:
-    return ActiveAlert(
-        key=_rule_key(rule),
-        view=rule.view,
-        column=rule.column,
-        level=rule.level,
-        message=rule.describe(),
-        count=count,
-    )
-
-
 @dataclass
 class AlertEngine:
     config: MonitorConfig
@@ -142,6 +131,21 @@ class AlertEngine:
                 by_view.setdefault(rule.view, []).append(rule)
         return by_view
 
+    def _describe(self, rule: AlertRule) -> str:
+        """画面と通知に出す文(``message`` の無いルールは、列の見出しと条件から作る)。"""
+        labels = self.config.views[rule.view].labels
+        return rule.describe(labels.get(rule.column, ""))
+
+    def _build_alert(self, rule: AlertRule, count: int) -> ActiveAlert:
+        return ActiveAlert(
+            key=_rule_key(rule),
+            view=rule.view,
+            column=rule.column,
+            level=rule.level,
+            message=self._describe(rule),
+            count=count,
+        )
+
     def reconfigure(self, config: MonitorConfig) -> None:
         """ルールを差し替える(画面で設定を変えたとき。サーバーは止めない)。
 
@@ -157,7 +161,7 @@ class AlertEngine:
             self.config = config
             self._by_view = by_view
             self._active = {
-                key: _build_alert(rules[key], alert.count)
+                key: self._build_alert(rules[key], alert.count)
                 for key, alert in self._active.items()
                 if key in rules
             }
@@ -359,7 +363,7 @@ class AlertEngine:
             count = _count_matches(rule, _numbers(rule.column, rows))
             was_active = key in self._active
             if count > 0:
-                alert = _build_alert(rule, count)
+                alert = self._build_alert(rule, count)
                 self._active[key] = alert
                 results.append(alert)
                 if not was_active:  # OFF → ON のエッジでのみ通知
@@ -390,7 +394,7 @@ class AlertEngine:
         self._enqueue(
             rule.notify,
             f"復帰: {rule.view}",
-            f"{rule.describe()} は解消しました",
+            f"「{self._describe(rule)}」は解消しました",
             "info",
         )
 
@@ -441,5 +445,5 @@ class AlertEngine:
             "min": min(finite, default=None),
             "max": max(finite, default=None),
             "problem": problem,
-            "alert": self._item(_build_alert(rule, matches)),
+            "alert": self._item(self._build_alert(rule, matches)),
         }
