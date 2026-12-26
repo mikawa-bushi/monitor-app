@@ -140,6 +140,7 @@ MODULES = [
             ("db/bulk.py", "一括 INSERT"),
             ("db/types.py", "datetime の保存形式"),
             ("db/gate.py", "SQLite の読み出しの直列化"),
+            ("db/running.py", "同時に実行する SQL の上限"),
             ("db/errors.py", "DB の例外の分類"),
             ("db/schema.py", "表定義のずれ"),
             ("db/change_token.py", "データの変更の検知"),

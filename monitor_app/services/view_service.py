@@ -16,7 +16,9 @@ import itertools
 import logging
 import re
 import threading
-from collections.abc import Sequence
+import time
+from collections.abc import Callable, Hashable, Mapping, Sequence
+from contextlib import AbstractContextManager
 from typing import Any
 
 from pydantic_core import PydanticSerializationError, to_json
@@ -32,9 +34,14 @@ from ..exceptions import (
     ViewNotFoundError,
 )
 from ..settings.declarative import MonitorConfig, ViewDef
-from .view_cache import ViewCache
+from .view_cache import Flight, ViewCache
 
 logger = logging.getLogger("monitor_app.views")
+
+#: いくつものビューを順に読むとき、1 つが終わるのを待って、次へ進むまでの秒数。
+PATIENCE = 5.0
+#: 終わらないビューがあったときに、残りを待つ秒数(同じ表を読むビューは、続けて終わらない)。
+IMPATIENCE = 0.5
 
 #: 上限(``max_rows``)のないビューがこの行数を超えたら 1 度だけ警告する。
 LARGE_VIEW_ROWS = 50_000
@@ -96,6 +103,12 @@ def dumps(value: Any) -> bytes:
     except PydanticSerializationError:
         # UTF-8 として読めない bytes(BLOB)など。表示用に base64 で表す。
         return to_json(value, inf_nan_mode="null", fallback=str, bytes_mode="base64")
+
+
+def no_answer(view_name: str, seconds: float) -> QueryExecutionError:
+    return QueryExecutionError(
+        f"ビュー '{view_name}': {seconds:g} 秒たっても応答がありません"
+    )
 
 
 class ViewSnapshot:
@@ -175,7 +188,7 @@ class ViewService:
     ) -> None:
         self.config = config
         self.db = db
-        self.cache = cache
+        self.cache = cache if cache is not None else ViewCache(0)
         #: SQL が失敗しているビュー(名前, 先頭だけなら行数)。:meth:`log_failure` を参照。
         self._failing: set[tuple[str, int | None]] = set()
         self._warned_large: set[str] = set()
@@ -319,30 +332,74 @@ class ViewService:
         ``wait=False`` なら、ほかの呼び出しが同じビューを計算中のとき、待たずに
         :class:`~monitor_app.services.view_cache.ComputationPending` を送出する。
         """
+        key, compute, options = self._plan(view_name, limit, offset, head)
+        return self.cache.get_or_compute(key, compute, wait=wait, **options)
+
+    def get_snapshots(
+        self, heads: Mapping[str, int | None], seconds: float
+    ) -> dict[str, ViewSnapshot | QueryExecutionError]:
+        """ビューを順に読み、スナップショットか、読めなかった理由を返す。
+
+        ``heads`` は、ビュー名と、:meth:`get_snapshot` に渡す ``head``。定義に無い名前は
+        無視する。SQL のいつまでも終わらないビューがあっても、残りを返す: 少し待って終わら
+        なければ、残したまま次を読み、最後に、始めから ``seconds`` 秒までは待つ。前回も
+        読めなかったビューは、最後には待たない。
+        """
+        deadline = time.monotonic() + seconds
+        failing = {
+            name for name, head in heads.items() if (name, head) in self._failing
+        }
+        flights: dict[str, Flight] = {}
+        patience = PATIENCE
+        for name, head in heads.items():
+            try:
+                key, compute, options = self._plan(name, None, 0, head)
+            except ViewNotFoundError:
+                continue
+            flight = flights[name] = self.cache.begin(key, compute, **options)
+            if not flight.done.wait(IMPATIENCE if name in failing else patience):
+                patience = IMPATIENCE
+            elif isinstance(flight.error, DatabaseUnavailableError):
+                flight.outcome()  # 残りのビューも同じだけ待って失敗するので、ここで送出する
+
+        results: dict[str, ViewSnapshot | QueryExecutionError] = {}
+        for name, flight in flights.items():
+            left = 0 if name in failing else max(deadline - time.monotonic(), 0)
+            try:
+                if not flight.done.wait(left):
+                    raise no_answer(name, seconds)
+                results[name] = flight.outcome()
+            except DatabaseUnavailableError:
+                raise
+            except QueryExecutionError as exc:
+                self.log_failure(name, exc, head=heads[name])
+                results[name] = exc
+        return results
+
+    def _plan(
+        self, view_name: str, limit: int | None, offset: int, head: int | None
+    ) -> tuple[Hashable, Callable[[], ViewSnapshot], dict[str, Any]]:
+        """共有キャッシュに渡すもの(キー、計算、そのほかの引数)。"""
         # 定義は 1 回だけ読む(画面で設定を変えて差し替えても、計算中の定義は変わらない)
         vdef = self.config.views.get(view_name)
         if vdef is None:
             raise ViewNotFoundError(f"ビュー '{view_name}' は定義されていません")
         if limit is None:
             offset = 0  # limit が無ければ offset は使わない(同じキャッシュを共有する)
-        if self.cache is None:
+
+        def compute() -> ViewSnapshot:
             return self._compute_snapshot(view_name, vdef, limit, offset, head)
-        cacheable = None
+
+        def turn() -> AbstractContextManager[None]:
+            return self.db.running.turn(vdef.query, f"ビュー '{view_name}'")
+
+        options = {"time_relative": is_time_relative(vdef.query), "turn": turn}
         max_bytes = getattr(self.cache, "max_bytes", None)
         if limit is not None and max_bytes is not None:
             page_limit = max_bytes // PAGE_SHARE
-
-            def cacheable(snap: ViewSnapshot) -> bool:
-                # 大きなページは保存しない(計算中に相乗りした呼び出しには渡す)。
-                return snap.nbytes <= page_limit
-
-        return self.cache.get_or_compute(
-            (view_name, limit, offset, head),
-            lambda: self._compute_snapshot(view_name, vdef, limit, offset, head),
-            time_relative=is_time_relative(vdef.query),
-            cacheable=cacheable,
-            **({} if wait else {"wait": False}),
-        )
+            # 大きなページは保存しない(計算中に相乗りした呼び出しには渡す)。
+            options["cacheable"] = lambda snap: snap.nbytes <= page_limit
+        return (view_name, limit, offset, head, vdef.query), compute, options
 
     def get_view(
         self, view_name: str, limit: int | None = None, offset: int = 0

@@ -164,5 +164,5 @@ def test_many_distinct_big_pages_stay_within_the_budget():
         assert client.get("/api/views/v").status_code == 200  # 全データ
         assert cache.size == small + 1
         assert cache.nbytes <= budget
-    page = cache._store[("v", 5, 0, None)].value
+    page = app.state.view_service.get_snapshot("v", 5, 0)
     assert page.nbytes <= budget // PAGE_SHARE

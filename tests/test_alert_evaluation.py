@@ -497,7 +497,7 @@ def test_a_rule_whose_column_is_gone_is_reported_and_keeps_its_alert(
 def locked(tmp_path, monkeypatch):
     """SQL の終わらないビュー ``locked`` にも、``v`` と同じルールがあるアプリ。
 
-    ``locks`` は、その SQL が実行した順に 1 つずつ待つ鍵。1 つ目は、開くと失敗する。
+    ``locks`` は、その SQL の 1 回目と、2 回目からが待つ鍵。1 回目は、開くと失敗する。
     """
     monkeypatch.setattr(alert_scheduler, "PATIENCE", 0.3)
     monkeypatch.setattr(alert_scheduler, "LIMIT", 0.3)
@@ -515,8 +515,8 @@ def locked(tmp_path, monkeypatch):
     waiting: list[threading.Thread] = []
 
     def wait_for_lock() -> int:
+        lock = locks[1 if waiting else 0]
         waiting.append(threading.current_thread())
-        lock = locks[len(waiting) - 1]
         lock.wait(10)
         if lock is locks[0]:
             raise RuntimeError("DB との通信が切れた")
@@ -548,28 +548,44 @@ def locked(tmp_path, monkeypatch):
         lock.set()
 
 
-def test_a_view_that_never_answers_does_not_stop_the_other_checks(locked):
+def test_a_view_that_never_answers_does_not_stop_the_other_checks(locked, monkeypatch):
     """表のロックなどで SQL が終わらないビューがあっても、ほかのアラートを見逃さない。"""
+    with monkeypatch.context() as patch:
+        patch.setattr(alert_scheduler, "LIMIT", 60)
+        for _ in range(3):
+            locked.check()
+        assert _eventually(lambda: locked.alerts() == [("critical", "v")])
+        assert len(locked.waiting) == 1  # 待っている間は、もう 1 本実行しない
     locked.check()
-    assert _eventually(lambda: locked.alerts() == [("critical", "v")])
-    for _ in range(4):
-        locked.check()
     assert locked.alerts() == [("critical", "v"), ("warning", "locked")]
-    # 終わらない確認を増やし続けない(DB への接続を使い切ってしまう)
-    assert _eventually(lambda: len(locked.waiting) == 2)
-
-    # 後から始めた確認が終われば、あきらめた確認が失敗しても、その結果のまま
-    for lock, check in zip(reversed(locked.locks), reversed(locked.waiting)):
-        lock.set()
-        check.join()
-        assert locked.alerts() == [("critical", "v"), ("critical", "locked")]
-    assert len(locked.waiting) == 2
 
 
-def test_a_corrected_sql_is_checked_without_waiting_for_the_old_one(locked):
-    """終わらない SQL を画面で直したら、前の SQL が終わっていなくても確かめる。"""
+def test_a_check_that_was_given_up_is_reported_only_once(locked, caplog):
+    """通信の切断で終わらない確認が残っていても、次の確認ができれば、知らせは消えたまま。"""
+    locked.locks[1].set()
+    locked.check()
+    assert _eventually(
+        lambda: locked.check() or ("critical", "locked") in locked.alerts()
+    )
+    both = [("critical", "v"), ("critical", "locked")]
     for _ in range(3):
+        time.sleep(0.3)
         locked.check()
+        assert locked.alerts() == both
+    # 残っていた確認が失敗しても、後の確認の結果のまま
+    locked.locks[0].set()
+    locked.waiting[0].join()
+    assert locked.alerts() == both
+    failures = [r for r in caplog.records if "評価に失敗" in r.getMessage()]
+    assert len(failures) == 1
+
+
+def test_a_corrected_sql_is_checked_without_waiting_for_the_old_one(
+    locked, monkeypatch
+):
+    """終わらない SQL を画面で直したら、前の SQL が終わっていなくても確かめる。"""
+    monkeypatch.setattr(alert_scheduler, "LIMIT", 60)
+    locked.check()
     config = locked.services.config.model_copy(deep=True)
     config.views["locked"] = ViewDef(query="SELECT 95 AS temp")
     locked.services.apply_config(config)

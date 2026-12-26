@@ -28,15 +28,11 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import Response, StreamingResponse
 from uvicorn import Server
 
-from ...exceptions import (
-    DatabaseUnavailableError,
-    QueryExecutionError,
-    ViewNotFoundError,
-)
+from ...exceptions import QueryExecutionError, ViewNotFoundError
 from ...security import neutralize_formula
 from ...services.alert_service import AlertEngine
 from ...services.view_cache import ComputationPending
-from ...services.view_service import ViewService, ViewSnapshot, dumps
+from ...services.view_service import ViewService, ViewSnapshot, dumps, no_answer
 from ...settings.declarative import MonitorConfig
 from ...web.serving import GZIP_COMPRESSLEVEL, GZIP_MINIMUM_SIZE, accepts_gzip
 from ..deps import get_alert_engine, get_config, get_view_service, require_read_auth
@@ -62,6 +58,11 @@ _sse_limiter: RunVar[anyio.CapacityLimiter] = RunVar("monitor_app_sse_limiter")
 _FLIGHT_POLL = 0.05
 #: その待ちの上限(秒)。超えたら通常どおり取得する(キャッシュの相乗りの待ちに任せる)。
 _FLIGHT_WAIT = 30.0
+#: SSE が次のデータを待つ上限(秒)。超えたら、取得できないと画面に知らせる。画面が自分で
+#: 取得するときの上限(core.js の REQUEST_TIMEOUT_MS)と同じにしてある。
+_FRAME_WAIT = 60.0
+#: 一括取得が、終わらないビューを待つ上限(秒)。画面があきらめる前に、残りのビューを返す。
+_BATCH_WAIT = 50.0
 #: SSE の配信が、サーバーの停止を確かめる間隔(秒)。
 _STOP_POLL = 0.5
 #: 変化が無い間も SSE で何かを送る間隔(秒)。途中の機器に、使っていない接続として
@@ -144,31 +145,24 @@ def get_views_batch(
 ):
     """複数ビューを 1 リクエストでまとめて返す(ダッシュボード用)。
 
-    存在しないビュー名は黙って無視する。SQL が失敗したビューは ``failed`` に名前を
-    並べ、ほかのビューは返す。共有キャッシュを通すため、同一ビューを各カードが
-    個別取得するより DB 負荷が下がる。
+    存在しないビュー名は黙って無視する。SQL が失敗したビューと、50 秒たっても終わらない
+    ビューは ``failed`` に名前を並べ、ほかのビューは返す。共有キャッシュを通すため、同一
+    ビューを各カードが個別取得するより DB 負荷が下がる。
     """
     head_names = {name.strip() for name in head.split(",")}
+    heads = {
+        name: HEAD_ROWS if name in head_names else None
+        for name in map(str.strip, names.split(","))
+    }
     snaps: dict[str, ViewSnapshot] = {}
     failures: list[str] = []
-    for raw in names.split(","):
-        name = raw.strip()
-        if not name or name in snaps or name in failures:
-            continue
-        head_rows = HEAD_ROWS if name in head_names else None
-        try:
-            snap = service.get_snapshot(name, head=head_rows)
-        except ViewNotFoundError:
-            continue
-        except DatabaseUnavailableError:
-            raise  # 残りのビューも、同じだけ待って失敗する
-        except QueryExecutionError as exc:
+    for name, result in service.get_snapshots(heads, _BATCH_WAIT).items():
+        if isinstance(result, QueryExecutionError):
             failures.append(name)
-            service.log_failure(name, exc, head=head_rows)
             continue
-        if head_rows is None:  # 一部の行ではアラートを評価しない
-            _evaluate_full(engine, name, snap)
-        snaps[name] = snap
+        if heads[name] is None:  # 一部の行ではアラートを評価しない
+            _evaluate_full(engine, name, result)
+        snaps[name] = result
     alerts = dumps(engine.active_alerts())
     failed = dumps(failures)
     keys = [dumps(name) for name in snaps]
@@ -398,7 +392,8 @@ async def _next_frame(
 
     ほかの購読者が同じビューを計算中なら、その終わりをスレッドを使わずに待ってから
     結果を受け取る。大勢が同じ遅いビューを購読していても、待つだけのスレッドで枠が
-    埋まらず、計算が終わればすぐ全員に届く。
+    埋まらず、計算が終わればすぐ全員に届く。取り消すと、枠だけを返す(SQL は途中で
+    止められないので、スレッドは終わるまで動く)。
     """
     limiter = _sse_thread_limiter()
 
@@ -415,6 +410,7 @@ async def _next_frame(
             view_name,
             last_key,
             limiter=limiter,
+            abandon_on_cancel=True,
         )
     except ComputationPending as pending:
         with anyio.move_on_after(_FLIGHT_WAIT):
@@ -429,6 +425,7 @@ async def _next_frame(
             view_name,
             last_key,
             limiter=limiter,
+            abandon_on_cancel=True,
         )
 
 
@@ -483,8 +480,9 @@ async def _sse_event_stream(
     ``server`` が停止を始めたら、次の確認を待たずに配信を終える。
     ``revision`` は使う設定の版を返す関数。接続したときから変わったら(画面で設定を
     変えた)、``reload`` イベントを送って配信を終える(画面が読み直す)。
-    クエリが失敗したら ``failed`` イベントを 1 回だけ送り、配信を続ける。切ると、画面が
-    数秒ごとにつなぎ直し、そのたびに ERROR がログに残る。
+    クエリが失敗するか、:data:`_FRAME_WAIT` 秒たっても終わらなければ、``failed`` イベントを
+    1 回だけ送り、配信を続ける。切ると、画面が数秒ごとにつなぎ直し、そのたびに ERROR が
+    ログに残る。
     """
     last_key: tuple | None = None
     started = revision() if revision is not None else None
@@ -496,7 +494,10 @@ async def _sse_event_stream(
             break
         event = "message"
         try:
-            frame = await _next_frame(service, engine, view_name, last_key, server)
+            with anyio.move_on_after(_FRAME_WAIT) as wait:
+                frame = await _next_frame(service, engine, view_name, last_key, server)
+            if wait.cancelled_caught:
+                raise no_answer(view_name, _FRAME_WAIT)
         except QueryExecutionError as exc:
             service.log_failure(view_name, exc)
             event, key = "failed", (exc.code,)

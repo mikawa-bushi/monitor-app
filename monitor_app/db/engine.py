@@ -30,6 +30,7 @@ from sqlalchemy.pool import StaticPool
 from ..cancel import raise_if_stop_requested, stop_requested
 from ..settings.runtime import SQLITE_JOURNAL_MODES, SQLITE_SYNCHRONOUS_MODES
 from .errors import driver_message, is_permanent_connect_error
+from .running import RunningQueries
 
 if TYPE_CHECKING:
     from ..settings.runtime import AppSettings
@@ -389,6 +390,8 @@ class Database:
         self.engine: Engine = create_engine(
             parsed, echo=echo, future=True, connect_args=connect_args, **engine_kwargs
         )
+        #: 実行中の、ビューと KPI カードの SQL。
+        self.running = RunningQueries()
         if self._pragmas is not None:
             event.listen(self.engine, "connect", self._on_sqlite_connect)
         elif self.backend in ("mysql", "mariadb"):

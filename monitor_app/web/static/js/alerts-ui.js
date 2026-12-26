@@ -4,7 +4,9 @@
 // 使い方:
 //   const ui = MonitorAlerts.create(bannerElement, opts);
 //   ui.update(payload.alerts);   // いま出ているすべてのアラート。返り値は、見せない設定の件数
-//   MonitorAlerts.watch(show, ms)  … アラートだけを ms ごとに取得して show に渡す
+//   MonitorAlerts.watch(show, ms, onSilence)
+//                                  … アラートだけを ms ごとに取得して show に渡す。サーバーから
+//                                    応答が無ければ onSilence を呼ぶ(HTTP のエラーは応答)
 //   MonitorAlerts.row(alert, opts) … 1 件の行(<li>)だけ
 //   MonitorAlerts.chip(level)      … 重大さの絵と言葉だけ
 //
@@ -158,7 +160,7 @@
   // アラートは、ビューのデータと一緒に届く。そのビューを取れない間も、応答が返らない間も、ほかの
   // 画面の重大なアラートを出せるように、アラートだけも取得する。データと一緒に届いたアラートは
   // receive で渡す(取得を待つ間に届いていたら、そちらが新しい)
-  function watch(show, ms) {
+  function watch(show, ms, onSilence) {
     let received = 0;
     function receive(alerts) {
       received += 1;
@@ -166,7 +168,10 @@
     }
     const poller = Core.poll(async function () {
       const before = received;
-      const body = await Core.getJson("/api/alerts");
+      const body = await Core.getJson("/api/alerts").catch(function (error) {
+        if (onSilence && !error.status) onSilence();
+        throw error;
+      });
       if (received === before) receive(body.alerts);
     }, ms);
     return { receive: receive, start: poller.start, stop: poller.stop };
