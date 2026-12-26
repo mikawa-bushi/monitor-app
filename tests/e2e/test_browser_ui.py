@@ -1088,8 +1088,7 @@ CHART = (
 def charts(tmp_path_factory):
     project = tmp_path_factory.mktemp("charts")
     (project / "config.py").write_text(CHART_CONFIG, encoding="utf-8")
-    env = helpers.child_env()
-    env["MONITOR_ROOT_PATH"] = ROOT
+    env = helpers.child_env(MONITOR_ROOT_PATH=ROOT, MONITOR_ADMIN_KEY=ADMIN_KEY)
     with _running(project, env) as port:
         yield port
 
@@ -1188,39 +1187,72 @@ def test_legend_button_hides_and_shows_its_line_by_keyboard(charts, tab):
         assert _gap(tab, "--critical", 90) <= 8
 
 
-def test_broken_view_does_not_stop_the_other_charts(charts, tab):
-    _open_chart(tab, charts, "/")
-    messages = tab.eval("""Object.fromEntries(
-        [...document.querySelectorAll(".dash-card")].map((card) => [
-            card.querySelector("a").textContent,
-            card.querySelector(".chart-message").innerText]))""")
-    assert messages == {
-        "usage": "",
-        "days": "",
-        "one": "",
+#: カードの名前 → 出ているもの(文か、"グラフ" か "表")
+CARDS_JS = """Object.fromEntries(
+    [...document.querySelectorAll(".dash-card")].map((card) => [
+        card.querySelector("a").textContent,
+        card.querySelector(".chart-message").innerText
+            || (card.querySelector("table") ? "表" : "グラフ")]))"""
+
+
+@pytest.fixture(params=["グラフ", "表"])
+def cards(charts, request):
+    """(charts のポート, そのダッシュボードのカードをすべてグラフで出すか表で出すか)。"""
+    names = ["usage", "days", "one", "broken", "empty"]
+    cards = [{"view": name, "as_table": request.param == "表"} for name in names]
+    _save(charts, dashboard={"cards": cards})
+    yield charts, request.param
+    _reset_settings(charts)
+
+
+def test_broken_view_does_not_stop_the_other_cards(cards, tab):
+    port, drawn = cards
+    tab.goto(_url(port, "/"))
+    tab.wait_for(f'{CARDS_JS}.usage === "{drawn}"')
+    assert tab.eval(CARDS_JS) == {
+        "usage": drawn,
+        "days": drawn,
+        "one": drawn,
         "broken": "データを取得できません",
         "empty": "データがありません",
     }
     assert tab.errors() == []
 
 
-@pytest.mark.parametrize("page", ["/", "/table/days"])
-def test_charts_say_when_the_first_request_fails(charts, tab, page):
+#: 要求を送っても返事が来ないページ。window.__offline() で取得に失敗し、__online() で直る
+STUCK_JS = """
+    delete window.EventSource;  // 表のページも fetch で取得する
+    const real = window.fetch;
+    const waiting = [];
+    window.fetch = () => new Promise((resolve, reject) => waiting.push(reject));
+    window.__offline = () => {
+        window.fetch = () => Promise.reject(new Error("offline"));
+        waiting.forEach((reject) => reject(new Error("offline")));
+    };
+    window.__online = () => { window.fetch = real; };
+"""
+
+
+def test_cards_say_what_they_are_waiting_for(cards, tab):
     """「読み込み中」のまま残さない。取得できるようになったら描く。"""
-    tab.send(
-        "Page.addScriptToEvaluateOnNewDocument",
-        {
-            "source": """
-            delete window.EventSource;  // 表のページも fetch で取得する
-            window.__fetch = window.fetch;
-            window.fetch = () => Promise.reject(new Error("offline"));
-            """
-        },
-    )
-    tab.goto(_url(charts, page))
+    port, drawn = cards
+    tab.send("Page.addScriptToEvaluateOnNewDocument", {"source": STUCK_JS})
+    tab.goto(_url(port, "/"))
+    assert set(tab.eval(CARDS_JS).values()) == {"読み込み中"}
+    tab.eval("__offline(); 1")
+    failed = '(text) => text === "データを取得できません"'
+    tab.wait_for(f"Object.values({CARDS_JS}).every({failed})")
+    tab.eval("__online(); 1")
+    tab.wait_for(f'{CARDS_JS}.usage === "{drawn}"', timeout=15)
+
+
+def test_chart_page_says_when_the_first_request_fails(charts, tab):
+    tab.send("Page.addScriptToEvaluateOnNewDocument", {"source": STUCK_JS})
+    tab.goto(_url(charts, "/table/days"))
+    tab.eval("__offline(); 1")
     message = 'document.querySelector(".chart-message").innerText'
     tab.wait_for(f'{message} === "データを取得できません"')
-    tab.eval("window.fetch = window.__fetch; 1")
+    tab.eval("__online(); 1")
     tab.wait_for(f'!!{CHART} && {message} === ""', timeout=15)
 
 
@@ -1314,6 +1346,241 @@ def test_tooltip_has_the_full_date_and_only_the_values(charts, tab):
     )
     assert title == ["2026-12-20"]
     assert lines == [["a: 90"]]
+
+
+# ---------------------------------------------------------------------------
+# ダッシュボードの並び(dashboard.columns / cards / kpis)
+# ---------------------------------------------------------------------------
+#: グラフのあるビュー 3 つ・無いビュー 2 つ・KPI 3 つ。dashboard には何も書いていない
+BOARD_CONFIG = """
+from monitor_app import (
+    CellStyle, ChartDef, KpiCard, MonitorConfig, TableDef, Threshold, ViewDef
+)
+
+chart = ChartDef(type="bar", x="x", y="a")
+few = "SELECT 'A' AS x, 1 AS a UNION ALL SELECT 'B', 2"
+# 12 行 12 列。カードには収まらない
+columns = ", ".join(f"n * {i} AS column_{i}" for i in range(1, 12))
+stock = (
+    "WITH RECURSIVE n(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM n WHERE n < 12) "
+    f"SELECT '棚 ' || n AS shelf, {columns} FROM n"
+)
+red = Threshold(value=3, css_class="bg-danger text-white")
+config = MonitorConfig(
+    refresh_interval_ms=500,
+    tables={"t": TableDef(columns={"id": "int"}, primary_key="id")},
+    views={
+        "hourly": ViewDef(title="時間帯別の出荷", query=few, chart=chart),
+        "stock": ViewDef(
+            title="在庫一覧", query=stock, styles={"column_1": CellStyle(greater_than=red)}
+        ),
+        "daily": ViewDef(title="日別の出荷", query=few, chart=chart),
+        "moves": ViewDef(title="入出庫の記録", query="SELECT id FROM t"),
+        "usage": ViewDef(title="棚列別の保管率", query=few, chart=chart),
+    },
+    kpis={
+        "shipped": KpiCard(title="本日の出荷", query="SELECT 10"),
+        "received": KpiCard(title="本日の入荷", query="SELECT 20"),
+        "short": KpiCard(title="安全在庫割れ", query="SELECT 1"),
+    },
+)
+"""
+
+
+@pytest.fixture(scope="module")
+def board_server(tmp_path_factory):
+    project = tmp_path_factory.mktemp("board")
+    (project / "config.py").write_text(BOARD_CONFIG, encoding="utf-8")
+    env = helpers.child_env(MONITOR_ROOT_PATH=ROOT, MONITOR_ADMIN_KEY=ADMIN_KEY)
+    with _running(project, env) as port:
+        yield port
+
+
+@pytest.fixture
+def board(board_server):
+    """BOARD_CONFIG のサーバー。テストが保存した並びは、終わったら消す。"""
+    yield board_server
+    _reset_settings(board_server)
+
+
+def _screen(tab: Tab, width: int, height: int, *, mobile: bool = False) -> None:
+    tab.send(
+        "Emulation.setDeviceMetricsOverride",
+        {
+            "width": width,
+            "height": height,
+            "deviceScaleFactor": 1,
+            "mobile": mobile,
+        },
+    )
+
+
+def _texts(tab: Tab, selector: str) -> list[str]:
+    return tab.eval(
+        f"[...document.querySelectorAll({json.dumps(selector)})]"
+        ".map((el) => el.textContent.trim())"
+    )
+
+
+def _open_board(tab: Tab, port: int) -> None:
+    """ダッシュボードを開き、全部のカードにデータが届くのを待つ。"""
+    tab.goto(_url(port, "/"))
+    tab.wait_for(
+        '!!document.querySelector(".kpi-card, .dash-card")'
+        ' && ![...document.querySelectorAll(".chart-message")]'
+        '.some((message) => message.innerText === "読み込み中")'
+    )
+
+
+def test_board_without_a_layout_shows_all_charts_and_numbers_in_config_order(
+    board, tab
+):
+    _open_board(tab, board)
+    assert _texts(tab, ".kpi-title") == ["本日の出荷", "本日の入荷", "安全在庫割れ"]
+    charts = ["時間帯別の出荷", "日別の出荷", "棚列別の保管率"]
+    assert _texts(tab, ".dash-card-title") == charts
+    assert tab.eval('document.querySelectorAll(".dash-card canvas").length') == 3
+    widths = tab.eval("""[...document.querySelectorAll(".dash-card")]
+        .map((card) => Math.round(card.getBoundingClientRect().width))""")
+    assert len(set(widths)) == 1
+    assert _texts(tab, ".view-list a") == ["在庫一覧", "入出庫の記録"]
+
+
+#: カードの 1 段ごとの [ビューの名前, 列の数に直した幅]
+SHELVES_JS = """((columns) => {
+    const grid = document.getElementById("dashboard-grid").getBoundingClientRect();
+    const shelves = new Map();
+    document.querySelectorAll(".dash-card").forEach((card) => {
+        const box = card.getBoundingClientRect();
+        const name = card.querySelector("a").pathname.split("/").pop();
+        const width = (box.width + 12) / ((grid.width + 12) / columns);
+        const top = Math.round(box.top);
+        if (!shelves.has(top)) shelves.set(top, []);
+        shelves.get(top).push([name, Math.round(width * 100) / 100]);
+    });
+    return [...shelves.values()]; })"""
+ONE_COLUMN = [[[name, 1]] for name in ("usage", "daily", "stock", "moves", "hourly")]
+
+
+@pytest.mark.parametrize(
+    ("columns", "width", "shelves"),
+    [
+        # moves は、1 段目の空きへ飛び越さない
+        (
+            3,
+            1440,
+            [
+                [["usage", 1], ["daily", 1]],
+                [["stock", 2], ["moves", 1]],
+                [["hourly", 3]],
+            ],
+        ),
+        (
+            2,
+            1440,
+            [
+                [["usage", 1], ["daily", 1]],
+                [["stock", 2]],
+                [["moves", 1]],
+                [["hourly", 2]],
+            ],
+        ),
+        (
+            4,
+            1440,
+            [
+                [["usage", 1], ["daily", 1], ["stock", 2]],
+                [["moves", 1]],
+                [["hourly", 4]],
+            ],
+        ),
+        (1, 1440, ONE_COLUMN),
+        (4, 899, ONE_COLUMN),  # 900px より狭ければ、列の数に関わらず 1 列
+    ],
+)
+def test_cards_follow_the_order_and_width_of_the_layout(
+    board, tab, columns, width, shelves
+):
+    cards = [
+        {"view": "usage"},
+        {"view": "daily"},
+        {"view": "stock", "width": "wide"},
+        {"view": "moves"},
+        {"view": "hourly", "width": "full"},
+    ]
+    _save(board, dashboard={"columns": columns, "cards": cards})
+    _screen(tab, width, 900)
+    _open_board(tab, board)
+    shown = 1 if width < 900 else columns
+    assert tab.eval(f"{SHELVES_JS}({shown})") == shelves
+    assert tab.errors() == []
+
+
+def test_board_shows_only_the_numbers_of_the_layout(board, tab):
+    kpis = [{"kpi": "short"}, {"kpi": "received", "hidden": True}]
+    _save(board, dashboard={"kpis": kpis})
+    _open_board(tab, board)
+    assert _texts(tab, ".kpi-title") == ["安全在庫割れ", "本日の出荷"]
+
+
+#: 表の行。セルごとの [文字, 背景の色]
+CELLS_JS = """[...document.querySelectorAll("table.data tbody tr")].map((row) =>
+    [...row.cells].map((cell) =>
+        [cell.innerText, getComputedStyle(cell).backgroundColor]))"""
+
+
+def test_table_card_shows_the_first_rows_of_the_table_page(board, tab):
+    cards = [{"view": "usage"}, {"view": "stock", "width": "full"}]
+    _save(board, dashboard={"columns": 1, "cards": cards})
+    tab.goto(_url(board, "/table/stock"))
+    tab.wait_for('document.querySelectorAll("#tbody tr").length === 12')
+    everything = tab.eval(CELLS_JS)
+    assert len({color for row in everything for _, color in row}) == 2  # 赤いセルがある
+
+    _open_board(tab, board)
+    rows = tab.eval(CELLS_JS)
+    assert 5 <= len(rows) < 12
+    assert rows == everything[: len(rows)]
+    chart, table = tab.eval("""["usage", "stock"].map((name) => document
+        .querySelector(`.dash-card:has([href$="/${name}"])`).offsetHeight)""")
+    assert table == pytest.approx(chart, abs=2)
+    link = """(() => { const link = document.querySelector(".dash-card-all");
+        return [link.innerText, link.getAttribute("href")]; })()"""
+    assert tab.eval(link) == ["すべて見る", ROOT + "/table/stock"]
+    # 残りの行は、サーバーからも送られてこない
+    [sent] = {
+        r["request"]["url"].partition(ROOT)[2]
+        for r in tab.network("Network.requestWillBeSent")
+        if "/views/batch" in r["request"]["url"]
+    }
+    views = json.loads(_request(board, "GET", ROOT + sent)[1])["views"]
+    assert len(views["stock"]["data"]) < 12
+    assert tab.errors() == []
+
+
+def test_table_wider_than_its_card_scrolls_inside_the_card(board, tab):
+    _save(board, dashboard={"cards": [{"view": "stock"}]})
+    _screen(tab, 390, 844, mobile=True)
+    _open_board(tab, board)
+    page, inside = tab.eval("""(() => {
+        const table = document.querySelector(".dash-table");
+        table.scrollLeft = 99999;
+        const card = table.closest(".dash-card").getBoundingClientRect();
+        const last = table.querySelector("th:last-child").getBoundingClientRect();
+        return [document.documentElement.scrollWidth, last.right < card.right]; })()""")
+    assert page == 390
+    assert inside is True  # 最後の列まで動かして見られる
+
+
+def test_table_cards_are_readable_in_both_themes(board, tab):
+    _save(board, dashboard={"cards": [{"view": "stock"}, {"view": "moves"}]})
+    _open_board(tab, board)
+    assert "すべて見る" in _texts(tab, ".dash-card a")
+    for theme in ("light", "dark"):
+        tab.eval(f'document.documentElement.setAttribute("data-theme", "{theme}")')
+        result = tab.eval(CONTRAST_JS)
+        assert result["theme"] == theme
+        assert result["failing"] == [], result["failing"]
 
 
 # ---------------------------------------------------------------------------

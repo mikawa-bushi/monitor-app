@@ -87,7 +87,7 @@ Coming from 2.3? Read **Upgrading from 2.3.x** below.
 | CSV dashboard without a config file | Types, keys, charts and KPI cards are inferred from the data | `monitor-app serve FOLDER` |
 | One declarative config file | Tables, views (any SQL `SELECT`), cell styles, alerts, KPIs, forms; validated at startup, typos reported with the line number | `config.py` + `monitor-app check` |
 | Live updates | Server-Sent Events push changes to the browser; polling fallback | default (`refresh_mode="sse"` or `"polling"`) |
-| Dashboard | Home page with alerts, KPI cards that say whether the target is met, mini charts (1–4 columns) and grouped links to the other pages; light and dark theme | `dashboard=DashboardConfig(...)` |
+| Dashboard | Home page with alerts, KPI cards that say whether the target is met, chart and table cards (1–4 columns) and grouped links to the other pages; light and dark theme | `dashboard=DashboardConfig(...)` |
 | Andon wallboard | Full-screen rotating views with a green/amber/red status light; a critical alert brings up its view and keeps it there | `/kiosk`, `kiosk=KioskConfig(...)` |
 | Trend / SPC charts | Line and bar charts with upper limit, lower limit and target lines; click a name in the legend to hide or show its line | `ViewDef(chart=ChartDef(...))` |
 | Threshold alerts | Rows at the top of the pages (most severe first, each with a link to its table), browser notification, webhook (Slack, Teams), e-mail; notified once per change, retried on failure | `alerts=[AlertRule(...)]` |
@@ -568,10 +568,10 @@ the rows that matter first.
 
 | Key | Default | Description |
 |---|---|---|
-| `view` | (required) | View to show. A view without a `chart` works too and is shown as a table. A name that is not in `views` is skipped (`monitor-app check` reports it) |
+| `view` | (required) | View to show. A view without a `chart` works too and is shown as a table: its first 6 rows and a link 「すべて見る」 (See all) to the rest. A name that is not in `views` is skipped (`monitor-app check` reports it) |
 | `hidden` | `False` | `True` removes the card. The view stays reachable from 「そのほかの画面」 (Other pages) on the home page and from the sidebar |
 | `as_table` | `False` | `True` shows a view that has a `chart` as a table |
-| `width` | `"normal"` | `"normal"` (one column), `"wide"` (two columns) or `"full"` (the whole row) |
+| `width` | `"normal"` | `"normal"` (one column), `"wide"` (two columns) or `"full"` (the whole row). On a screen narrower than 900px the cards stand in one column |
 
 **`DashboardKpi`** (items of `kpis` in `dashboard`; the wallboard and `/api/kpis` ignore it)
 
@@ -1021,7 +1021,7 @@ It answers `200` when the database responds to `SELECT 1` and `503` (with
 
 | Path | Description |
 |---|---|
-| `/` | Dashboard (home page): alerts, KPI cards, mini charts, links to the other pages and to the entry forms |
+| `/` | Dashboard (home page): alerts, KPI cards, chart and table cards, links to the other pages and to the entry forms |
 | `/table/{view}` | Live table / chart page |
 | `/kiosk` | Andon wallboard (full screen, rotating). Without `kiosk=` it rotates all views every 15 seconds in the dark theme |
 | `/form/{table}` | Operator entry form, for every table. `TableDef.form` adds a link on the home page and customises the form |

@@ -1,12 +1,12 @@
-// ダッシュボードの描画(U03)。
-// #dashboard-config の JSON を読んでミニチャートグリッドを、/api/alerts を読んでアラートの行
-// (#alert-banner)と最終更新の時刻(#status-bar)を描画する。core.js(MonitorCore)と
-// alerts-ui.js(MonitorAlerts)の後に読み込む。
+// ダッシュボード(トップページ)。
+// アラートの行(#alert-banner)と最終更新の時刻(#status-bar)を /api/alerts から描き、グラフと表の
+// カード(#dashboard-grid)を並べる。数字のカードは kpis.js が描く。
 //
-// dashboard_json: { columns: int, views: [{name, title, chart}] }
+// #dashboard-config の JSON: { columns: int, views: [{name, title, chart, table, width}], kpis }
 //
 // 取得は MonitorCore.poll(前回の取得が終わるまで次を始めない。失敗時は間隔を伸ばす)。
 // 応答が前回と同じなら描き直さない(「最終更新」の時刻だけ進める)。
+// core.js・alerts-ui.js・dashboard-cards.js の後に読み込む。
 
 (function () {
   "use strict";
@@ -15,11 +15,7 @@
 
   // ---- アラートと最終更新の時刻 --------------------------------------
   var statusBar = document.getElementById("status-bar");
-  var grid = document.getElementById("dashboard-grid");
-  var interval = parseInt(
-    (statusBar || grid || {}).dataset.refreshInterval || "5000",
-    10
-  );
+  var interval = parseInt(statusBar.dataset.refreshInterval, 10);
 
   var noAlertsEl = document.getElementById("no-alerts"); // ルールが 1 つも無ければ、要素も無い
   var alertUi = window.MonitorAlerts.create(document.getElementById("alert-banner"));
@@ -51,99 +47,24 @@
     return true;
   }
 
-  // ---- ダッシュボードグリッド ----------------------------------------
-  var chartsLoaded = false; // グラフのデータを一度でも取得できたか
-
-  function buildGrid(cfg) {
-    if (!grid) return;
-    if (!cfg || !cfg.views || cfg.views.length === 0) {
-      grid.style.display = "none";
-      return;
-    }
-
-    // CSS Grid の列数設定
-    grid.style.setProperty("--dash-columns", String(cfg.columns || 3));
-
-    var charts = {}; // name -> chart
-    var names = [];
-
-    cfg.views.forEach(function (view) {
-      var card = document.createElement("div");
-      card.className = "dash-card card";
-
-      // タイトル(テーブルページへのリンク)
-      var titleEl = document.createElement("div");
-      titleEl.className = "dash-card-title";
-      var link = document.createElement("a");
-      link.href = Core.url("/table/" + encodeURIComponent(view.name));
-      link.textContent = view.title || view.name;
-      link.appendChild(Core.icon("right"));
-      titleEl.appendChild(link);
-
-      card.appendChild(titleEl);
-      grid.appendChild(card);
-
-      // MonitorChart が利用可能なら作成
-      if (window.MonitorChart) {
-        charts[view.name] = MonitorChart.create(card, view.chart, { compact: true });
-        names.push(view.name);
-      }
+  // ---- グラフと表のカード --------------------------------------------
+  function showCards(grid) {
+    var config = JSON.parse(document.getElementById("dashboard-config").textContent);
+    var cards = config.views.map(function (view) {
+      var card = window.MonitorCards.create(view);
+      card.node.dataset.width = view.width;
+      grid.appendChild(card.node);
+      return card;
     });
-
-    if (names.length === 0) return;
-
-    // 全カードを 1 リクエストでまとめて更新(カード毎ポーリングを避ける — #19)
-    var batchPath = "/api/views/batch?names=" + names.map(encodeURIComponent).join(",");
-    var batchTracker = Core.tracker();
-    Core.poll(function () {
-      return fetchBatch(batchPath, batchTracker, names, charts);
-    }, interval);
-  }
-
-  async function fetchBatch(batchPath, batchTracker, names, charts) {
-    var body;
-    try {
-      body = await Core.getJson(batchPath, batchTracker);
-    } catch (e) {
-      if (grid) grid.classList.add("stale"); // 取得失敗を可視化(#E9)
-      if (!chartsLoaded) names.forEach(function (name) { charts[name].fail(); });
-      return false;
-    }
-    chartsLoaded = true;
-    if (body === Core.UNCHANGED) {
-      if (grid) grid.classList.remove("stale"); // 復帰したら stale 解除(#E9)
-      return true; // 前回と同じ: チャートは描き直さない
-    }
-    var views = body.views || {};
-    try {
-      names.forEach(function (name) {
-        if (views[name]) charts[name].update(views[name]);
-        else charts[name].fail(); // このビューだけ取得できなかった(body.failed)
-      });
-    } catch (e) {
-      batchTracker.reset(); // 描けなかった応答は、次の取得で描き直す
-      if (grid) grid.classList.add("stale");
-      return false;
-    }
-    if (grid) grid.classList.remove("stale"); // 復帰したら stale 解除(#E9)
-    return true;
+    grid.style.setProperty("--dash-columns", config.columns);
+    window.MonitorCards.feed(grid, interval, () => cards);
   }
 
   // ---- 初期化 ---------------------------------------------------------
   function init() {
-    // アラートと最終更新の時刻(初期描画 + 定期更新)
     Core.poll(loadAlerts, interval);
-
-    // ダッシュボードグリッド構築
-    var configEl = document.getElementById("dashboard-config");
-    if (configEl) {
-      try {
-        var cfg = JSON.parse(configEl.textContent);
-        buildGrid(cfg);
-      } catch (e) {
-        /* JSON パース失敗: グリッドを出さない */
-      }
-    }
+    var grid = document.getElementById("dashboard-grid"); // カードが 1 枚も無ければ、要素も無い
+    if (grid) showCards(grid);
   }
 
   if (document.readyState === "loading") {

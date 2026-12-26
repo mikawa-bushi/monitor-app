@@ -3,10 +3,11 @@
 
   base.html を継承する。base.html の共通コンテキストに加えて受け取る変数:
     dashboard_json      : str  — JSON文字列。{columns, views:[{name,title,chart,table,width}], kpis}
+    layout              : DashboardLayout — 出すカードと、隠したカード
     has_charts          : bool — グラフのカードがあるか(Chart.js 読込判定)
+    has_tables          : bool — 表のカードがあるか(table-render.js 読込判定)
     list_views          : list — カードになっていないビュー。nav_groups と同形式
     nav_groups          : list — 全ビューのグループ一覧
-    has_kpis            : bool
     has_alert_rules     : bool — 動いているアラートのルールが 1 つでもあるか
     refresh_interval_ms : int
     form_tables         : list — [{name, heading}](heading は FormDef.heading())
@@ -34,19 +35,29 @@
 </p>
 {% endif %}
 
+<script id="dashboard-config" type="application/json">{{ dashboard_json | safe }}</script>
 {# 数字のカード(KPI)。kpis.js が描く #}
-{% if has_kpis %}
+{% if layout.kpis %}
 <div id="kpi-grid" class="kpi-grid" data-refresh-interval="{{ refresh_interval_ms }}"></div>
 {% endif %}
-
-{# ミニチャートグリッド。dashboard_json に chart 付きビューがある場合のみ表示 #}
-<script id="dashboard-config" type="application/json">{{ dashboard_json | safe }}</script>
-<div id="dashboard-grid"
-     class="dashboard-grid"
-     data-refresh-interval="{{ refresh_interval_ms }}">
+{# グラフと表のカード。dashboard.js が描く #}
+{% if layout.cards %}
+<div id="dashboard-grid" class="dashboard-grid"></div>
+{% endif %}
+{% if layout.all_hidden %}
+<div class="card">
+    <p class="empty">このダッシュボードのカードは、すべて隠してあります。</p>
 </div>
+{% elif not views %}
+{# 設定する人に向けて書く #}
+<div class="card">
+    <p class="empty">
+        表示するものがまだありません。<code>config.py</code> の <code>views</code> に書くと、ここに出ます。
+    </p>
+</div>
+{% endif %}
 
-{# chart なしビューのリンク一覧(グループ見出し付き) #}
+{# カードになっていないビューのリンク一覧(グループ見出し付き) #}
 {% set has_list_views = list_views | selectattr("views") | list | length > 0 %}
 {% if has_list_views %}
 <div class="section-head">
@@ -66,15 +77,6 @@
 {% endfor %}
 {% endif %}
 
-{# ビューが 1 つもない場合。設定する人に向けて書く #}
-{% if not views %}
-<div class="card">
-    <p class="empty">
-        表示するものがまだありません。<code>config.py</code> の <code>views</code> に書くと、ここに出ます。
-    </p>
-</div>
-{% endif %}
-
 {# データ入力(フェーズ3・F)。既存のまま維持 #}
 {% if form_tables %}
 <div class="section-head">
@@ -90,13 +92,17 @@
 
 {% block scripts %}
 <script src="{{ static_url('js/alerts-ui.js') }}"></script>
-{% if has_kpis %}
+{% if layout.kpis %}
 <script src="{{ static_url('js/kpis.js') }}"></script>
 {% endif %}
 {% if has_charts %}
 <script src="{{ static_url('js/chart.umd.min.js') }}"></script>
 <script src="{{ static_url('js/chart-view.js') }}"></script>
 {% endif %}
+{% if has_tables %}
+<script src="{{ static_url('js/table-render.js') }}"></script>
+{% endif %}
+<script src="{{ static_url('js/dashboard-cards.js') }}"></script>
 <script src="{{ static_url('js/dashboard.js') }}"></script>
 <link href="{{ static_url('css/dashboard.css') }}" rel="stylesheet">
 {% endblock %}

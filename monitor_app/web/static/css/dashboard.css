@@ -24,24 +24,25 @@
 }
 .no-alerts .icon { color: var(--ok); }
 
-/* ---- ミニチャートグリッド(#dashboard-grid) ---------------------------- */
+/* ---- グラフと表のカード(#dashboard-grid) ------------------------------ */
 .dashboard-grid {
+  --columns: 1;
   display: grid;
-  grid-template-columns: repeat(var(--dash-columns, 3), 1fr);
+  grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
   gap: 12px;
   margin-bottom: 16px;
 }
-/* チャートグリッドが stale のときは薄く表示して鮮度の喪失を示す(#E9) */
+/* 900px 以上: 設定した列数(--dash-columns は JS が付ける) */
+@media (min-width: 900px) {
+  .dashboard-grid { --columns: var(--dash-columns); }
+}
+/* 取得に失敗している間は薄くする(#E9) */
 .dashboard-grid.stale { opacity: 0.55; }
 
-/* 900px 未満は 1 列 */
-@media (max-width: 900px) {
-  .dashboard-grid {
-    grid-template-columns: 1fr;
-  }
-}
+/* カードの幅。並びは詰め直さない(次のカードが入らなければ、空けたまま次の行へ) */
+.dashboard-grid > [data-width="wide"] { grid-column: span min(2, var(--columns)); }
+.dashboard-grid > [data-width="full"] { grid-column: 1 / -1; }
 
-/* ダッシュボードカード */
 .dash-card {
   padding: 16px 18px 12px;
   gap: 12px;
@@ -62,6 +63,20 @@
 }
 .dash-card-title .icon { color: var(--muted); }
 .dash-card-title a:hover { color: var(--accent); }
+
+/* 表のカード。横のスクロールバーが出ても、グラフのカードと同じ高さに 6 行が収まる(行数は
+   dashboard-cards.js)。カードより広い表は、カードの中で横に動かす */
+.dash-table { margin: 0 -8px; overflow-x: auto; scrollbar-width: thin; }
+.dash-table table.data th { padding: 2px 8px 4px; }
+.dash-table table.data td { padding: 4px 8px; white-space: nowrap; }
+.dash-card-all {
+  align-self: flex-end;
+  margin-top: auto;
+  font-size: 13px;
+  text-decoration: none;
+}
+.dash-card-all:hover { text-decoration: underline; }
+.dash-card-all::after { content: " →"; }
 
 /* ---- 「そのほかの画面」のグループ見出し -------------------------------- */
 .view-group-heading {

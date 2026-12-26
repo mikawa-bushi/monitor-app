@@ -18,14 +18,17 @@ const KPI = {
   link_view: null,
 };
 
-// 1 秒ごとに load() の返す KPI を取得する画面
-async function open(load) {
+// 1 秒ごとに load() の返す KPI を取得する画面。layout はダッシュボードの #dashboard-config
+// (大型表示には無い)
+async function open(load, layout) {
   const grid = new FakeElement("div");
   grid.dataset.refreshInterval = "1000";
+  const ids = { "kpi-grid": grid };
+  if (layout) ids["dashboard-config"] = { textContent: JSON.stringify(layout) };
   const clock = fakeClock();
   const context = vm.createContext({
     window: {},
-    document: fakeDocument({ "kpi-grid": grid }),
+    document: fakeDocument(ids),
     fetch: async () => {
       const text = JSON.stringify({ kpis: load() });
       return { ok: true, headers: { get: () => null }, text: async () => text };
@@ -85,6 +88,13 @@ test("開く画面があるカードだけ、リンクにして矢印を付け�
   const plain = await draw({});
   assert.equal(plain.tagName, "div");
   assert.deepEqual(icons(plain), []);
+});
+
+test("ダッシュボードは設定した KPI だけをその順に、大型表示は全部を出す", async () => {
+  const all = () => ["a", "b", "c"].map((key) => ({ ...KPI, key, title: key }));
+  const titles = ({ grid }) => grid.children.map((card) => lines(card)[0]);
+  assert.deepEqual(titles(await open(all, { kpis: ["c", "a"] })), ["c", "a"]);
+  assert.deepEqual(titles(await open(all)), ["a", "b", "c"]);
 });
 
 test("取得できない間は、前のカードを残して古いことを示し、取れたら戻す", async () => {

@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient
 
 from monitor_app import (
     AlertRule,
+    DashboardCard,
     FormDef,
     KpiCard,
     MonitorConfig,
@@ -129,19 +130,31 @@ def test_dashboard_links_to_the_wall_display_without_a_kiosk_setting(
     assert link and link[1].endswith("大型表示")
 
 
-def test_chart_scripts_are_loaded_only_for_charts(client_with_chart, client_no_views):
-    """dashboard.js は、グラフがあればその部品の後に、無ければ単独で読み込む。"""
-
-    def scripts(client):
-        found = re.findall(r'<script src="/static/js/([\w.-]+)', client.get("/").text)
-        return [name for name in found if "chart" in name or name == "dashboard.js"]
-
-    assert scripts(client_with_chart) == [
-        "chart.umd.min.js",
-        "chart-view.js",
-        "dashboard.js",
-    ]
-    assert scripts(client_no_views) == ["dashboard.js"]
+@pytest.mark.parametrize(
+    ("cards", "loaded"),
+    [
+        pytest.param([], ["chart.umd.min.js", "chart-view.js"], id="グラフだけ"),
+        pytest.param(
+            [DashboardCard(view="plain_view")],
+            ["chart.umd.min.js", "chart-view.js", "table-render.js"],
+            id="グラフと表",
+        ),
+        pytest.param(
+            [DashboardCard(view="chart_view", as_table=True)],
+            ["table-render.js"],
+            id="グラフも表で出す",
+        ),
+        pytest.param([DashboardCard(view="chart_view", hidden=True)], [], id="無し"),
+    ],
+)
+def test_page_loads_only_the_scripts_its_cards_need(config_with_chart, cards, loaded):
+    config_with_chart.dashboard.cards = cards
+    settings = AppSettings(database_url="sqlite:///:memory:")
+    html = TestClient(create_app(config_with_chart, settings)).get("/").text
+    scripts = re.findall(r'<script src="/static/js/([\w.-]+)', html)
+    optional = ("chart.umd.min.js", "chart-view.js", "table-render.js")
+    assert [name for name in scripts if name in optional] == loaded
+    assert scripts[-1] == "dashboard.js"  # 使う部品がそろってから動く
 
 
 @pytest.mark.parametrize("enabled", [True, False])
