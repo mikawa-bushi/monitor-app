@@ -472,7 +472,7 @@ config = MonitorConfig(
 | `query` | (未設定) | `sqlite`: 自分で書く `SELECT`(`:wm` で前回の読み取り位置を受け取る) |
 | `watermark_column` | (未設定) | `sqlite`: 増えた行だけを読むための列(`mode="append"` のときだけ) |
 | `record_path` | (未設定) | `json`: レコードの配列までのドット区切りのパス |
-| `mapping` | `{}` | ソースのキー → 列名 |
+| `mapping` | `{}` | 列名 → ソースのキー。入れ子の値はドットでつなぐ(`{"machine": "meta.machine_id"}`)。書いたときは、ここに書いた列だけに値が入る |
 | `mode` | `"append"` | `"append"` か `"replace"`(`jsonl` は `"append"` だけ) |
 
 </details>
