@@ -10,7 +10,8 @@
 // #dashboard-config の kpis(キーの配列)にあるものだけを、その順に出す。
 //
 // KPI 1 件の形:
-//   { key, title, value, display, unit, target, higher_is_better, status, failed, link_view }
+//   { key, title, value, display, unit, target, target_display, higher_is_better, status, failed,
+//     link_view }
 // target があれば、達成か未達か(status の good / bad)を、色のほかに絵と言葉でも示す。
 // link_view があるカードは /table/<link_view> へのリンクとして描画する。
 // 取得は MonitorCore.poll(重複しない・失敗時は間隔を伸ばす)。応答が前回と同じなら
@@ -28,12 +29,21 @@
   // 「目標 0 品目以下」「目標 75%以上」。% や ℃ のような記号の単位は、数字に続けて書く
   function targetText(k) {
     const space = /^\p{L}/u.test(k.unit) ? " " : "";
-    return "目標 " + k.target + space + k.unit + (k.higher_is_better ? "以上" : "以下");
+    return "目標 " + k.target_display + space + k.unit + (k.higher_is_better ? "以上" : "以下");
+  }
+
+  // 文字列のおおよその幅(em)。数字がいちばん幅を取る書体に合わせてある
+  function width(text) {
+    const em = (c) => (/\d/.test(c) ? 0.7 : /[.,]/.test(c) ? 0.4 : 1);
+    return [...text].reduce((sum, c) => sum + em(c), 0);
   }
 
   function create(k) {
     const title = make("div", "kpi-title", k.title);
-    const value = make("div", "kpi-value", k.display);
+    const number = make("span", "kpi-number", k.display);
+    number.style.setProperty("--width", width(k.display));
+    number.style.setProperty("--unit-width", width(k.unit));
+    const value = make("div", "kpi-value", number);
     const card = make(k.link_view ? "a" : "div", "kpi-card " + k.status, title, value);
     if (k.link_view) {
       card.href = Core.url("/table/" + encodeURIComponent(k.link_view));

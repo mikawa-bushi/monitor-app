@@ -64,7 +64,7 @@ export class FakeElement {
     this.childNodes = [];
     this.attributes = {};
     this.dataset = {};
-    this.style = {};
+    this.style = { setProperty: (name, value) => (this.style[name] = String(value)) };
     this.listeners = {};
     const classes = () => this.className.split(" ").filter(Boolean);
     this.classList = {

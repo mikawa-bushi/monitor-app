@@ -725,6 +725,8 @@ button.chart-key:hover { background: var(--hover); }
   margin-bottom: 12px;
 }
 .kpi-card {
+  --unit-size: 13px;
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   padding: 16px 18px;
@@ -746,7 +748,19 @@ a.kpi-card:hover { background-image: var(--hover-layer); }
   font-variant-numeric: tabular-nums;
   line-height: 1.15;
 }
-.kpi-unit { font-size: 13px; font-weight: 400; color: var(--muted); margin-left: 4px; }
+/* 桁の多い数字は、途中で折り返すと小さい数に見える。1 行に収まるまで字を小さくする。--width と
+   --unit-width は、数字と単位のおおよその幅(em。kpis.js)。長すぎる単位は、数字の下に回す */
+.kpi-number {
+  font-size: min(1em, calc((100cqi - min(40cqi, var(--unit-width) * var(--unit-size) + 4px)) / var(--width)));
+  margin-right: 4px;
+  white-space: nowrap;
+}
+.kpi-unit {
+  display: inline-block;
+  font-size: var(--unit-size);
+  font-weight: 400;
+  color: var(--muted);
+}
 /* 達成・未達と目標。カードの下端にそろえる */
 .kpi-foot {
   display: flex;
@@ -757,6 +771,7 @@ a.kpi-card:hover { background-image: var(--hover-layer); }
   padding-top: 8px;
   color: var(--muted);
   font-size: 12.5px;
+  word-break: keep-all;    /* 「120,000,000 円以上」は、空白のところで折り返す */
 }
 .kpi-state {
   display: inline-flex;

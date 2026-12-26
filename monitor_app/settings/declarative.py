@@ -308,7 +308,7 @@ class ChartDef(_ConfigModel):
     type: Literal["line", "bar"] = "line"
     x: str  # 横軸の列(時刻・連番)
     y: str | list[str]  # 縦軸の列(複数系列可)
-    x_label: str | None = None  # 横軸タイトル(未指定なら列名 x を使う)
+    x_label: str | None = None  # 横軸の名前(未指定なら列の見出し、無ければ列名)
     y_label: str | None = None  # 縦軸タイトル・単位(例: "%", "MB", "応答時間 (ms)")
     ucl: float | None = None  # 管理上限線(SPC)
     lcl: float | None = None  # 管理下限線(SPC)

@@ -487,7 +487,7 @@ config = MonitorConfig(
 | `equal_to` | (unset) | `Threshold` for equal values |
 | `width` | (unset) | Cell width, as a CSS value (for example `"120px"`) |
 | `font_size` | (unset) | Font size, as a CSS value (for example `"1.2rem"`) |
-| `align` | (unset) | Alignment of the column and its heading (`"left"`, `"center"`, `"right"`). Unset: right when every non-empty value is a number, left otherwise. The first column names the row, so it stays left. `NUMERIC` values from PostgreSQL and MySQL (such as `AVG()` of an integer column) reach the page as text, so set `"right"` for them |
+| `align` | (unset) | Alignment of the column and its heading (`"left"`, `"center"`, `"right"`). Unset: right when every non-empty value is a number, left otherwise. The first column names the row, so it stays left. `NUMERIC` values from PostgreSQL and MySQL (such as `SUM()` or `AVG()` of an integer column) reach the page as text, so set `"right"` for them |
 | `bold` | `False` | Bold text |
 
 **`Threshold`** (a condition of `CellStyle`)
@@ -542,7 +542,7 @@ config = MonitorConfig(
 | `unit` | `""` | Unit |
 | `target` | (unset) | Target. The card then says 「達成」 (met) or 「未達」 (not met) and shows the target, for example `未達 目標 0 品目以下` |
 | `higher_is_better` | `True` | Whether higher values are better (`False`: lower is better). The card writes 「以上」 (or more) after the target for `True` and 「以下」 (or less) for `False` |
-| `format` | `"{:.0f}"` | Number format (Python format string; `"{:.1f}"` shows one decimal) |
+| `format` | `"{:.0f}"` | Number format of the value and the target (Python format string; `"{:.1f}"` shows one decimal). When rounding would hide whether the target is met, decimals are added: 74.6 against a target of 75 stays `74.6` |
 | `link_view` | (unset) | View opened when the card is clicked |
 
 **`KioskConfig`** (`kiosk=...`)

@@ -92,16 +92,24 @@ test("描くデータが無ければ、グラフの代わりに理由を出す",
   assert.equal(seen(card), "データがありません");
 });
 
-test("軸の日付は月/日に、日時は時:分に短くする。ほかの文字は変えない", () => {
-  const { drawn, update } = open();
-  update({ data: rows });
-  const axis = { getLabelForValue: (value) => value };
-  const label = (value) => drawn.options.scales.x.ticks.callback.call(axis, value);
-  assert.equal(label("2026-12-19"), "12/19");
-  assert.equal(label("2026-12-19 08:05:00"), "08:05");
-  assert.equal(label("2026-12-19T08:05:00"), "08:05");
-  for (const other of ["A-01", "2026-12", "2026-12-19-3", "08:00", 7, null]) {
-    assert.equal(label(other), other);
+test("軸の日付と日時は、見分けられる範囲で短くする。ほかの文字は変えない", () => {
+  function axis(labels) {
+    const { drawn, update } = open({ y: "shipped" });
+    update({ data: labels.map((hour) => ({ hour, shipped: 1 })) });
+    return labels.map((_, i) => drawn.options.scales.x.ticks.callback(i));
+  }
+  const cases = {
+    日付: [["2026-12-19", "2026-12-20"], ["12/19", "12/20"]],
+    年が違う日付: [["2025-12-31", "2026-01-01"], ["2025/12/31", "2026/01/01"]],
+    "24 時間までの日時": [["2026-12-19 08:05:00", "2026-12-20T08:05"], ["08:05", "08:05"]],
+    "24 時間より長い日時": [["2026-12-19 08:05:00", "2026-12-20 08:06:00"], ["12/19 08:05", "12/20 08:06"]],
+    "どれも 0 時の日時": [["2026-12-19 00:00:00", "2026-12-20 00:00:00"], ["12/19", "12/20"]],
+    日付と日時: [["2026-12-19", "2026-12-19 06:00:00"], ["00:00", "06:00"]],
+    日付でないもの: [["A-01", "2026-12", "2026-12-19-3", "08:00", 7, null], ["A-01", "2026-12", "2026-12-19-3", "08:00", 7, null]],
+    日付と文字: [["2026-12-19", "合計"], ["12/19", "合計"]],
+  };
+  for (const [name, [labels, expected]] of Object.entries(cases)) {
+    assert.deepEqual(axis(labels), expected, name);
   }
 });
 

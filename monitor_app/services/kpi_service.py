@@ -9,6 +9,9 @@
 from __future__ import annotations
 
 import logging
+import math
+import re
+from collections.abc import Callable
 from typing import Any
 
 from sqlalchemy import text
@@ -24,6 +27,31 @@ logger = logging.getLogger("monitor_app.kpi")
 
 #: 共有キャッシュ上のキー(ビュー名と衝突しないタプル)。
 CACHE_KEY = ("__kpis__",)
+
+
+#: 書式の中の、小数点以下の桁数("{:,.0f}" の 0)。
+_DIGITS = re.compile(r"(\{[^{}]*\.)(\d+)([f%]\})")
+
+
+def _write(fmt: str, value: float, holds: Callable[[float], bool]) -> str:
+    """value を書式 fmt で書く。丸めた数字で holds が成り立たなければ、成り立つまで桁を足す。"""
+    match = _DIGITS.search(fmt)
+    if match:
+        scale = 100 if match[3] == "%}" else 1
+        digits = int(match[2])
+        while digits < 15 and not holds(round(value * scale, digits) / scale):
+            digits += 1
+        fmt = _DIGITS.sub(rf"\g<1>{digits}\g<3>", fmt)
+    try:
+        return fmt.format(value)
+    except (ValueError, KeyError, IndexError, TypeError):
+        # 書けない形式("{}{}"・"{:d}" など)は値をそのまま出す(check が警告する)
+        return str(value)
+
+
+def _is_same(a: float, b: float) -> bool:
+    """計算の誤差(合計が 74.99999999999999 になるなど)を除けば、同じ数か。"""
+    return math.isclose(a, b, rel_tol=1e-12, abs_tol=1e-12)
 
 
 def _all_succeeded(cards: list[dict[str, Any]]) -> bool:
@@ -65,21 +93,27 @@ class KpiService:
             "display": self._format(card, value),
             "unit": card.unit,
             "target": card.target,
+            "target_display": self._format_target(card),
             "higher_is_better": card.higher_is_better,
             "status": self._status(card, value),
             "failed": failed,
             "link_view": card.link_view,
         }
 
-    @staticmethod
-    def _format(card: KpiCard, value: float | None) -> str:
+    def _format(self, card: KpiCard, value: float | None) -> str:
+        """丸めると達成と未達が逆に見える値(目標 75 に届かない 74.6)は、桁を足して書く。"""
         if value is None:
             return "—"
-        try:
-            return card.format.format(value)
-        except (ValueError, KeyError, IndexError, TypeError):
-            # 書けない形式("{}{}"・"{:d}" など)は値をそのまま出す(check が警告する)
-            return str(value)
+        status = self._status(card, value)
+        return _write(card.format, value, lambda v: self._status(card, v) == status)
+
+    @staticmethod
+    def _format_target(card: KpiCard) -> str | None:
+        """目標を、値と同じ書式で書く。目標より粗い書式なら、桁を足す。"""
+        target = card.target
+        if target is None:
+            return None
+        return _write(card.format, target, lambda v: _is_same(v, target))
 
     @staticmethod
     def _status(card: KpiCard, value: float | None) -> str:
@@ -87,7 +121,7 @@ class KpiService:
         if value is None or card.target is None:
             return "neutral"
         meets = value >= card.target if card.higher_is_better else value <= card.target
-        return "good" if meets else "bad"
+        return "good" if meets or _is_same(value, card.target) else "bad"
 
     def _compute(self) -> list[dict[str, Any]]:
         with self.db.readonly() as conn:
