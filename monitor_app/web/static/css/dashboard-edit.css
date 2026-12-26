@@ -124,7 +124,7 @@
 .edit-hide:hover { color: var(--text); }
 
 /* 中のカードは、枠と影を外側の .edit-item に任せる。題はつまみの横に出し、押しても開かないので、
-   開くことを示す矢印は消す */
+   開くことを示す矢印は消す。「データを更新できません」だけを残す */
 .edit-body {
   flex: 1;
   display: grid;
@@ -133,7 +133,9 @@
 .edit-body .kpi-card,
 .edit-body .dash-card { background: none; box-shadow: none; }
 .edit-body .dash-card { padding-top: 10px; }
-.edit-body .dash-card-title,
+.edit-body .dash-card:not(.stale) .dash-card-title,
+.edit-body .dash-card-name,
+.edit-body .dash-card-title .icon,
 .edit-body .kpi-title .icon { display: none; }
 
 /* 数字のカードはスマホで幅が 173px しかない。1 行に入るように、「隠す」は文字だけにする */

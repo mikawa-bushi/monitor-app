@@ -5,7 +5,9 @@
 //       view: { name, title, chart(ChartDef), table(true なら、グラフではなく先頭の行の表) }
 //   MonitorCards.feed(grid, interval, current)
 //       current() が返すカードのデータを、1 回の要求でまとめて取り続けて描く。取れない間は、前の
-//       データを残し、grid にクラス stale が付く。戻り値は MonitorCore.poll と同じ。
+//       データを残し、grid にクラス stale が付く(取れないビューだけなら、そのカードに付く)。
+//       カードの data-updated は、今のデータが最新だと最後に分かった時刻(ミリ秒)。
+//       戻り値は MonitorCore.poll と同じ。
 //
 // core.js の後に読み込む。グラフには chart-view.js(と Chart.js)、表には table-render.js が要る。
 
@@ -49,7 +51,9 @@
       a.href = Core.url("/table/" + encodeURIComponent(view.name));
       return a;
     }
-    const title = make("div", "dash-card-title", link("", view.title, Core.icon("right")));
+    const note = make("span", "dash-card-note");
+    const name = make("span", "", make("span", "dash-card-name", view.title), note);
+    const title = make("div", "dash-card-title", link("", name, Core.icon("right")));
     const node = make("div", "dash-card card", title);
     let content;
     if (view.table) {
@@ -59,7 +63,24 @@
     } else {
       content = window.MonitorChart.create(node, view.chart, { compact: true });
     }
-    return { name: view.name, table: view.table, node: node, ...content };
+    let loaded = false; // データを一度でも描いたか
+
+    function setStale(stale) {
+      node.classList.toggle("stale", stale);
+      note.textContent = stale ? "データを更新できません" : "";
+    }
+
+    return {
+      name: view.name,
+      table: view.table,
+      node: node,
+      update: (payload) => {
+        content.update(payload);
+        loaded = true;
+        setStale(false);
+      },
+      fail: () => (loaded ? setStale(true) : content.fail()),
+    };
   }
 
   function feed(grid, interval, current) {
@@ -90,6 +111,9 @@
         throw e;
       }
       drawn = cards;
+      cards.forEach((card) => {
+        if (!card.node.classList.contains("stale")) card.node.dataset.updated = Date.now();
+      });
     }
 
     return Core.poll(load, interval, { area: grid });
