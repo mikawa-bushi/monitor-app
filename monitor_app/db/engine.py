@@ -31,7 +31,7 @@ from sqlalchemy.pool import StaticPool
 from ..cancel import raise_if_stop_requested, stop_requested
 from ..settings.runtime import SQLITE_JOURNAL_MODES, SQLITE_SYNCHRONOUS_MODES
 from .errors import driver_message, is_permanent_connect_error
-from .running import RunningQueries
+from .running import MOST, RETRIES, RunningQueries
 
 if TYPE_CHECKING:
     from ..settings.runtime import AppSettings
@@ -101,6 +101,10 @@ _CONNECT_TIMEOUT_ARGS: dict[str, tuple[str, bool]] = {
     "mysqldb": ("connect_timeout", True),
     "mariadbconnector": ("connect_timeout", True),
 }
+#: PyMySQL が、つながってからログインが済むまでの間、答えを待つ秒数(``connect_timeout`` は、
+#: つながるまでにしか効かない)。つなぎに来た機械の名前を調べる MySQL は、最初の答えまでに
+#: 10 秒より長くかかることがある。
+_LOGIN_LIMIT = 60
 #: 通信が黙って切れた(DB の機械の電源断など)接続を、OS に 60 秒であきらめさせる設定。既定では、
 #: 答えを待つ SQL は、2 時間、接続を持ち続ける。ロックなどで長くかかるだけの SQL は、DB の機械の
 #: OS が確認に答えるので、切れない。
@@ -402,18 +406,17 @@ class Database:
             # 渡さないよう、貸し出し時に生存確認し、1 時間で作り直す(CRIT-01)。
             engine_kwargs["pool_pre_ping"] = True
             engine_kwargs["pool_recycle"] = 3600
+        if not self.is_memory:
+            # ビューと KPI カードの SQL がどれも終わらなくても、3 本を書き込みと設定に残す。
+            # 使わないときに休ませておくのは、5 本まで
+            most = MOST + RETRIES + 3
+            engine_kwargs.update(pool_size=5, max_overflow=most - 5)
         self._url_obj = parsed
         self.engine: Engine = create_engine(
             parsed, echo=echo, future=True, connect_args=connect_args, **engine_kwargs
         )
         #: 実行中の、ビューと KPI カードの SQL。
         self.running = RunningQueries()
-        if self._pragmas is not None:
-            event.listen(self.engine, "connect", self._on_sqlite_connect)
-        elif self.backend in ("mysql", "mariadb"):
-            event.listen(self.engine, "connect", _mysql_session_setup)
-        elif self.backend == "postgresql":
-            event.listen(self.engine, "connect", _postgresql_session_setup)
         if self.backend != "sqlite":
             self._answers = self.engine.dialect.do_ping
             self.engine.dialect.do_ping = self._is_usable
@@ -425,6 +428,13 @@ class Database:
             event.listen(self.engine, "connect", _notice_lost_connection)
             event.listen(self.engine, "checkin", _limit_waiting)
             event.listen(self.engine, "checkout", _lift_limit)
+        # 接続したときに実行する SQL。上の設定より後に登録し、途中で切れてもあきらめさせる
+        if self._pragmas is not None:
+            event.listen(self.engine, "connect", self._on_sqlite_connect)
+        elif self.backend in ("mysql", "mariadb"):
+            event.listen(self.engine, "connect", _mysql_session_setup)
+        elif self.backend == "postgresql":
+            event.listen(self.engine, "connect", _postgresql_session_setup)
         #: サーバー DB へ 1 回接続するときの待ちの上限(秒。None はドライバの既定)。
         self.connect_timeout = connect_timeout if self.backend != "sqlite" else None
         timeout_arg = _CONNECT_TIMEOUT_ARGS.get(self.engine.dialect.driver)
@@ -434,8 +444,14 @@ class Database:
                 "do_connect",
                 _connect_timeout_setter(*timeout_arg, self.connect_timeout),
             )
-            if self.engine.dialect.driver == "pg8000":
+            driver = self.engine.dialect.driver
+            if driver == "pg8000":
                 event.listen(self.engine, "connect", _pg8000_no_read_timeout)
+            elif driver == "pymysql" and not (
+                {"read_timeout", "write_timeout"} & parsed.query.keys()
+            ):
+                event.listen(self.engine, "do_connect", _pymysql_limit_login)
+                event.listen(self.engine, "connect", _pymysql_no_limit)
         if not self.is_memory:
             # 停止の指示を受けたバックグラウンド処理(取り込み・保持期間の削除・
             # アラート評価)を次の SQL で打ち切る。インメモリ DB は除く: 打ち切りで
@@ -785,9 +801,21 @@ def _pg8000_no_read_timeout(dbapi_conn: Any, _record: Any) -> None:
         settimeout(None)
 
 
+def _pymysql_limit_login(
+    _dialect: Any, _record: Any, _cargs: Any, cparams: dict
+) -> None:
+    """PyMySQL に、:data:`_LOGIN_LIMIT` を渡す ``do_connect`` のリスナー。"""
+    cparams.update(read_timeout=_LOGIN_LIMIT, write_timeout=_LOGIN_LIMIT)
+
+
+def _pymysql_no_limit(dbapi_conn: Any, _record: Any) -> None:
+    """その上限を、接続できた後は外す(SQL の答えを待つ間にも、データを送る間にも効くため)。"""
+    dbapi_conn._read_timeout = dbapi_conn._write_timeout = None
+
+
 def _notice_lost_connection(dbapi_conn: Any, _record: Any) -> None:
-    """新しい接続に :data:`_KEEPALIVE` を設定する。"""
-    _set_socket_options(dbapi_conn, _KEEPALIVE)
+    """新しい接続に :data:`_KEEPALIVE` と、使い始めるまでの :data:`_READ_LIMIT` を設定する。"""
+    _set_socket_options(dbapi_conn, _KEEPALIVE | _READ_LIMIT)
 
 
 def _limit_waiting(dbapi_conn: Any, _record: Any = None) -> None:

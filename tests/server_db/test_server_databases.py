@@ -21,7 +21,7 @@ import pytest
 from cli_runner import CliRunner
 from contract import helpers
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, inspect, make_url, text
+from sqlalchemy import create_engine, event, inspect, make_url, text
 from sqlalchemy.exc import DBAPIError
 from test_db_lost_connection import seconds_until_noticed
 
@@ -437,6 +437,20 @@ def test_wait_until_ready(server_url):
     assert datetime.now() - started < timedelta(seconds=10)
 
 
+def test_a_query_may_take_longer_than_connecting(server_url, monkeypatch):
+    monkeypatch.setattr(engine_module, "_LOGIN_LIMIT", 1)
+    db = Database(server_url, connect_timeout=1)
+    sleep = "SLEEP" if db.backend == "mysql" else "pg_sleep"
+    try:
+        with db.connect() as conn:
+            conn.execute(text(f"SELECT {sleep}(1.5)"))
+            # PyMySQL は、送るときの上限を別に持つ。遅い通信では、大きな取り込みに要る
+            raw = conn.connection.dbapi_connection
+            assert getattr(raw, "_write_timeout", None) is None
+    finally:
+        db.dispose()
+
+
 def test_pool_pre_ping_replaces_connections_killed_by_the_server(server_url):
     db = Database(server_url)
     try:
@@ -576,6 +590,20 @@ def test_the_limit_also_holds_for_the_connection_after_a_lost_one(losing):
             db.rollback_readonly(conn)
 
 
+def test_a_connection_lost_while_it_is_prepared_ends(losing, monkeypatch):
+    """ログインしてすぐ、設定の SQL を送るところで切れても、15 分残らない。"""
+    monkeypatch.setattr(engine_module, "_LOGIN_LIMIT", 1)
+    db, relay = losing
+    with db.connect():
+        pass  # 初めての接続だけは、SQLAlchemy がほかの SQL も実行する
+    db.dispose()
+    event.listen(db.engine, "connect", lambda raw, _: relay.lose(raw), insert=True)
+    start = time.monotonic()
+    with pytest.raises(DBAPIError), db.engine.connect() as conn:
+        conn.execute(text("SELECT 1"))
+    assert time.monotonic() - start < 6
+
+
 def test_a_view_is_tried_again_over_a_new_connection(losing, monkeypatch):
     """切れたことに気づけなくても、休んでいた接続を避けて、読める。"""
     monkeypatch.setattr(running, "PATIENCE", 0.5)
@@ -601,13 +629,13 @@ def test_a_view_is_tried_again_over_a_new_connection(losing, monkeypatch):
 
 def test_the_server_gives_up_a_lost_connection_too(server_url):
     db = Database(server_url)
-    sql = "SELECT @@SESSION.wait_timeout"
+    sql, seconds = "SELECT @@SESSION.wait_timeout", 600
     if db.backend == "postgresql":
-        sql = "SELECT current_setting('tcp_keepalives_idle')"
+        sql, seconds = "SELECT current_setting('tcp_keepalives_idle')", 60
     try:
         for _ in range(2):  # プールに戻しても、消えない
             with db.readonly() as conn:
-                assert int(conn.execute(text(sql)).scalar()) in (60, 600)
+                assert int(conn.execute(text(sql)).scalar()) == seconds
     finally:
         db.dispose()
 
@@ -628,7 +656,8 @@ def test_a_limit_in_the_url_is_kept(server_url):
 def test_an_import_is_not_cut_while_it_waits_for_a_lock(server_url, monkeypatch):
     """ロックを待つ間、DB は送られたものを受け取らないことがある。それは切断ではない。"""
     monkeypatch.setitem(engine_module._READ_LIMIT, "TCP_USER_TIMEOUT", 500)
-    db = Database(server_url)
+    monkeypatch.setattr(engine_module, "_LOGIN_LIMIT", 1)
+    db = Database(server_url, connect_timeout=1)
     names = [f"name{i}" for i in range(20)]
     columns = {"id": "int", **dict.fromkeys(names, "str")}
     registry = TableRegistry(MonitorConfig(tables={"items": TableDef(columns=columns)}))

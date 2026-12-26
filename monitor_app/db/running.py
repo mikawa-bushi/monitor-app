@@ -6,7 +6,8 @@
 待つ。
 
 ロックか、通信が切れたのかは、見分けられない。切れたのなら、新しい接続でやり直せば読める。
-ロックなら、待つ SQL が増えるだけになる。そこで、間を倍々にあけながら、やり直す。
+ロックなら、待つ SQL が増えるだけになる。そこで、やり直しは、ふつうの SQL と別に数える。ロックが
+続いても、やり直しが、ほかの画面の分を使うことはない。
 """
 
 from __future__ import annotations
@@ -15,30 +16,28 @@ import threading
 import time
 from collections.abc import Hashable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
 
 from ..exceptions import QueryExecutionError
 
-#: 同時に実行する数。接続は 15 本まで(SQLAlchemy の既定)で、3 本を書き込みと設定に残す。
+#: 同時に実行する数。
 MOST = 12
 #: そのうち、実行中のものと同じ SQL の数。データが変わった後の取り直しに要る。
 REPEATS = 2
-#: 終わらない SQL と、そのやり直しがこの数になったら、やり直しは 1 つずつにする。プールで休んでいた
-#: 接続(5 本まで)がすべて切れていても、いくつも同時にやり直せて、ほかの SQL にも 4 つ残る。
-CROWDED = 8
-#: 順番を待つ秒数。これより前に始まって終わらない SQL は、待っても無駄とみなす。
+#: このほかに、終わらない SQL をやり直す数。
+RETRIES = 3
+#: 順番を待つ秒数。これより前に始まって終わらない SQL は、待っても無駄とみなし、やり直す。
 PATIENCE = 30.0
 
 
-@dataclass(eq=False)
 class _Run:
     """実行中の SQL。"""
 
-    #: None は、後から始めた同じ SQL が先に終わったもの。切れた接続で待っているだけとみなす。
-    sql: Hashable | None
-    started: float
-    #: 終わらない SQL の、やり直しか。
-    retry: bool
+    def __init__(self, sql: Hashable, started: float, retry: bool) -> None:
+        #: None は、後から始めた同じ SQL が先に終わったもの。切れた接続で待っているだけとみなす。
+        self.sql: Hashable | None = sql
+        self.started = started
+        #: 終わらない SQL の、やり直しか。
+        self.retry = retry
 
 
 class RunningQueries:
@@ -71,9 +70,8 @@ class RunningQueries:
                         "(表のロックか、時間のかかりすぎる SQL)"
                     )
                 self._changed.wait(left)
-            now = time.monotonic()
             before = [run for run in self._running if run.sql == sql]
-            mine = _Run(sql, now, bool(before) and now - before[0].started >= PATIENCE)
+            mine = _Run(sql, time.monotonic(), self._never_ends(before))
             self._running.append(mine)
         self._thread.retrying = mine.retry
         finished = False
@@ -88,24 +86,25 @@ class RunningQueries:
                     run.sql = None
                 self._changed.notify_all()
 
+    @staticmethod
+    def _never_ends(same: list[_Run]) -> bool:
+        return bool(same) and time.monotonic() - same[0].started >= PATIENCE
+
     def _ahead(self, sql: Hashable) -> float | None:
         """いま実行してよければ None。まだなら、終わるのを待つ SQL を始めた時刻。"""
-        if len(self._running) >= MOST:
+        if len(self._running) >= MOST + RETRIES:
             return self._running[-1].started
         waiting = [run for run in self._running if run.sql is not None]
-        same = [run.started for run in waiting if run.sql == sql]
-        if not same:
-            return None
-        first, latest = same[0], same[-1]
-        now = time.monotonic()
-        if now - first < PATIENCE:
-            repeats = len(waiting) - len({run.sql for run in waiting})
-            return None if repeats < REPEATS else latest
-        # ここからは、やり直し。それまでにかかった時間と同じだけ、間をあける
-        if now - latest < max(PATIENCE, latest - first):
-            return latest
-        stuck = [r for r in waiting if r.retry or now - r.started >= PATIENCE]
-        if len(stuck) < CROWDED:
-            return None
-        # 前のやり直しが終われば、通信が切れていたと分かり、残りもやり直せる
-        return max((run.started for run in stuck if run.retry), default=None)
+        same = [run for run in waiting if run.sql == sql]
+        if self._never_ends(same):
+            if time.monotonic() - same[-1].started < PATIENCE:
+                return same[-1].started
+            retries = [run for run in waiting if run.retry]
+            # 最後の 1 つは、まだやり直していない SQL に残す
+            most = RETRIES - any(run.retry for run in same)
+            return None if len(retries) < most else retries[-1].started
+        usual = [run for run in waiting if not run.retry]
+        if len(usual) >= MOST:
+            return usual[-1].started
+        repeats = len(usual) - len({run.sql for run in usual})
+        return None if not same or repeats < REPEATS else same[-1].started

@@ -738,7 +738,7 @@ setting) or set them as environment variables, which win over `.env`.
 | `MONITOR_SQLITE_JOURNAL_MODE` | `wal` | SQLite journal mode: `wal` (readers and writers don't wait for each other), `delete`, `truncate`, `persist`, `memory` or `off`. Databases on network shares use `delete` automatically. |
 | `MONITOR_SQLITE_SYNCHRONOUS` | `normal` | `off`, `normal`, `full` or `extra`. `normal` applies only in WAL mode: a power cut can lose the last commits but never corrupts the file. Otherwise SQLite's `full` is used. |
 | `MONITOR_SQLITE_BUSY_TIMEOUT_MS` | `5000` | How long SQLite waits for a lock, in milliseconds. |
-| `MONITOR_DB_WAIT_TIMEOUT` | `15` | Seconds to wait at startup until PostgreSQL/MySQL accepts connections (`0` = don't wait). Wrong passwords fail at once. Establishing a connection gives up after 10 s unless the URL sets its own timeout (this does not cover a MySQL port that accepts the connection and then sends nothing). |
+| `MONITOR_DB_WAIT_TIMEOUT` | `15` | Seconds to wait at startup until PostgreSQL/MySQL accepts connections (`0` = don't wait). Wrong passwords fail at once. Establishing a connection gives up after 10 s unless the URL sets its own timeout (after 60 s when a MySQL port accepts the connection and then sends nothing). |
 | **Server and web** | | |
 | `MONITOR_HOST` | `127.0.0.1` | Address to listen on. `127.0.0.1` = this PC only; `0.0.0.0` = other PCs too (then set `MONITOR_API_KEY`). |
 | `MONITOR_PORT` | `9990` | Port to listen on (0–65535). |
@@ -1022,17 +1022,18 @@ MONITOR_DATABASE_URL=postgresql+psycopg://monitor:change-me@db-server:5432/monit
   `postgresql+pg8000://...` when psycopg is not installed).
 - At startup Monitor App waits up to `MONITOR_DB_WAIT_TIMEOUT` (15 s) for the database
   server, so it can start together with it (at boot, for example). Establishing a
-  connection gives up after 10 s, also for a host that does not answer. Neither limit
-  covers a MySQL port that accepts the connection and then sends nothing.
+  connection gives up after 10 s, also for a host that does not answer. A MySQL port that
+  accepts the connection and then sends nothing is given up after 60 s.
 - When the connection dies silently while Monitor App runs (the database server loses
   power, for example), the screens come back by themselves: a query without an answer for
   30 s is run again over a new connection. The dead connection itself is given up within a
   minute on Linux (other systems may take longer), and the database server is asked to
   drop its side within about 10 minutes. A query that only takes long, because of a lock
-  for example, is not cut; it is run again at longer and longer intervals. Only a write
-  that was sending data at that moment, a large import for example, may stand still for
-  about 15 minutes. With psycopg, values in the URL (`?keepalives_idle=60` and so on)
-  decide when a dead connection is given up.
+  for example, is not cut. At most three queries are run again at the same time, and they
+  do not take the places of the other screens. Only a write that was sending data at that
+  moment, a large import for example, may stand still for about 15 minutes. With psycopg,
+  values in the URL (`?keepalives_idle=60` and so on) decide when a dead connection is
+  given up.
 - Tables are created at the first start. `monitor-app check` compares `config.py` with
   the existing tables and `monitor-app migrate` adds new columns.
 - **Tables created by 2.4** store whole-number columns other than keys as `BIGINT` (Unix

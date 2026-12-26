@@ -207,9 +207,13 @@ def test_a_table_page_tries_a_lost_query_again(make_app):
 def test_the_app_stays_usable_when_every_view_is_endless(make_app):
     """ビューがいくつ止まっても、設定の保存・書き込み・状態の確認がすぐにできる。"""
     s = make_app(20)
-    for _ in range(3):
-        s.check()
+    s.app.state.view_service.cache.wait_timeout = 0.1
+    everything = running.MOST + running.RETRIES
+    assert _eventually(lambda: s.check() or len(s.waits) == everything)
     started = time.monotonic()
+    db = s.app.state.db
+    with db.connect(), db.connect(), db.connect():  # 書き込みが 3 つ重なっても
+        pass
     assert s.client.get("/api/health").status_code == 200
     assert s.client.post("/api/ingest/t", json={"id": 2, "temp": 1}).status_code == 200
     revision = s.client.get("/api/settings").json()["revision"]
@@ -361,12 +365,11 @@ def test_many_requests_for_slow_views_wait_for_their_turn(make_app, monkeypatch)
     """終わらないのでなく遅いだけの SQL は、順番を待って、どの画面にも答える。"""
     monkeypatch.setattr(running, "PATIENCE", 30)
     now: list[str] = []
-    most: dict[str, int] = {"same": 0, "all": 0}
+    at_once: list[int] = []
 
     def slow(name: str) -> str:
         now.append(name)
-        most["same"] = max(most["same"], now.count(name))
-        most["all"] = max(most["all"], len(now))
+        at_once.append(len(now))
         time.sleep(0.05)
         now.remove(name)
         return name
@@ -387,5 +390,5 @@ def test_many_requests_for_slow_views_wait_for_their_turn(make_app, monkeypatch)
         thread.join()
     assert answers == [200] * len(paths)
     assert time.monotonic() - started < 15  # 前の SQL が終わると、すぐ次が始まる
-    assert most["same"] <= 1 + running.REPEATS
-    assert most["all"] <= running.MOST
+    # 書き込みと設定の分は、いつも残る
+    assert max(at_once) <= running.MOST + running.RETRIES
