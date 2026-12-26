@@ -6,6 +6,7 @@ from __future__ import annotations
 import logging
 import os
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,6 +14,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import event, text
 from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import TimeoutError as NoConnectionLeft
 
 import monitor_app.db.engine as engine_mod
 from monitor_app.db.engine import Database, describe_url, is_network_path
@@ -109,6 +111,38 @@ def test_in_memory_databases_are_left_alone():
                 assert conn.execute(text("PRAGMA synchronous")).scalar() == 2
         finally:
             db.dispose()
+
+
+def test_an_in_memory_database_serves_one_thread_at_a_time():
+    """コネクションは 1 本しかない。読んでいる間に書くと「読み取り専用」と断られ、書いて
+    いる間に読むと、読み終えたときの取り消しが、書いた行も消していた。"""
+    db = Database("sqlite://")
+
+    def write(row: int) -> None:
+        with db.connect() as conn:
+            conn.execute(text("INSERT INTO t VALUES (:row)"), {"row": row})
+
+    def read() -> list[int]:
+        with db.readonly() as conn:
+            return list(conn.execute(text("SELECT id FROM t ORDER BY id")).scalars())
+
+    try:
+        with db.connect() as conn:
+            conn.execute(text("CREATE TABLE t (id INTEGER PRIMARY KEY)"))
+        with ThreadPoolExecutor(1) as pool:
+            with db.readonly() as conn:
+                conn.execute(text("SELECT 1"))
+                other = pool.submit(write, 1)
+                wait([other], timeout=0.2)
+            other.result(10)
+            with db.connect() as conn:
+                conn.execute(text("INSERT INTO t VALUES (2)"))
+                other = pool.submit(read)
+                wait([other], timeout=0.2)
+            assert other.result(10) == [1, 2]
+        assert read() == [1, 2]
+    finally:
+        db.dispose()
 
 
 @pytest.mark.parametrize(
@@ -446,6 +480,22 @@ def test_server_databases_ping_and_recycle_pooled_connections(url):
         assert db.sqlite_path is None and not db.is_memory
     finally:
         db.dispose()
+
+
+def test_the_number_of_connections_is_the_one_in_the_readme(tmp_path, monkeypatch):
+    """DB のアカウントに認める接続の数を、これで決めてもらう。"""
+    db = Database(_url(tmp_path / "app.db"))
+    monkeypatch.setattr(db.engine.pool, "_timeout", 0.1)
+    connections = [db.engine.connect() for _ in range(18)]
+    try:
+        with pytest.raises(NoConnectionLeft):
+            db.engine.connect()
+    finally:
+        for connection in connections:
+            connection.close()
+        kept_open = db.engine.pool.checkedin()
+        db.dispose()
+    assert kept_open == 5
 
 
 def test_mysql_sessions_keep_explicit_zero_ids():

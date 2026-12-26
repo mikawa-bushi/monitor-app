@@ -1,203 +1,100 @@
-// ダッシュボードの描画(U03)。
-// #dashboard-config の JSON を読み、ミニチャートグリッドと
-// ステータスサマリー(#status-bar)を描画する。core.js(MonitorCore)の後に読み込む。
+// ダッシュボード(トップページ)。
+// アラートの行(#alert-banner)を /api/alerts から描き、グラフと表のカード(#dashboard-grid)を並べる。
+// 数字のカード(#kpi-grid)は kpis.js が描く。その 3 つの、最終更新の時刻を書く(#status-bar)。
 //
-// dashboard_json: { columns: int, views: [{name, title, chart}] }
-// /api/alerts: { alerts: [{view, column, level, message, count}] }
+// #dashboard-config の JSON: { columns: int, views: [{name, title, chart, table, width}], kpis, alert_display }
 //
 // 取得は MonitorCore.poll(前回の取得が終わるまで次を始めない。失敗時は間隔を伸ばす)。
-// 応答が前回と同じなら描き直さない(ステータスバーは「最終更新」の時刻だけ進める)。
+// 応答が前回と同じなら描き直さない。
+// core.js・alerts-ui.js・dashboard-cards.js の後に読み込む。
 
 (function () {
   "use strict";
 
   var Core = window.MonitorCore;
+  var config = JSON.parse(document.getElementById("dashboard-config").textContent);
 
-  // ---- ステータスバー ------------------------------------------------
+  // ---- アラート --------------------------------------------------------
   var statusBar = document.getElementById("status-bar");
-  var grid = document.getElementById("dashboard-grid");
-  var interval = parseInt(
-    (statusBar || grid || {}).dataset.refreshInterval || "5000",
-    10
-  );
+  var interval = parseInt(statusBar.dataset.refreshInterval, 10);
 
-  // 最終取得アラートと最終成功時刻を保持(取得失敗時は前回表示を維持しつつ stale 表示)
-  var lastAlerts = null;
-  var lastOkTime = null;
-  var timeEl = null; // 「最終更新」の表示先(変化がないときはここだけ書き換える)
-  var shownStale = null; // 描画中のステータスバーが stale 表示か
+  var noAlertsEl = document.getElementById("no-alerts"); // ルールが 1 つも無ければ、要素も無い
+  var bannerEl = document.getElementById("alert-banner");
+  var alertUi = window.MonitorAlerts.create(bannerEl, { display: config.alert_display });
+  // 「出さない」設定のアラートが出ている間に、そのことだけを書く行
+  var unshownEl = document.createElement("p");
+  unshownEl.className = "no-alerts";
+  unshownEl.hidden = true;
+  bannerEl.after(unshownEl);
   var alertTracker = Core.tracker();
 
-  function timeText(stale) {
-    // 「最終更新」は最後に成功した時刻を表示する(失敗中に時刻だけ進まないように)。
-    var ts = (lastOkTime || new Date()).toLocaleTimeString("ja-JP", {
-      hour12: false,
-    });
-    return (stale ? "⚠ 接続エラー — " : "") + "最終更新 " + ts;
-  }
-
-  function renderStatusBar(alerts, stale) {
-    if (!statusBar) return;
-
-    var dot = document.createElement("span");
-    dot.className = "sb-dot";
-
-    var summary = document.createElement("span");
-    summary.className = "sb-summary";
-
-    var right = document.createElement("span");
-    right.className = "sb-right";
-    right.textContent = timeText(stale);
-    timeEl = right;
-    shownStale = stale;
-
-    if (stale) {
-      dot.classList.add("stale");
-      summary.textContent = "データを更新できません";
-    } else if (!alerts || alerts.length === 0) {
-      dot.classList.add("ok");
-      summary.textContent = "すべて正常";
-    } else {
-      dot.classList.add(Core.worstLevel(alerts));
-
-      var count = document.createElement("span");
-      count.className = "sb-alert-count";
-      count.textContent = "アラート " + alerts.length + "件";
-      summary.appendChild(count);
-
-      // 各メッセージをリンクとして列挙
-      alerts.forEach(function (a) {
-        var sep = document.createElement("span");
-        sep.textContent = " / ";
-        sep.className = "sb-sep";
-        var link = document.createElement("a");
-        link.href = Core.url("/table/" + encodeURIComponent(a.view));
-        link.textContent = a.message || a.view + " " + a.column;
-        link.className = "sb-alert-link";
-        summary.appendChild(sep);
-        summary.appendChild(link);
-      });
-    }
-
-    statusBar.replaceChildren(dot, summary, right);
-  }
-
   async function loadAlerts() {
-    var body;
     try {
-      body = await Core.getJson("/api/alerts", alertTracker);
-    } catch (e) {
-      // 取得失敗時は前回表示を残しつつ stale を示す(#E9)
-      if (shownStale !== true) renderStatusBar(lastAlerts || [], true);
-      return false;
-    }
-    lastOkTime = new Date();
-    if (body === Core.UNCHANGED && shownStale === false && timeEl) {
-      timeEl.textContent = timeText(false); // 内容は同じ: 時刻だけ進める
-      return true;
-    }
-    if (body !== Core.UNCHANGED) lastAlerts = body.alerts || [];
-    try {
-      renderStatusBar(lastAlerts || [], false);
-    } catch (e) {
-      alertTracker.reset(); // 描けなかった応答は、次の取得で描き直す
-      return false;
-    }
-    return true;
-  }
-
-  // ---- ダッシュボードグリッド ----------------------------------------
-  function buildGrid(cfg) {
-    if (!grid) return;
-    if (!cfg || !cfg.views || cfg.views.length === 0) {
-      grid.style.display = "none";
-      return;
-    }
-
-    // CSS Grid の列数設定
-    grid.style.setProperty("--dash-columns", String(cfg.columns || 3));
-
-    var charts = {}; // name -> chart
-    var names = [];
-
-    cfg.views.forEach(function (view) {
-      var card = document.createElement("div");
-      card.className = "dash-card card";
-
-      // タイトル(テーブルページへのリンク)
-      var titleEl = document.createElement("div");
-      titleEl.className = "dash-card-title";
-      var link = document.createElement("a");
-      link.href = Core.url("/table/" + encodeURIComponent(view.name));
-      link.textContent = view.title || view.name;
-      titleEl.appendChild(link);
-
-      // canvas
-      var canvas = document.createElement("canvas");
-      canvas.className = "dash-canvas";
-
-      card.appendChild(titleEl);
-      card.appendChild(canvas);
-      grid.appendChild(card);
-
-      // MonitorChart が利用可能なら作成
-      if (window.MonitorChart) {
-        charts[view.name] = MonitorChart.create(canvas, view.chart, { compact: true });
-        names.push(view.name);
+      var body = await Core.getJson("/api/alerts", alertTracker);
+      if (body !== Core.UNCHANGED) {
+        var unshown = alertUi.update(body.alerts);
+        unshownEl.textContent = "画面に出さない設定のアラートが " + unshown + " 件あります";
+        unshownEl.hidden = !unshown;
+        if (noAlertsEl) noAlertsEl.hidden = body.alerts.length > 0;
       }
-    });
-
-    if (names.length === 0) return;
-
-    // 全カードを 1 リクエストでまとめて更新(カード毎ポーリングを避ける — #19)
-    var batchPath = "/api/views/batch?names=" + names.map(encodeURIComponent).join(",");
-    var batchTracker = Core.tracker();
-    Core.poll(function () {
-      return fetchBatch(batchPath, batchTracker, names, charts);
-    }, interval);
+    } catch (e) {
+      // 出ているアラートは残す(#E9)。「アラートはありません」は、確かめられないので消す。
+      // 描けなかった応答も、次の取得で描き直す
+      alertTracker.reset();
+      if (noAlertsEl) noAlertsEl.hidden = true;
+      throw e;
+    }
   }
 
-  async function fetchBatch(batchPath, batchTracker, names, charts) {
-    var body;
-    try {
-      body = await Core.getJson(batchPath, batchTracker);
-    } catch (e) {
-      if (grid) grid.classList.add("stale"); // 取得失敗を可視化(#E9)
-      return false;
+  // ---- 最終更新の時刻 --------------------------------------------------
+  // アラート・数字・グラフと表は、別々に取得する。いちばん古いものの時刻を書く(どれかを取れない
+  // 間に、時刻だけが進まないように)。class と data-updated は、MonitorCore.poll と、カードには
+  // MonitorCards.feed が付ける
+  function watchUpdates(areas) {
+    function show() {
+      var stale = areas.some((area) => area.classList.contains("stale"));
+      var oldest = Math.min(...areas.map((area) => Number(area.dataset.updated || 0)));
+      var last = "";
+      if (oldest > 0) {
+        var time = new Date(oldest);
+        // 取れない間は日付も書く(時刻だけでは、昨日から止まっていても、今日の時刻に見える)
+        var day = stale ? time.toLocaleDateString("ja-JP", { month: "numeric", day: "numeric" }) + " " : "";
+        last = "最終更新 " + day + time.toLocaleTimeString("ja-JP", { hour12: false });
+      }
+      if (!stale) statusBar.textContent = last || "読み込み中";
+      else if (last) statusBar.textContent = "データを更新できません(" + last + ")";
+      else statusBar.textContent = "データを取得できません";
+      statusBar.classList.toggle("stale", stale);
     }
-    if (body === Core.UNCHANGED) {
-      if (grid) grid.classList.remove("stale"); // 復帰したら stale 解除(#E9)
-      return true; // 前回と同じ: チャートは描き直さない
-    }
-    var views = body.views || {};
-    try {
-      names.forEach(function (name) {
-        if (views[name]) charts[name].update(views[name]);
-      });
-    } catch (e) {
-      batchTracker.reset(); // 描けなかった応答は、次の取得で描き直す
-      if (grid) grid.classList.add("stale");
-      return false;
-    }
-    if (grid) grid.classList.remove("stale"); // 復帰したら stale 解除(#E9)
-    return true;
+    var observer = new MutationObserver(show);
+    areas.forEach((area) => {
+      observer.observe(area, { attributeFilter: ["class", "data-updated"] });
+    });
+    show();
+  }
+
+  // ---- グラフと表のカード --------------------------------------------
+  function showCards(grid) {
+    var cards = config.views.map(function (view) {
+      var card = window.MonitorCards.create(view);
+      card.node.dataset.width = view.width;
+      grid.appendChild(card.node);
+      return card;
+    });
+    grid.style.setProperty("--dash-columns", config.columns);
+    window.MonitorCards.feed(grid, interval, () => cards);
+    return cards.map((card) => card.node);
   }
 
   // ---- 初期化 ---------------------------------------------------------
   function init() {
-    // ステータスバー(初期描画 + 定期更新)
-    Core.poll(loadAlerts, interval);
-
-    // ダッシュボードグリッド構築
-    var configEl = document.getElementById("dashboard-config");
-    if (configEl) {
-      try {
-        var cfg = JSON.parse(configEl.textContent);
-        buildGrid(cfg);
-      } catch (e) {
-        /* JSON パース失敗: グリッドを出さない */
-      }
-    }
+    // 最初に始める(グラフのスクリプトを読めず、カードを作れなくても、アラートは出す)
+    Core.poll(loadAlerts, interval, { area: bannerEl });
+    // カードが 1 枚も無ければ、要素も無い
+    var kpiGrid = document.getElementById("kpi-grid");
+    var grid = document.getElementById("dashboard-grid");
+    var cards = grid ? showCards(grid) : [];
+    watchUpdates([bannerEl, kpiGrid, grid, ...cards].filter(Boolean));
   }
 
   if (document.readyState === "loading") {

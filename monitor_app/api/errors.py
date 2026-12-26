@@ -9,6 +9,7 @@ from urllib.parse import quote
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import TimeoutError as PoolTimeout
 
 from ..db import errors as db_errors
 from ..exceptions import MonitorAppError, SchemaMismatchError
@@ -22,8 +23,8 @@ def _body(code: str, message: str) -> dict:
     return {"detail": {"code": code, "message": message}}
 
 
-def _db_error_response(request: Request, exc: DBAPIError) -> JSONResponse:
-    """DB ドライバの例外を JSON のエラーエンベロープに変換する(CRIT-01, DEPLOY-13)。
+def _db_error_response(request: Request, exc: DBAPIError | PoolTimeout) -> JSONResponse:
+    """DB の例外を JSON のエラーエンベロープに変換する(CRIT-01, DEPLOY-13)。
 
     SQL 文やパラメータは応答に含めない。409/422 は送信側の誤りなので理由を返し、
     500 系は相関 ID を返して詳細をサーバーのログに残す。
@@ -48,7 +49,7 @@ def _db_error_response(request: Request, exc: DBAPIError) -> JSONResponse:
         )
         return JSONResponse(status_code=422, content=_body("INVALID_PAYLOAD", message))
     if kind == db_errors.BUSY:
-        # ほかの書き込み(大きな CSV の取り込みなど)のロック待ちの時間切れ。一時的な
+        # ほかの処理(大きな CSV の取り込みなど)が終わるのを待つ時間切れ。一時的な
         # ものなので 503 と Retry-After で再送を促し、トレースバックは残さない(D4-06)。
         logger.warning(
             "DB busy on %s %s: %s",
@@ -92,7 +93,8 @@ def _db_error_response(request: Request, exc: DBAPIError) -> JSONResponse:
 
 def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(DBAPIError)
-    async def _handle_db_error(request: Request, exc: DBAPIError):
+    @app.exception_handler(PoolTimeout)
+    async def _handle_db_error(request: Request, exc: DBAPIError | PoolTimeout):
         return _db_error_response(request, exc)
 
     @app.exception_handler(SchemaMismatchError)
@@ -131,6 +133,6 @@ def register_exception_handlers(app: FastAPI) -> None:
         # 未認証の HTML ページアクセスはログインページへ誘導する(#11)。
         # サブパス配信(MONITOR_ROOT_PATH)ではサブパスの内側のログインページへ。
         url = app_root_path(request) + "/login"
-        if exc.next_path:
+        if exc.next_path != "/":
             url += "?next=" + quote(exc.next_path)
         return RedirectResponse(url=url, status_code=303)

@@ -14,7 +14,7 @@ from sqlalchemy import event
 from monitor_app import KpiCard, MonitorConfig, TableDef, ViewDef
 from monitor_app.db.engine import Database
 from monitor_app.main import create_app
-from monitor_app.services.kpi_service import CACHE_KEY, KpiService
+from monitor_app.services.kpi_service import KpiService
 from monitor_app.services.view_cache import ViewCache
 from monitor_app.settings.runtime import AppSettings
 
@@ -123,7 +123,8 @@ def test_results_with_a_failed_kpi_are_not_kept(memory_db):
     cache = ViewCache(60_000)
     service = KpiService(config, memory_db, cache=cache)
     results = {r["key"]: r for r in service.evaluate_all()}
-    assert results["bad"]["value"] is None and results["good"]["value"] == 42.0
+    assert results["bad"]["value"] is None and results["bad"]["failed"] is True
+    assert results["good"]["value"] == 42.0 and results["good"]["failed"] is False
     assert cache.size == 0  # 一時的な失敗を含む結果をキャッシュに残さない
 
 
@@ -143,11 +144,14 @@ def test_returned_cards_are_copies(memory_db):
             "display": "1",
             "unit": "",
             "target": None,
+            "target_display": None,
+            "higher_is_better": True,
             "status": "neutral",
+            "failed": False,
             "link_view": None,
         }
     ]
-    assert CACHE_KEY in cache._store
+    assert cache.size == 1
 
 
 def test_kpis_without_a_cache_still_work(memory_db):

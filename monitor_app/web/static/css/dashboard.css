@@ -5,88 +5,49 @@
      自動追従させる。
    ============================================================================ */
 
-/* ---- ステータスバー(#status-bar) -------------------------------------- */
+/* ---- 最終更新の時刻(#status-bar)とアラートが無いときの行 --------------- */
 .status-bar {
-  display: grid;
-  grid-template-columns: auto 1fr auto;
-  align-items: baseline;
-  gap: 4px 8px;
-  margin-bottom: 16px;
-  font-size: 13.5px;
-}
-
-/* ステータスドット */
-.sb-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--idle); /* 初期/不明 */
-}
-.sb-dot.ok { background: var(--ok); }
-.sb-dot.warning { background: var(--warning); }
-.sb-dot.critical {
-  background: var(--critical);
-  animation: sb-pulse 1.2s ease-in-out infinite;
-}
-.sb-dot.info { background: var(--accent); }
-/* 取得失敗(stale): 灰色の点滅で「更新できていない」ことを示す(#E9) */
-.sb-dot.stale {
-  background: var(--idle);
-  animation: sb-pulse 1.2s ease-in-out infinite;
-}
-/* チャートグリッドが stale のときは薄く表示して鮮度の喪失を示す(#E9) */
-#dashboard-grid.stale { opacity: 0.55; }
-
-@keyframes sb-pulse {
-  50% { opacity: 0.5; }
-}
-
-/* サマリーテキスト部 */
-.sb-summary {
-  min-width: 0;
-}
-
-.sb-alert-count {
-  font-weight: 600;
-}
-
-.sb-sep {
   color: var(--muted);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
 }
-
-.sb-alert-link {
-  color: var(--accent);
-  text-decoration: none;
-}
-.sb-alert-link:hover { text-decoration: underline; }
-
-/* 右端: 最終更新時刻 */
-.sb-right {
-  color: var(--muted);
-  font-size: 12px;
-  white-space: nowrap;
-}
-
+/* 取得に失敗している間(#E9) */
+.status-bar.stale { font-weight: 600; color: var(--warning-text); }
+/* スマホの幅では、ボタン 2 つを並べて次の行に置く */
 @media (max-width: 599px) {
-  .sb-right { grid-column: 2; }
+  .status-bar { flex-basis: 100%; }
 }
 
-/* ---- ミニチャートグリッド(#dashboard-grid) ---------------------------- */
+.no-alerts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 16px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.no-alerts .icon { color: var(--ok); }
+
+/* ---- グラフと表のカード(#dashboard-grid) ------------------------------ */
 .dashboard-grid {
+  --columns: 1;
   display: grid;
-  grid-template-columns: repeat(var(--dash-columns, 3), 1fr);
+  grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
   gap: 12px;
   margin-bottom: 16px;
 }
-
-/* 900px 未満は 1 列 */
-@media (max-width: 900px) {
-  .dashboard-grid {
-    grid-template-columns: 1fr;
-  }
+/* 900px 以上: 設定した列数(--dash-columns は JS が付ける) */
+@media (min-width: 900px) {
+  .dashboard-grid { --columns: var(--dash-columns); }
 }
+/* 取得に失敗している間は薄くする(#E9)。取れないビューだけなら、そのカードの中身だけ */
+.dashboard-grid.stale,
+.dashboard-grid:not(.stale) .dash-card.stale .chart { opacity: 0.55; }
 
-/* ダッシュボードカード */
+/* カードの幅。並びは詰め直さない(次のカードが入らなければ、空けたまま次の行へ) */
+.dashboard-grid > [data-width="wide"] { grid-column: span min(2, var(--columns)); }
+.dashboard-grid > [data-width="full"] { grid-column: 1 / -1; }
+
 .dash-card {
   padding: 16px 18px 12px;
   gap: 12px;
@@ -98,19 +59,39 @@
   font-weight: 600;
 }
 .dash-card-title a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   color: var(--text);
   text-decoration: none;
 }
+.dash-card-title .icon { color: var(--muted); }
+/* 「データを更新できません」。題の右に入りきらなければ、次の行に置く */
+.dash-card-title a > span { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
+.dash-card-note {
+  font-size: 12.5px;
+  word-break: auto-phrase;
+  color: var(--warning-text);
+}
+.dash-card-note:empty { display: none; }
 .dash-card-title a:hover { color: var(--accent); }
 
-/* canvas ラッパ */
-.dash-canvas {
-  width: 100% !important;
-  height: 210px !important;
-  display: block;
+/* 表のカード。横のスクロールバーが出ても、グラフのカードと同じ高さに 6 行が収まる(行数は
+   dashboard-cards.js)。カードより広い表は、カードの中で横に動かす */
+.dash-table { margin: 0 -8px; overflow-x: auto; scrollbar-width: thin; }
+.dash-table table.data th { padding: 2px 8px 4px; }
+.dash-table table.data td { padding: 4px 8px; white-space: nowrap; }
+.dash-card-all {
+  align-self: flex-end;
+  margin-top: auto;
+  font-size: 13px;
+  text-decoration: none;
 }
+.dash-card-all:hover { text-decoration: underline; }
+.dash-card-all::after { content: " →"; }
 
-/* ---- ビュー一覧グループ見出し ----------------------------------------- */
+/* ---- 「そのほかの画面」のグループ見出し -------------------------------- */
 .view-group-heading {
   font-size: 12.5px;
   font-weight: 500;

@@ -12,6 +12,7 @@ import threading
 
 import pytest
 from contract import helpers
+from pydantic import ConfigDict, Field
 
 from monitor_app.settings.envfile import read_env_file
 from monitor_app.settings.runtime import AppSettings
@@ -127,3 +128,84 @@ def test_options_of_pydantic_settings_are_refused():
     """黙って無視すると、``_secrets_dir`` から読むはずの API キーが無いまま動く。"""
     with pytest.raises(TypeError, match="_secrets_dir"):
         AppSettings(_secrets_dir="/run/secrets")
+
+
+@pytest.mark.parametrize("option", ["env_file", "env_prefix", "secrets_dir"])
+def test_an_option_of_pydantic_settings_in_the_model_config_is_an_error(
+    option, monkeypatch
+):
+    """これも、黙って無視すると API キーが無いまま動く。"""
+
+    class Settings(AppSettings):
+        model_config = ConfigDict(**{option: "x"})
+
+    with pytest.raises(TypeError, match=option):
+        Settings()
+    assert AppSettings().api_key is None  # 継承元は変わらない
+    monkeypatch.setitem(AppSettings.model_config, option, "x")
+    with pytest.raises(TypeError, match=option):
+        AppSettings()
+
+
+class _Vault(AppSettings):
+    """API キーを、自分の保管場所から読む。"""
+
+    @classmethod
+    def settings_customise_sources(cls, settings_cls, init_settings, *others):
+        return init_settings, lambda: {"api_key": "from-vault"}, *others
+
+
+class _Renamed(AppSettings):
+    api_key: str | None = Field(None, validation_alias="COMPANY_API_KEY")
+
+
+class _AllRenamed(AppSettings):
+    model_config = ConfigDict(alias_generator="COMPANY_{}".format)
+
+
+class _Strict(AppSettings):
+    """.env の MONITOR_API_KYE のような誤りで、起動を止めるつもりのクラス。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class _Open(AppSettings):
+    """.env に足した MONITOR_ の値を、項目を書かずに読むつもりのクラス。"""
+
+    model_config = ConfigDict(extra="allow")
+
+
+@pytest.mark.parametrize(
+    ("settings", "word"),
+    [
+        (_Vault, "settings_customise_sources"),
+        (_Renamed, "alias"),
+        (_AllRenamed, "alias"),
+        (_Strict, "extra"),
+        (_Open, "extra"),
+    ],
+)
+def test_a_subclass_that_would_lose_its_api_key_is_an_error(
+    settings, word, monkeypatch
+):
+    monkeypatch.setenv("COMPANY_API_KEY", "secret")
+    with pytest.raises(TypeError, match=word):
+        settings()
+
+
+def test_a_subclass_keeps_the_options_of_pydantic():
+    class Settings(AppSettings):
+        model_config = ConfigDict(frozen=True, extra="ignore")
+        line: str = "A"
+        started: threading.Event | None = None
+
+    assert Settings(line="B").line == "B"
+
+
+def test_defaults_of_a_subclass_are_checked():
+    class Settings(AppSettings):
+        api_key: str | None = " "
+        root_path: str = "monitor/"
+
+    settings = Settings()
+    assert (settings.api_key, settings.root_path) == (None, "/monitor")

@@ -3,14 +3,19 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Collection
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse
 
 from ...exceptions import TableNotFoundError, ViewNotFoundError
 from ...settings.declarative import MonitorConfig
+from ...settings.layout import dashboard_layout, full_layout
+from ...settings.overrides import config_revision
 from ...web import static_asset_path
 from ..deps import (
+    SESSION_MAX_AGE,
     RedirectToLogin,
     admin_access_problem,
     get_config,
@@ -39,26 +44,18 @@ def _escape_json_for_script(raw: str) -> str:
     )
 
 
-def _nav_groups(config: MonitorConfig, *, chart: bool | None = None) -> list[dict]:
-    """ナビゲーション用グループリストを返す。
+def _nav_groups(config: MonitorConfig, *, skip: Collection[str] = ()) -> list[dict]:
+    """ナビゲーション用グループリストを返す(``skip`` のビューは除く)。
 
     config.views の出現順でグループ化する。group=="" のビューは、他にグループが
     存在する場合のみ「その他」として末尾に集約する。全ビューが group=="" の場合は
     group 名 "" の単一グループを返す。
-
-    ``chart`` で chart の有無によりビューを絞り込める:
-
-    chart=True  → chart 付きビューのみ
-    chart=False → chart なしビューのみ
-    chart=None  → 全ビュー
     """
     named: dict[str, list[dict]] = {}  # group 名 → ビューリスト(出現順)
     ungrouped: list[dict] = []
 
     for vname, vdef in config.views.items():
-        if chart is True and vdef.chart is None:
-            continue
-        if chart is False and vdef.chart is not None:
+        if vname in skip:
             continue
         entry = {"name": vname, "title": vdef.title or vname}
         if vdef.group:
@@ -96,44 +93,64 @@ def _ctx(config: MonitorConfig, **extra) -> dict:
     }
 
 
+def _view_to_draw(config: MonitorConfig, name: str) -> dict:
+    """カードや大型表示に描くビュー 1 つを、JS に渡す形にする。"""
+    view = config.views[name]
+    return {
+        "name": name,
+        "title": view.title or name,
+        "chart": view.chart.model_dump() if view.chart else None,
+    }
+
+
+#: ダッシュボードの並びを編集する画面。
+_EDIT_PAGE = "/?edit=1"
+
+
+def _edit_mode(request: Request, edit: str = "") -> bool:
+    """ダッシュボードを編集の画面として開くか。ログインが要れば /login へ送る。
+
+    管理の機能を使えないサーバーでは、いつものダッシュボードを出す。
+    """
+    return edit == "1" and _admin_page_problem(request, _EDIT_PAGE) is None
+
+
 @router.get("/", response_class=HTMLResponse)
 def index(
     request: Request,
     config: MonitorConfig = Depends(get_config),
+    # 閲覧のガードより先に確かめる(ログインの後、編集の画面へ戻れるように)
+    editing: bool = Depends(_edit_mode),
     _: None = Depends(page_auth_guard),
 ):
-    """ビュー一覧を表示するホームページ。"""
+    """ダッシュボード(トップページ)。``/?edit=1`` は、その並びを編集する画面。"""
+    if editing:
+        return _edit_page(request, config)
     templates = request.app.state.templates
 
-    # ダッシュボード用: dashboard.views 指定がある場合はその順、なければ chart 付き全ビュー
-    if config.dashboard.views:
-        dash_views = [
-            {
-                "name": vname,
-                "title": config.views[vname].title or vname,
-                "chart": config.views[vname].chart.model_dump(),
-            }
-            for vname in config.dashboard.views
-        ]
-    else:
-        dash_views = [
-            {
-                "name": vname,
-                "title": vdef.title or vname,
-                "chart": vdef.chart.model_dump(),
-            }
-            for vname, vdef in config.views.items()
-            if vdef.chart is not None
-        ]
+    layout = dashboard_layout(config)
+    dash_views = [
+        {
+            **_view_to_draw(config, card.view),
+            "table": card.table,
+            "width": card.width,
+        }
+        for card in layout.cards
+    ]
     dashboard_json = _escape_json_for_script(
         json.dumps(
-            {"columns": config.dashboard.columns, "views": dash_views},
+            {
+                "columns": layout.columns,
+                "views": dash_views,
+                "kpis": layout.kpis,
+                "alert_display": config.alert_display.model_dump(),
+            },
             ensure_ascii=False,
         )
     )
 
-    # chart を持たないビューのみ nav_groups と同形式で返す(リンク一覧用)
-    list_views = _nav_groups(config, chart=False)
+    # カードになっていないビューへのリンク一覧(隠したカードのビューも開けるように)
+    list_views = _nav_groups(config, skip={card.view for card in layout.cards})
 
     return templates.TemplateResponse(
         request,
@@ -141,8 +158,12 @@ def index(
         _ctx(
             config,
             views=list(config.views.keys()),
-            has_kiosk=config.kiosk is not None,
-            has_kpis=bool(config.kpis),
+            current_page="dashboard",
+            layout=layout,
+            can_edit=bool(config.views or config.kpis) and _offers_admin(request),
+            has_charts=any(not card.table for card in layout.cards),
+            has_tables=any(card.table for card in layout.cards),
+            has_alert_rules=any(rule.enabled for rule in config.alerts),
             refresh_interval_ms=config.refresh_interval_ms,
             form_tables=[
                 {"name": name, "heading": t.form.heading(name)}
@@ -151,6 +172,38 @@ def index(
             ],
             dashboard_json=dashboard_json,
             list_views=list_views,
+        ),
+    )
+
+
+def _edit_page(request: Request, config: MonitorConfig) -> HTMLResponse:
+    """ダッシュボードの並びを編集する画面。描画と保存は dashboard-edit.js が行う。"""
+    first = request.app.state.services.settings_editor.base.dashboard
+    # 設定ページで消したビューやグラフは外す
+    charts = {name for name, view in config.views.items() if view.chart}
+    first = first.model_copy(update={"views": [v for v in first.views if v in charts]})
+    first_config = config.model_copy(update={"dashboard": first})
+
+    layout = dashboard_layout(config)
+    edit = {
+        "revision": config_revision(config),
+        "views": [
+            {**_view_to_draw(config, card.view), "default": card.default}
+            for card in [*layout.cards, *layout.spare_cards]
+        ],
+        "kpis": {name: card.title for name, card in config.kpis.items()},
+        "layout": full_layout(config).model_dump(),
+        "dashboard": config.dashboard.model_dump(),
+        "first": full_layout(first_config).model_dump(),
+    }
+    return request.app.state.templates.TemplateResponse(
+        request,
+        "dashboard_edit.html",
+        _ctx(
+            config,
+            current_page="dashboard",
+            edit_json=_escape_json_for_script(json.dumps(edit, ensure_ascii=False)),
+            refresh_interval_ms=config.refresh_interval_ms,
         ),
     )
 
@@ -193,15 +246,7 @@ def kiosk(
     templates = request.app.state.templates
     kiosk_cfg = config.kiosk
     kiosk_views = [
-        {
-            "name": name,
-            "title": config.views[name].title or name,
-            "chart": (
-                config.views[name].chart.model_dump()
-                if config.views[name].chart
-                else None
-            ),
-        }
+        _view_to_draw(config, name)
         for name in config.kiosk_views()
         if name in config.views
     ]
@@ -211,7 +256,13 @@ def kiosk(
         _ctx(
             config,
             kiosk_json=_escape_json_for_script(
-                json.dumps({"views": kiosk_views}, ensure_ascii=False)
+                json.dumps(
+                    {
+                        "views": kiosk_views,
+                        "alert_display": config.alert_display.model_dump(),
+                    },
+                    ensure_ascii=False,
+                )
             ),
             has_kiosk_charts=any(v["chart"] for v in kiosk_views),
             has_kpis=bool(config.kpis),
@@ -243,14 +294,27 @@ def login_page(
             "error": bool(error),
             "next": target,
             # 管理の画面から来たときは、管理者の鍵でログインすることを示す
-            "admin_login": target in _ADMIN_PAGES and bool(settings.admin_key),
+            "admin_login": target.startswith(_ADMIN_PAGES) and bool(settings.admin_key),
             "has_admin_key": bool(settings.admin_key),
+            "hours": SESSION_MAX_AGE // 3600,
         },
     )
 
 
-#: 管理の画面(設定の編集・CSV のアップロード)のパス。
-_ADMIN_PAGES = ("/settings", "/upload")
+#: 管理の画面(設定の編集・CSV のアップロード・ダッシュボードの編集)のパス。
+_ADMIN_PAGES = ("/settings", "/upload", _EDIT_PAGE)
+
+
+def _admin_problem(request: Request) -> HTTPException | None:
+    """管理の機能を使えない理由(使えるなら None)。"""
+    settings = request.app.state.settings
+    return admin_access_problem(settings, request, request.headers.get("x-api-key"))
+
+
+def _offers_admin(request: Request) -> bool:
+    """管理の機能への入口を出すか。ログインすれば使えるとき(401)も出す。"""
+    problem = _admin_problem(request)
+    return problem is None or problem.status_code == 401
 
 
 def _admin_page_problem(request: Request, path: str) -> str | None:
@@ -259,8 +323,7 @@ def _admin_page_problem(request: Request, path: str) -> str | None:
     ページを開くだけ(GET)なので、ほかのサイトのリンクから開いてもよい(保存などの要求は
     API の require_admin が CSRF を確かめる)。
     """
-    settings = request.app.state.settings
-    problem = admin_access_problem(settings, request, request.headers.get("x-api-key"))
+    problem = _admin_problem(request)
     if problem is None:
         return None
     if problem.status_code == 401:
@@ -271,21 +334,24 @@ def _admin_page_problem(request: Request, path: str) -> str | None:
 @router.get("/settings", response_class=HTMLResponse)
 def settings_page(
     request: Request,
+    view: str = "",
     config: MonitorConfig = Depends(get_config),
     _: None = Depends(page_auth_guard),
 ):
     """設定ページ(管理の機能)。表示・ビュー・KPI・アラートなどを画面で編集する。
 
-    設定の内容は settings.js が /api/settings から読み、保存する。
+    設定の内容は settings.js が /api/settings から読み、保存する。``view`` を付けて開くと、
+    そのビューのアラートの編集から始まる(ログインを挟んでも引き継ぐ)。
     """
     templates = request.app.state.templates
+    path = "/settings" + (f"?view={quote(view, safe='')}" if view else "")
     return templates.TemplateResponse(
         request,
         "settings.html",
         _ctx(
             config,
             current_page="settings",
-            admin_disabled=_admin_page_problem(request, "/settings"),
+            admin_disabled=_admin_page_problem(request, path),
         ),
     )
 
@@ -306,7 +372,12 @@ def upload_page(
             current_page="upload",
             admin_disabled=_admin_page_problem(request, "/upload"),
             tables=[
-                {"name": name, "columns": tdef.column_names}
+                {
+                    "name": name,
+                    "columns": tdef.column_names,
+                    "key": tdef.primary_key,
+                    "numbered": tdef.numbers_own_keys,
+                }
                 for name, tdef in config.tables.items()
             ],
         ),
@@ -338,8 +409,10 @@ def show_table(
             view_description=vdef.description,
             refresh_interval_ms=config.refresh_interval_ms,
             refresh_mode=config.refresh_mode,
+            alert_display_json=config.alert_display.model_dump_json(),
             has_chart=vdef.chart is not None,
             chart_json=chart_json,
             current_view=view_name,
+            can_set_alerts=_offers_admin(request),
         ),
     )

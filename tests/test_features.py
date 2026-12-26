@@ -107,6 +107,29 @@ class TestAlerts:
         alerts = fclient.get("/api/alerts").json()["alerts"]
         assert alerts and alerts[0]["level"] == "critical"
 
+    def test_alerts_carry_the_title_of_their_view(self):
+        """画面に出す名前。見出しの無いビューはビュー名で示す。"""
+        cfg = MonitorConfig(
+            tables={"readings": TableDef(columns={"id": "int", "temp": "float"})},
+            views={
+                "furnace": ViewDef(query="SELECT temp FROM readings", title="炉の温度"),
+                "raw": ViewDef(query="SELECT temp FROM readings"),
+            },
+            alerts=[
+                AlertRule(view=view, column="temp", op=">", value=80)
+                for view in ("furnace", "raw")
+            ],
+        )
+        client = TestClient(create_app(cfg, AppSettings(database_url="sqlite://")))
+        client.post("/api/ingest/readings", json={"id": 1, "temp": 90})
+        batch = client.get("/api/views/batch?names=furnace,raw").json()["views"]
+        for alerts in (
+            client.get("/api/alerts").json()["alerts"],
+            batch["raw"]["alerts"],
+        ):
+            titles = {a["view"]: a["view_title"] for a in alerts}
+            assert titles == {"furnace": "炉の温度", "raw": "raw"}
+
     def test_edge_detection(self):
         cfg = MonitorConfig(
             views={"v": ViewDef(query="SELECT 1")},
@@ -146,6 +169,65 @@ class TestKpiChart:
         count = next(k for k in kpis if k["key"] == "count")
         assert count["value"] == 3.0 and count["status"] == "good"
 
+    @pytest.mark.parametrize(("higher", "status"), [(True, "bad"), (False, "good")])
+    def test_kpis_say_which_direction_is_good(self, higher, status):
+        card = KpiCard(
+            title="不良", query="SELECT 2", target=3, higher_is_better=higher
+        )
+        config = MonitorConfig(kpis={"defects": card})
+        client = TestClient(create_app(config, AppSettings(database_url="sqlite://")))
+        [kpi] = client.get("/api/kpis").json()["kpis"]
+        assert (kpi["higher_is_better"], kpi["status"]) == (higher, status)
+
+    @pytest.mark.parametrize(
+        ("fmt", "target", "higher", "value", "written"),
+        [
+            # "75" と丸めると、目標 75 との関係が逆に見える
+            ("{:.0f}", 75, True, "74.6", ("74.6", "75", "bad")),
+            ("{:.0f}", 75, True, "74.996", ("74.996", "75", "bad")),
+            ("{:.0f}", 75, False, "75.4", ("75.4", "75", "bad")),
+            ("約 {:.0%}", 0.75, True, "0.746", ("約 74.6%", "約 75%", "bad")),
+            # 丸めても、届いたかどうかは変わらない
+            ("{:.0f}", 75, True, "75.3", ("75", "75", "good")),
+            ("{:,.0f}", 1500000, False, "1234567", ("1,234,567", "1,500,000", "good")),
+            # 目標の方が、書式より細かい
+            ("{:.0f}", 98.5, True, "98.5", ("98.5", "98.5", "good")),
+            # 計算の誤差だけの違い
+            ("{:.0f}", 75, True, "74.99999999999999", ("75", "75", "good")),
+            # 桁数の無い書式と、目標の無い KPI
+            ("{}", 75, True, "74.6", ("74.6", "75.0", "bad")),
+            ("{:.0f}", None, True, "74.6", ("75", None, "neutral")),
+        ],
+    )
+    def test_number_and_target_are_written_to_match_the_status(
+        self, fmt, target, higher, value, written
+    ):
+        card = KpiCard(
+            title="保管率",
+            query=f"SELECT {value}",
+            target=target,
+            higher_is_better=higher,
+            format=fmt,
+        )
+        config = MonitorConfig(kpis={"usage": card})
+        client = TestClient(create_app(config, AppSettings(database_url="sqlite://")))
+        [kpi] = client.get("/api/kpis").json()["kpis"]
+        assert (kpi["display"], kpi["target_display"], kpi["status"]) == written
+
+    @pytest.mark.parametrize("value", ["9e999", "-9e999", "'NaN'"])
+    def test_number_that_json_cannot_hold_is_a_missing_value(self, value):
+        """これまでは、1 枚でもあると、全部のカードを取れなかった(HTTP 500)。"""
+        cards = {
+            "odd": KpiCard(title="平均", query=f"SELECT {value}", target=75),
+            "good": KpiCard(title="件数", query="SELECT 3"),
+        }
+        config = MonitorConfig(kpis=cards)
+        client = TestClient(create_app(config, AppSettings(database_url="sqlite://")))
+        odd, good = client.get("/api/kpis").json()["kpis"]
+        assert (odd["value"], odd["display"]) == (None, "—")
+        assert (odd["status"], odd["failed"]) == ("neutral", False)
+        assert good["value"] == 3
+
     def test_chart_embedded_in_page(self, fclient):
         html = fclient.get("/table/products_view").text
         assert 'id="chart"' in html and "chart-config" in html
@@ -169,6 +251,8 @@ class TestForm:
     def test_form_page(self, fclient):
         html = fclient.get("/form/defects").text
         assert "ライン" in html and "<select" in html  # choices → select
+        assert '<option value="">選んでください</option>' in html
+        assert 'href="/">← ダッシュボード</a>' in html
 
     def test_form_schema(self, fclient):
         # 数値列は number 入力になる
@@ -203,7 +287,7 @@ class TestFormTitle:
 
 
 class _FormFields(HTMLParser):
-    """入力フォームの欄: name → (ラベル, required か)。"""
+    """入力フォームの欄: name → (ラベルの文字, required か)。"""
 
     def __init__(self, html: str) -> None:
         super().__init__()
@@ -222,7 +306,10 @@ class _FormFields(HTMLParser):
 
     def handle_data(self, data):
         if self._label_for:
-            self.labels[self._label_for] = data.strip()
+            self.labels[self._label_for] = self.labels.get(self._label_for, "") + data
+
+    def handle_endtag(self, tag):
+        if tag == "label":
             self._label_for = None
 
 
@@ -272,18 +359,18 @@ class TestFormKeyField:
     def test_text_key_is_a_required_field_with_its_label(self, client):
         assert self._fields(client, "locations") == {
             "zone": ("zone", False),
-            "code": ("棚番", True),
+            "code": ("棚番 必須", True),
         }
 
     def test_text_key_left_out_of_fields_comes_first(self, client):
         assert list(self._fields(client, "unlisted_code").items()) == [
-            ("code", ("code", True)),
+            ("code", ("code 必須", True)),
             ("zone", ("zone", False)),
         ]
 
     def test_foreign_key_that_is_the_primary_key_is_a_required_field(self, client):
         assert self._fields(client, "product_notes") == {
-            "product_id": ("product_id", True),
+            "product_id": ("product_id 必須", True),
             "note": ("note", False),
         }
 

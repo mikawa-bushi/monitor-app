@@ -59,7 +59,7 @@
         showMessage("エラー: " + detail, false);
       }
     } catch (e) {
-      showMessage("通信エラーが発生しました", false);
+      showMessage("サーバーにつながりません", false);
     } finally {
       if (submitBtn) submitBtn.disabled = false;
     }

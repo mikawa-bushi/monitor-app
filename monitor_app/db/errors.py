@@ -3,8 +3,8 @@
 同じ失敗でもドライバごとに例外クラスが違う(pg8000 は外部キー違反や文字列長超過を
 ``ProgrammingError`` で送出し、psycopg は ``IntegrityError`` / ``DataError`` を使う)。
 そのため例外クラスではなく SQLSTATE(PostgreSQL)・エラー番号(MySQL)・メッセージ
-(SQLite)で判定する(CRIT-01)。HTTP の例外ハンドラ・CLI のエラー表示・起動時の
-DB 待機が共有する。
+(SQLite)で判定する(CRIT-01)。空く接続を待つ時間切れだけは、ドライバの例外ではないので
+クラスで見分ける。HTTP の例外ハンドラ・CLI のエラー表示・起動時の DB 待機が共有する。
 
 ここで作るメッセージは利用者にそのまま見せてよい定型文だけで構成し、SQL 文や
 パラメータ(入力値)は含めない。
@@ -15,12 +15,13 @@ from __future__ import annotations
 import re
 
 from sqlalchemy.exc import DataError, IntegrityError
+from sqlalchemy.exc import TimeoutError as PoolTimeout
 
 #: 分類の結果。
 CONFLICT = "conflict"  # 一意・外部キー・NOT NULL などの制約違反(409)
 INVALID = "invalid"  # 値が列の型・長さ・範囲に合わない(422)
 SCHEMA = "schema"  # 列・テーブル・主キーが config.py と DB で食い違う(500)
-BUSY = "busy"  # ほかの書き込みのロック待ちの時間切れ・デッドロック(503。再送すれば通る)
+BUSY = "busy"  # ロック待ちか、空く接続を待つ時間切れ・デッドロック(503。再送すれば通る)
 OTHER = "other"  # それ以外(接続断など。500)
 
 #: スキーマの食い違いを表す SQLSTATE。42703=列なし、42P01=表なし、42P10=ON CONFLICT
@@ -127,6 +128,8 @@ def _detail(exc: BaseException) -> str:
 def classify(exc: BaseException) -> str:
     """DB の例外を :data:`CONFLICT` / :data:`INVALID` / :data:`SCHEMA` / :data:`BUSY` /
     :data:`OTHER` に分類する。"""
+    if isinstance(exc, PoolTimeout):
+        return BUSY
     state = sqlstate(exc)
     if state is not None:
         if state.startswith("23"):
@@ -246,9 +249,9 @@ def invalid_message(exc: BaseException) -> str:
 
 
 def busy_message() -> str:
-    """ロック待ちの時間切れ(503)の利用者向けメッセージ。"""
+    """待ちの時間切れ(503)の利用者向けメッセージ。"""
     return (
-        "データベースがほかの書き込み(CSV の取り込みなど)で使用中です。"
+        "データベースがほかの処理(CSV の取り込みなど)で使用中です。"
         "少し待ってからもう一度送ってください"
     )
 

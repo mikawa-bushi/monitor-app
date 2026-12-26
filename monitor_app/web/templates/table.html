@@ -7,8 +7,10 @@
     view_description  : str — 補足説明(空なら表示しない)
     refresh_interval_ms : int — 再取得の間隔(ミリ秒)
     refresh_mode      : str — "sse"(差分配信)または "polling"
+    alert_display_json : str — AlertDisplay の JSON 文字列(アラートの見せ方)
     has_chart         : bool — chart 設定があれば True
     chart_json        : str — ChartDef の JSON 文字列(has_chart のときのみ使用)
+    can_set_alerts    : bool — 設定ページを使えれば True(アラートの設定へのリンクを出す)
 
   描画の流れ:
     このテンプレートは「空の器」だけを出力する。実データは static/js/app.js が
@@ -22,10 +24,12 @@
     #status, #status-text … 接続状態インジケータ
     #thead-row       … 見出し行(<th> をここに追加)
     #tbody           … データ行(<tr> をここに追加)
-    #row-count       … データテーブル summary の行数バッジ(chart 付き時のみ)
-    #chart           … Chart.js の canvas(chart 付き時のみ)
+    #table-message   … 最初のデータが届くまで、表の代わりに出す文
+    #row-count       … 「表で見る」に添える行数(chart 付き時のみ)
+    #chart           … グラフを作る場所(chart 付き時のみ)
     #chart-config    … ChartDef JSON(chart 付き時のみ)
-    #app-data[data-view-name|data-refresh-interval|data-refresh-mode] … JS への設定受け渡し
+    #app-data[data-view-name|data-refresh-interval|data-refresh-mode|data-alert-display]
+                     … JS への設定受け渡し
 #}
 {% extends "base.html" %}
 
@@ -41,7 +45,10 @@
     </div>
     <div class="page-head__actions">
         {# CSV エクスポート(フェーズ4・H)。bom=1 で BOM 付き UTF-8 にし、Excel で文字化けさせない #}
-        <a class="back-link" href="{{ url_for('export_view', view_name=view_name) }}?format=csv&amp;bom=1">CSV 出力</a>
+        <a class="back-link" href="{{ url_for('export_view', view_name=view_name) }}?format=csv&amp;bom=1">CSV をダウンロード</a>
+        {% if can_set_alerts %}
+        <a class="back-link" href="{{ url_for('settings_page') }}?view={{ view_name | urlencode }}#alerts">アラートを設定</a>
+        {% endif %}
         <span id="status" class="status">
             <span class="dot"></span>
             <span id="status-text">読み込み中</span>
@@ -54,34 +61,28 @@
    (critical は alerts-ui.js が role="alert" にして割り込みで通知する)。 #}
 <div id="alert-banner" class="alert-banner" aria-live="polite" hidden></div>
 
-{% if has_chart %}
-{# chart 付きビュー: チャートを主役として最上部に表示し、テーブルは折りたたみ。 #}
-<div class="card chart-card">
-    <canvas id="chart"></canvas>
-</div>
-<script id="chart-config" type="application/json">{{ chart_json | safe }}</script>
-
-<details class="table-collapse">
-    <summary>データテーブル <span id="row-count"></span></summary>
-    <div class="card">
-        <div class="table-wrap">
-            <table class="data" id="data-table">
-                <thead><tr id="thead-row"></tr></thead>
-                <tbody id="tbody"></tbody>
-            </table>
-        </div>
-    </div>
-</details>
-{% else %}
-{# chart なしビュー: 従来どおりテーブルを直接表示(折りたたまない)。 #}
+{% set table %}
 <div class="card">
     <div class="table-wrap">
         <table class="data" id="data-table">
             <thead><tr id="thead-row"></tr></thead>
             <tbody id="tbody"></tbody>
         </table>
+        <p id="table-message" class="empty">読み込み中</p>
     </div>
 </div>
+{% endset %}
+{% if has_chart %}
+{# chart 付きビュー: チャートを主役として最上部に表示し、テーブルは折りたたみ。 #}
+<div id="chart" class="card chart-card"></div>
+<script id="chart-config" type="application/json">{{ chart_json | safe }}</script>
+
+<details class="table-collapse">
+    <summary><span>表で見る<span id="row-count"></span></span></summary>
+    {{ table }}
+</details>
+{% else %}
+{{ table }}
 {% endif %}
 
 {# JS への設定受け渡し用。画面には表示しない(hidden)。 #}
@@ -89,6 +90,7 @@
      data-view-name="{{ view_name }}"
      data-refresh-interval="{{ refresh_interval_ms }}"
      data-refresh-mode="{{ refresh_mode }}"
+     data-alert-display="{{ alert_display_json }}"
      hidden></div>
 {% endblock %}
 

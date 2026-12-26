@@ -47,6 +47,8 @@ def _cparams(url: str, **kwargs) -> dict:
     [
         ("postgresql+pg8000://u:p@127.0.0.1:1/x", "timeout", DEFAULT_CONNECT_TIMEOUT),
         ("mysql+pymysql://u:p@127.0.0.1:1/x", "connect_timeout", 10),
+        ("mysql+pymysql://u:p@127.0.0.1:1/x", "read_timeout", 60),
+        ("mysql+pymysql://u:p@127.0.0.1:1/x", "write_timeout", 60),
     ],
 )
 def test_each_driver_gets_a_connect_timeout(url, name, value):
@@ -61,9 +63,10 @@ def test_psycopg_gets_an_integer_connect_timeout():
     assert params["connect_timeout"] == 3
 
 
-def test_a_timeout_in_the_url_is_kept():
-    params = _cparams("mysql+pymysql://u:p@127.0.0.1:1/x?connect_timeout=4")
-    assert params["connect_timeout"] == 4
+@pytest.mark.parametrize("name", ["connect_timeout", "read_timeout", "write_timeout"])
+def test_a_timeout_in_the_url_is_kept(name):
+    params = _cparams(f"mysql+pymysql://u:p@127.0.0.1:1/x?{name}=4")
+    assert params[name] == 4
 
 
 def test_no_timeout_for_sqlite_or_when_disabled(tmp_path):
@@ -115,17 +118,18 @@ def silent_server():
 
 
 def _drivers() -> list[str]:
-    drivers = ["pg8000"]
+    drivers = ["postgresql+pg8000", "mysql+pymysql"]
     if importlib.util.find_spec("psycopg") is not None:
-        drivers.append("psycopg")
+        drivers.append("postgresql+psycopg")
     return drivers
 
 
 @pytest.mark.parametrize("driver", _drivers())
 def test_waiting_for_an_unresponsive_database_ends_within_the_wait(
-    silent_server, driver
+    silent_server, driver, monkeypatch
 ):
-    db = Database(f"postgresql+{driver}://u:p@127.0.0.1:{silent_server}/x")
+    monkeypatch.setattr(engine_mod, "_LOGIN_LIMIT", 1)
+    db = Database(f"{driver}://u:p@127.0.0.1:{silent_server}/x")
     outcome: list = []
 
     def wait() -> None:

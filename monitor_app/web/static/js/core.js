@@ -26,13 +26,21 @@
 //       opts.maxDelay(既定: max(ms, 30 秒))まで伸ばし、成功で元に戻す。
 //       戻り値 { now(), stop(), start(), isRunning() }。now() は実行中なら直後にもう一度走る。
 //       opts.immediate === false なら初回も ms 後(既定はすぐ実行)。
+//       opts.area は fn が描く要素。最後に成功した時刻(ミリ秒)を data-updated に書き、失敗して
+//       いる間はクラス stale を付ける。
 //       fn の Promise が終わらないと次は始まらないため、fn の通信は getJson(打ち切りあり)で行う。
-//   MonitorCore.worstLevel(alerts)
-//       アラート配列の最も重いレベル("critical" > "warning" > "info")。空なら null。
+//   MonitorCore.make(tag, className, ...children)
+//       要素を作る。children の文字列は、HTML ではなく文字として入る。
+//   MonitorCore.icon(name)
+//       _icons.html の絵(<symbol id="i-名前">)を描く <svg class="icon">。飾りなので読み上げない。
 //   MonitorCore.checkRevision(response)
 //       応答の X-Monitor-Config(使う設定の版)が、ページの <meta name="monitor-config"> と
 //       違えば(設定ページで保存した)ページを読み直す。getJson は自動で呼ぶ。meta の無い
-//       ページ(設定ページなど)では何もしない。
+//       ページ(設定ページなど)では何もしない。getJson は、ログインの期限が切れたとき(401)も
+//       読み直す(サーバーがログインの画面へ送る)。
+//   MonitorCore.holdReload(onChange)
+//       設定が変わっても読み直さず、変わるたびに onChange() を呼ぶようにする(編集の途中の
+//       画面が、ほかの人の保存で消えないように)。
 
 (function () {
   "use strict";
@@ -42,15 +50,36 @@
   var revisionMeta = document.querySelector('meta[name="monitor-config"]');
   var REVISION = (revisionMeta && revisionMeta.getAttribute("content")) || "";
   var reloading = false;
+  var onChange = null; // holdReload で渡された関数
+
+  function reload() {
+    if (reloading) return;
+    reloading = true;
+    window.location.reload();
+  }
 
   // 設定ページで保存すると、応答の版が変わる。タイトル・グラフの管理限界線などは
   // ページを描いたときの設定なので、読み直して新しい設定にする(大型表示も自動で追従)。
   function checkRevision(res) {
     var current = res && res.headers ? res.headers.get("X-Monitor-Config") : null;
-    if (!REVISION || !current || current === REVISION || reloading) return false;
-    reloading = true;
-    window.location.reload();
-    return true;
+    if (!REVISION || !current || current === REVISION) return;
+    if (onChange) {
+      REVISION = current; // 次に変わるまで呼ばない
+      onChange();
+    } else {
+      reload();
+    }
+  }
+
+  // ログインの期限が切れたら読み直す。サーバーがログインの画面へ送り、ログインすると元の画面に戻る。
+  // 開いたばかりのページが 401 を受けるのは、期限のせいではない(プロキシが API だけを断っているなど)。
+  // 読み直しを繰り返さないように、開いて 1 分たつまでは読み直さない
+  function checkLogin(res) {
+    if (res.status === 401 && REVISION && !onChange && performance.now() > 60000) reload();
+  }
+
+  function holdReload(callback) {
+    onChange = callback;
   }
 
   function url(path) {
@@ -139,6 +168,7 @@
       if (signal) init.signal = signal;
       var res = await fetch(url(path), init);
       checkRevision(res);
+      checkLogin(res);
       if (!res.ok) throw new HttpError(res.status);
       if (!track) return await res.json();
       // ETag(サーバーが付ける版)が前回と同じなら本文を読まずに済ませる
@@ -200,6 +230,10 @@
     function done(ok) {
       running = false;
       failures = ok ? 0 : failures + 1;
+      if (opts.area) {
+        opts.area.classList.toggle("stale", !ok);
+        if (ok) opts.area.dataset.updated = Date.now();
+      }
       if (stopped) return;
       if (again) {
         again = false;
@@ -263,16 +297,21 @@
     return handle;
   }
 
-  var LEVEL_WEIGHT = { info: 1, warning: 2, critical: 3 };
+  function make(tag, className, ...children) {
+    var node = document.createElement(tag);
+    node.className = className;
+    node.append(...children);
+    return node;
+  }
 
-  function worstLevel(alerts) {
-    if (!alerts || alerts.length === 0) return null;
-    var worst = "info";
-    alerts.forEach(function (a) {
-      var level = a && a.level;
-      if ((LEVEL_WEIGHT[level] || 0) > LEVEL_WEIGHT[worst]) worst = level;
-    });
-    return worst;
+  function icon(name) {
+    var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    var use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+    svg.setAttribute("class", "icon");
+    svg.setAttribute("aria-hidden", "true");
+    use.setAttribute("href", "#i-" + name);
+    svg.appendChild(use);
+    return svg;
   }
 
   var api = {
@@ -287,8 +326,10 @@
     TimeoutError: TimeoutError,
     REQUEST_TIMEOUT_MS: REQUEST_TIMEOUT_MS,
     poll: poll,
-    worstLevel: worstLevel,
+    make: make,
+    icon: icon,
     checkRevision: checkRevision,
+    holdReload: holdReload,
   };
   window.MonitorCore = api;
 })();

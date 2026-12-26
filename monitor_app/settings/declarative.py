@@ -32,6 +32,9 @@ _IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 #: ``datetime`` は日時(時刻つき)。時系列データの並べ替え・期間指定を正しく行える。
 ColumnType = Literal["int", "float", "str", "bool", "date", "datetime"]
 
+#: ダッシュボードのカードの幅(グラフ 1 つ分・2 つ分・横いっぱい)。
+CardWidth = Literal["normal", "wide", "full"]
+
 
 # ---------------------------------------------------------------------------
 # 未知のキー(綴りの誤り)の警告
@@ -231,7 +234,11 @@ class _ConfigModel(BaseModel):
     受け付ける値・既定値・JSON スキーマは変わらない。別名(Threshold の ``class``)と
     ``populate_by_name`` を考慮する。``extra="allow"`` は使わない(誤ったキーが
     ``model_dump`` に紛れ込み、セルスタイルの JSON などへ漏れるため)。
+
+    数値の項目に NaN・無限大は書けない(JSON にできず、設定ページや画面が開けなくなる)。
     """
+
+    model_config = ConfigDict(allow_inf_nan=False)
 
     @model_validator(mode="before")
     @classmethod
@@ -301,7 +308,7 @@ class ChartDef(_ConfigModel):
     type: Literal["line", "bar"] = "line"
     x: str  # 横軸の列(時刻・連番)
     y: str | list[str]  # 縦軸の列(複数系列可)
-    x_label: str | None = None  # 横軸タイトル(未指定なら列名 x を使う)
+    x_label: str | None = None  # 横軸の名前(未指定なら列の見出し、無ければ列名)
     y_label: str | None = None  # 縦軸タイトル・単位(例: "%", "MB", "応答時間 (ms)")
     ucl: float | None = None  # 管理上限線(SPC)
     lcl: float | None = None  # 管理下限線(SPC)
@@ -443,6 +450,17 @@ class ViewDef(_ConfigModel):
         return self
 
 
+#: アラートの条件を文にするときの言葉(「80 より大きい行」のように、値と「行」の間に入る)。
+_OP_WORDS = {
+    ">": "より大きい",
+    ">=": "以上の",
+    "<": "より小さい",
+    "<=": "以下の",
+    "==": "と等しい",
+    "!=": "と等しくない",
+}
+
+
 class AlertRule(_ConfigModel):
     """閾値アラートのルール(フェーズ1)。ビューの 1 列を監視する。"""
 
@@ -451,13 +469,33 @@ class AlertRule(_ConfigModel):
     op: Literal[">", ">=", "<", "<=", "==", "!="]
     value: float
     level: Literal["info", "warning", "critical"] = "warning"
-    message: str = ""  # 空ならルールから自動生成
+    message: str = ""  # 空なら条件から文を作る(describe)
     notify: list[str] = Field(default_factory=list)  # 通知チャネル名
+    enabled: bool = True  # False なら設定に残すだけで、評価も通知もしない
 
-    def describe(self) -> str:
+    def describe(self, heading: str = "") -> str:
+        """画面と通知に出す文。``heading`` は列の見出し(無ければ列名を使う)。"""
         if self.message:
             return self.message
-        return f"{self.view}.{self.column} {self.op} {self.value}"
+        return (
+            f"{heading or self.column}が {self.value:.15g} "
+            f"{_OP_WORDS[self.op]}行があります"
+        )
+
+
+class AlertDisplay(_ConfigModel):
+    """発生中のアラートの画面での見せ方。評価・通知先への送信・``/api/alerts`` には効かない。
+
+    レベルごとに、1 件ずつの行(``rows``)・1 行にまとめる(``summary``)・ブラウザの
+    通知も含めて出さない(``off``)を選ぶ。critical は ``off`` にできない(危険な状態
+    なのに、画面からは何も無いように見えるため。要らないルールは止めるか、レベルを下げる)。
+    """
+
+    critical: Literal["rows", "summary"] = "rows"
+    warning: Literal["rows", "summary", "off"] = "rows"
+    info: Literal["rows", "summary", "off"] = "rows"
+    blink: bool = True  # critical の枠とランプを点滅させる(False なら点いたまま)
+    hold_kiosk: bool = True  # critical の間、大型表示はそのビューに留まる
 
 
 class KpiCard(_ConfigModel):
@@ -545,11 +583,41 @@ class SourceDef(_ConfigModel):
         return self
 
 
+class DashboardCard(_ConfigModel):
+    """ダッシュボードのカード 1 枚(ビュー 1 つ)の見せ方。"""
+
+    view: str  # views のキー
+    hidden: bool = False  # ダッシュボードに出さない
+    as_table: bool = False  # グラフのあるビューを表で出す
+    width: CardWidth = "normal"
+
+
+class DashboardKpi(_ConfigModel):
+    """ダッシュボードの KPI カード 1 枚の見せ方。"""
+
+    kpi: str  # kpis のキー
+    hidden: bool = False  # ダッシュボードに出さない
+
+
 class DashboardConfig(_ConfigModel):
-    """トップページのミニチャートグリッド設定。"""
+    """トップページ(ダッシュボード)に並べるカードの設定。"""
 
     views: list[str] = Field(default_factory=list)  # 空なら chart 付き全ビュー
     columns: int = Field(default=3, ge=1, le=4)  # 1〜4
+    #: カードの並びと見せ方。書いた順に先頭へ並べ、書かなかったものはその後ろに続く
+    #: (読むのは layout.dashboard_layout だけ)。config.py からビュー・KPI を消しても
+    #: 残りの並びが使えるように、無い名前は誤りにせず読み飛ばす。
+    cards: list[DashboardCard] = Field(default_factory=list)
+    kpis: list[DashboardKpi] = Field(default_factory=list)
+
+
+def _check_page_name(where: str, name: str, hint: str) -> None:
+    """ページの URL に入る名前か。入らないと、その名前へのリンクがあるページをどれも開けない。"""
+    if not name or "/" in name:
+        raise ValueError(
+            f"{where}: 名前は 1 文字以上で、/ を含まないようにしてください"
+            f"(ページの URL に使うため)。{hint}"
+        )
 
 
 class MonitorConfig(_ConfigModel):
@@ -564,6 +632,7 @@ class MonitorConfig(_ConfigModel):
     tables: dict[str, TableDef] = Field(default_factory=dict)
     views: dict[str, ViewDef] = Field(default_factory=dict)
     alerts: list[AlertRule] = Field(default_factory=list)  # フェーズ1
+    alert_display: AlertDisplay = Field(default_factory=AlertDisplay)
     kpis: dict[str, KpiCard] = Field(default_factory=dict)  # フェーズ2
     kiosk: KioskConfig | None = None  # フェーズ1
     sources: dict[str, SourceDef] = Field(default_factory=dict)  # 外部データソース
@@ -571,7 +640,16 @@ class MonitorConfig(_ConfigModel):
 
     @model_validator(mode="after")
     def _validate_relations(self) -> MonitorConfig:
+        for vname in self.views:
+            hint = "画面に出す名前は title に書けます"
+            _check_page_name(f"views['{vname}']", vname, hint)
         for tname, tdef in self.tables.items():
+            if tdef.form:
+                hint = (
+                    "form を消せば、この名前のまま使えます"
+                    "(名前を変えると、いまの行は前の名前のテーブルに残ります)"
+                )
+                _check_page_name(f"tables['{tname}']", tname, hint)
             for col, ref in tdef.foreign_keys.items():
                 if col not in tdef.column_names:
                     raise ValueError(

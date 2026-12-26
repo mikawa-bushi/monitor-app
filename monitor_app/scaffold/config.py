@@ -81,7 +81,7 @@ config = MonitorConfig(
         "products_view": ViewDef(
             query="SELECT id, name, price FROM products",
             title="商品一覧",
-            group="販売",  # サイドバーとビュー一覧を「販売」グループにまとめる例
+            group="販売",  # サイドバーと「そのほかの画面」で「販売」にまとめる例
             styles={
                 "price": CellStyle(
                     greater_than=Threshold(
@@ -133,7 +133,7 @@ config = MonitorConfig(
         #     chart=ChartDef(type="line", x="ts", y="temp", y_label="温度 (℃)"),
         # ),
     },
-    # ---- 閾値アラート(違反すると画面に赤バナー + 通知)----
+    # ---- 閾値アラート(違反すると画面の上に行が出る + 通知)----
     # notify は ["console"]/["webhook"]/["email"](.env で接続情報を設定)。
     alerts=[
         AlertRule(

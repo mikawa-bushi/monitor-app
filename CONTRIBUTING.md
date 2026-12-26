@@ -83,7 +83,7 @@ JavaScript or CSS, restart the server (or reload the page with Ctrl+Shift+R).
 | Path | Contents |
 |---|---|
 | `monitor_app/cli/` | the commands (`serve`, `runserver`, `check`, `import-csv`, `backup`, `deploy`, ...), listed in `COMMANDS`; `_args.py` reads the command line with argparse, `_errors.py` runs a command and prints its messages (`run_command`, `echo`, `explain_error`), `_signals.py` holds the stop signals, `_common.py` the shared helpers |
-| `monitor_app/settings/` | `runtime.py` (`AppSettings`, every `MONITOR_*` setting), `declarative.py` (the `config.py` models), `loader.py`, `infer.py` (type inference for `serve`) |
+| `monitor_app/settings/` | `runtime.py` (`AppSettings`, every `MONITOR_*` setting), `declarative.py` (the `config.py` models), `loader.py`, `layout.py` (what the home page shows, in which order), `infer.py` (type inference for `serve`) |
 | `monitor_app/db/` | engine and SQLite tuning, schema checks and migrations, bulk inserts, backup/restore |
 | `monitor_app/services/` | CSV importer (`importer.py`, with the shared reading rules in `csv_reading.py`, `csv_encoding.py` and `csv_tail.py`), the `check --data` CSV inspection (`csv_inspect.py`) and folder watcher, view cache, alerts and notifiers, KPIs, retention, periodic tasks |
 | `monitor_app/security.py`, `cancel.py` | API-key and Host-header rules shared by the HTTP layer, the CLI and `check`; cooperative stop of background work (`stop_requested()`) |

@@ -12,27 +12,27 @@ GET と一括取得は ``ETag`` を返し、``If-None-Match`` が一致すれば
 
 from __future__ import annotations
 
-import asyncio
 import csv
+import functools
 import hashlib
 import io
 import re
 import unicodedata
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
+from contextvars import ContextVar
 from urllib.parse import quote
 
 import anyio
 from anyio.lowlevel import RunVar
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import Response, StreamingResponse
-from fastapi.sse import EventSourceResponse, ServerSentEvent
 from uvicorn import Server
 
-from ...exceptions import ViewNotFoundError
+from ...exceptions import QueryExecutionError, ViewNotFoundError
 from ...security import neutralize_formula
 from ...services.alert_service import AlertEngine
 from ...services.view_cache import ComputationPending
-from ...services.view_service import ViewService, ViewSnapshot, dumps
+from ...services.view_service import ViewService, ViewSnapshot, dumps, no_answer
 from ...settings.declarative import MonitorConfig
 from ...web.serving import GZIP_COMPRESSLEVEL, GZIP_MINIMUM_SIZE, accepts_gzip
 from ..deps import get_alert_engine, get_config, get_view_service, require_read_auth
@@ -43,6 +43,8 @@ router = APIRouter(prefix="/api/views", tags=["Views"])
 #: ポーリングのたびに必ずサーバへ確認させる(304 で本文の再送を省く)。共有の
 #: キャッシュ(プロキシ)には保存させない(閲覧を保護したデータを他の人へ渡さない — #D6-11)。
 _CACHE_CONTROL = "private, no-cache"
+#: 一括取得の ``head`` で返す行数(ダッシュボードの表は先頭だけを見せる)。
+HEAD_ROWS = 10
 #: CSV に付ける UTF-8 の BOM(Excel が UTF-8 と判別できるように)。
 _BOM = "\ufeff"
 #: ファイル名の ASCII 代替(filename=)に残す文字。
@@ -54,10 +56,20 @@ SSE_THREADS = 8
 _sse_limiter: RunVar[anyio.CapacityLimiter] = RunVar("monitor_app_sse_limiter")
 #: ほかの購読者が計算中のビューの完了を、スレッドを使わずに待つときの確認の間隔(秒)。
 _FLIGHT_POLL = 0.05
-#: その待ちの上限(秒)。超えたら通常どおり取得する(キャッシュの相乗りの待ちに任せる)。
-_FLIGHT_WAIT = 30.0
+#: SSE が次のデータを待つ上限(秒)。超えたら、取得できないと画面に知らせる。画面が自分で
+#: 取得するときの上限(core.js の REQUEST_TIMEOUT_MS)と同じにしてある。
+_FRAME_WAIT = 60.0
+#: 一括取得が、終わらないビューを待つ上限(秒)。画面があきらめる前に、残りのビューを返す。
+_BATCH_WAIT = 50.0
 #: SSE の配信が、サーバーの停止を確かめる間隔(秒)。
 _STOP_POLL = 0.5
+#: 変化が無い間も SSE で何かを送る間隔(秒)。途中の機器に、使っていない接続として
+#: 切られないようにする。
+_PING_INTERVAL = 15.0
+#: このリクエストを受けた uvicorn の Server。``request.state`` にも同じ名前で入れる。
+_server: ContextVar[Server | None] = ContextVar(
+    "monitor_app_uvicorn_server", default=None
+)
 
 
 # ---------------------------------------------------------------------------
@@ -120,30 +132,42 @@ def _serves_gzip(request: Request) -> bool:
 def get_views_batch(
     request: Request,
     names: str = Query(..., description="カンマ区切りのビュー名"),
+    head: str = Query(
+        "",
+        description=f"names のうち、先頭の {HEAD_ROWS} 行だけを返すビュー名"
+        "(カンマ区切り)",
+    ),
     service: ViewService = Depends(get_view_service),
     engine: AlertEngine = Depends(get_alert_engine),
     _: None = Depends(require_read_auth),
 ):
     """複数ビューを 1 リクエストでまとめて返す(ダッシュボード用)。
 
-    存在しないビュー名は黙って無視する。共有キャッシュを通すため、
-    同一ビューを各カードが個別取得するより DB 負荷が下がる。
+    存在しないビュー名は黙って無視する。SQL が失敗したビューと、50 秒たっても終わらない
+    ビューは ``failed`` に名前を並べ、ほかのビューは返す。前回も読めなかったビューは、
+    0.5 秒だけ待つ。共有キャッシュを通すため、同一ビューを各カードが個別取得するより
+    DB 負荷が下がる。
     """
+    head_names = {name.strip() for name in head.split(",")}
+    heads = {
+        name: HEAD_ROWS if name in head_names else None
+        for name in map(str.strip, names.split(","))
+    }
     snaps: dict[str, ViewSnapshot] = {}
-    for raw in names.split(","):
-        name = raw.strip()
-        if not name or name in snaps:
+    failures: list[str] = []
+    for name, result in service.get_snapshots(heads, _BATCH_WAIT).items():
+        if isinstance(result, QueryExecutionError):
+            failures.append(name)
             continue
-        try:
-            snap = service.get_snapshot(name)
-        except ViewNotFoundError:
-            continue
-        _evaluate_full(engine, name, snap)
-        snaps[name] = snap
+        if heads[name] is None:  # 一部の行ではアラートを評価しない
+            _evaluate_full(engine, name, result)
+        snaps[name] = result
     alerts = dumps(engine.active_alerts())
+    failed = dumps(failures)
     keys = [dumps(name) for name in snaps]
     etag = _etag(
         *(key + b"=" + snap.digest.encode() for key, snap in zip(keys, snaps.values())),
+        failed,
         alerts,
     )
 
@@ -151,7 +175,7 @@ def get_views_batch(
         parts = [
             key + b":" + snap.body(alerts) for key, snap in zip(keys, snaps.values())
         ]
-        return b'{"views":{' + b",".join(parts) + b"}}"
+        return b'{"views":{' + b",".join(parts) + b'},"failed":' + failed + b"}"
 
     return _json_or_304(request, etag, body)
 
@@ -361,19 +385,20 @@ async def _next_frame(
     engine: AlertEngine,
     view_name: str,
     last_key: tuple | None,
-    servers: Sequence[Server] = (),
+    server: Server | None = None,
 ) -> tuple | None:
     """次の SSE フレームをスレッドで作る(SSE 用の枠 ``SSE_THREADS`` の中で)。
 
     ほかの購読者が同じビューを計算中なら、その終わりをスレッドを使わずに待ってから
     結果を受け取る。大勢が同じ遅いビューを購読していても、待つだけのスレッドで枠が
-    埋まらず、計算が終わればすぐ全員に届く。
+    埋まらず、計算が終わればすぐ全員に届く。取り消すと、枠だけを返す(SQL は途中で
+    止められないので、スレッドは終わるまで動く)。
     """
     limiter = _sse_thread_limiter()
 
     def unless_stopping(make: Callable[..., tuple | None], *args) -> tuple | None:
         """枠を待つ間に停止が始まっていたら、クエリを始めない。"""
-        return None if _stopping(servers) else make(*args)
+        return None if _stopping(server) else make(*args)
 
     try:
         return await anyio.to_thread.run_sync(
@@ -384,11 +409,13 @@ async def _next_frame(
             view_name,
             last_key,
             limiter=limiter,
+            abandon_on_cancel=True,
         )
     except ComputationPending as pending:
-        with anyio.move_on_after(_FLIGHT_WAIT):
-            while not pending.done.is_set() and not _stopping(servers):
-                await anyio.sleep(_FLIGHT_POLL)
+        while not pending.done.is_set() and pending.left() > 0:
+            if _stopping(server):
+                break
+            await anyio.sleep(_FLIGHT_POLL)
         return await anyio.to_thread.run_sync(
             unless_stopping,
             _joined_frame,
@@ -398,45 +425,42 @@ async def _next_frame(
             view_name,
             last_key,
             limiter=limiter,
+            abandon_on_cancel=True,
         )
 
 
-def _uvicorn_servers() -> list[Server]:
-    """このイベントループで動いている uvicorn の Server。ほかのサーバーなら空。
+def _known_to_requests(method):
+    """uvicorn の ``Server`` のメソッドに、自分をリクエストへ知らせる処理を足す。"""
 
-    uvicorn はアプリに Server を渡さないため、タスクが実行中のコルーチンをたどって探す。
-    シグナルハンドラからは、スレッドで動かすプログラムや、ハンドラを自分の関数で包む
-    プログラムの Server が見つからない。組み込んだプログラムは、同じループで Server を
-    2 つ動かすことも、止めた後に次を動かすこともあるため、配信を始めるたびに全部を探す。
+    @functools.wraps(method)
+    async def wrapper(self: Server, *args, **kwargs):
+        self.lifespan.state[_server.name] = self  # request.state は、この辞書の写し
+        token = _server.set(self)
+        try:
+            return await method(self, *args, **kwargs)
+        finally:
+            _server.reset(token)
+
+    return wrapper
+
+
+# uvicorn は、アプリに Server を渡さない。startup は待ち受けを始めるところなので、その間の
+# ContextVar が、どのリクエストにも引き継がれる。on_tick(動いている間、0.1 秒ごと)は、この
+# モジュールが import される前から動いている Server のため(ほかのアプリの lifespan の中で、
+# monitor-app を読み込むプログラムなど)。そのときは request.state だけに入る。
+Server.startup = _known_to_requests(Server.startup)
+Server.on_tick = _known_to_requests(Server.on_tick)
+
+
+def _stopping(server: Server | None) -> bool:
+    """uvicorn が接続を受けるのをやめたか。ほかのサーバーで動いているとき(None)は偽。
+
+    uvicorn は配信中の応答が終わるのを待ってから止まる。SSE を自分で終えないと、画面が
+    開いている間は止まらない。ASGI の停止の合図(lifespan.shutdown)は接続がすべて閉じた
+    後に届くため、使えない。``should_exit`` は、リクエスト数の上限
+    (``limit_max_requests``)で止まるときには立たない。
     """
-    try:
-        tasks = asyncio.all_tasks()
-    except RuntimeError:  # asyncio でないループ(hypercorn の trio)
-        return []
-    servers = []
-    for task in tasks:
-        coro = task.get_coro()
-        while frame := getattr(coro, "cr_frame", None):
-            owner = frame.f_locals.get("self")
-            if isinstance(owner, Server):
-                servers.append(owner)
-                break
-            coro = coro.cr_await
-    return servers
-
-
-def _stopping(servers: Sequence[Server]) -> bool:
-    """uvicorn が停止の処理を始めたか(接続を受けるのをやめたか)。
-
-    uvicorn は配信中の応答が終わるのを待ってから止まる。SSE を自分で終えないと、停止が
-    数秒遅れ、打ち切られた応答が ERROR としてログに残る。ASGI の停止の合図
-    (lifespan.shutdown)は接続がすべて閉じた後に届くため、使えない。``should_exit`` は、
-    リクエスト数の上限(``limit_max_requests``)で止まるときには立たない。
-
-    同じループに Server が 2 つあるときは、どちらかが止まり始めたら真にする。動き続ける
-    Server の画面はすぐにつなぎ直すので、接続を受けた Server の見分けまではしない。
-    """
-    return any(not s.is_serving() for server in servers for s in server.servers)
+    return server is not None and any(not s.is_serving() for s in server.servers)
 
 
 async def _sse_event_stream(
@@ -447,70 +471,122 @@ async def _sse_event_stream(
     is_disconnected,
     *,
     revision: Callable[[], str] | None = None,
+    server: Server | None = None,
 ):
     """SSE イベントを生成する。データかアラートが変わったときだけ ``message`` を送る。
 
     ``is_disconnected`` は ``request.is_disconnected``(テストでは差し替え可能)。
     ブロッキングなクエリ/JSON 化はスレッドへ逃がす(:func:`_next_frame`)。
-    サーバーが停止を始めたら、次の確認を待たずに配信を終える。
+    ``server`` が停止を始めたら、次の確認を待たずに配信を終える。
     ``revision`` は使う設定の版を返す関数。接続したときから変わったら(画面で設定を
     変えた)、``reload`` イベントを送って配信を終える(画面が読み直す)。
+    クエリが失敗するか、:data:`_FRAME_WAIT` 秒たっても終わらなければ、``failed`` イベントを
+    1 回だけ送り、配信を続ける。切ると、画面が数秒ごとにつなぎ直し、そのたびに ERROR が
+    ログに残る。
     """
     last_key: tuple | None = None
     started = revision() if revision is not None else None
-    servers = _uvicorn_servers()
     while True:
-        if _stopping(servers) or await is_disconnected():
+        if _stopping(server) or await is_disconnected():
             break
         if revision is not None and revision() != started:
             yield {"event": "reload", "data": "settings changed"}
             break
-        frame = await _next_frame(service, engine, view_name, last_key, servers)
+        event = "message"
+        try:
+            with anyio.move_on_after(_FRAME_WAIT) as wait:
+                frame = await _next_frame(service, engine, view_name, last_key, server)
+            if wait.cancelled_caught:
+                raise no_answer(view_name, _FRAME_WAIT)
+        except QueryExecutionError as exc:
+            service.log_failure(view_name, exc)
+            event, key = "failed", (exc.code,)
+            frame = (key, exc.code) if key != last_key else None
         if frame is not None:
             last_key, data = frame
-            yield {"event": "message", "data": data}
+            yield {"event": event, "data": data}
         rest = interval
-        while rest >= 0 and not _stopping(servers):
+        while rest >= 0 and not _stopping(server):
             await anyio.sleep(min(rest, _STOP_POLL))
             rest -= _STOP_POLL
 
 
-def _streamed_view(
-    view_name: str,
-    response: Response,
-    config: MonitorConfig = Depends(get_config),
-    _: None = Depends(require_read_auth),
-) -> str:
-    """配信を始める前の確認(始めてからでは 401 や 404 を返せない)。"""
-    if view_name not in config.views:
-        raise ViewNotFoundError(f"ビュー '{view_name}' は定義されていません")
-    # FastAPI が付けるのは no-cache だけ。届いたデータをブラウザやプロキシに保存させない
-    response.headers["Cache-Control"] = "no-store"
-    return view_name
+class _EventStream(StreamingResponse):
+    """Server-Sent Events の応答。``{"event": …, "data": …}`` を順に送る。
+
+    FastAPI の ``EventSourceResponse`` は使わない。送る前のイベントを溜めるので、受け取りの
+    遅い画面に古いデータが届き、受け取らなくなった画面(スリープした PC など)の接続が
+    切れるたびに、ERROR がログに残る。
+    """
+
+    media_type = "text/event-stream"
+
+    async def stream_response(self, send) -> None:
+        # サーバーが大きなイベントを分けて送る途中に、ping を挟まない
+        turn = anyio.Lock()
+
+        async def write(text: str, more: bool = True) -> None:
+            body = {"type": "http.response.body", "body": text.encode()}
+            try:
+                async with turn:
+                    await send({**body, "more_body": more})
+            except OSError:  # 画面が閉じた(ASGI 2.4 のサーバー)
+                tasks.cancel_scope.cancel()
+
+        async def ping() -> None:
+            while True:
+                await anyio.sleep(_PING_INTERVAL)
+                await write(": ping\r\n\r\n")
+
+        start = {"type": "http.response.start", "status": self.status_code}
+        try:
+            await send({**start, "headers": self.raw_headers})
+        except OSError:  # 要求のすぐ後に、画面が閉じた
+            return
+        async with anyio.create_task_group() as tasks:
+            tasks.start_soon(ping)
+            async for e in self.body_iterator:
+                # data は 1 行の JSON(文字列の中の改行は、JSON が \n と書く)
+                await write(f"event: {e['event']}\r\ndata: {e['data']}\r\n\r\n")
+            tasks.cancel_scope.cancel()
+        # ping が終わってから送る(これより後に ping を送ると、サーバーがエラーにする)
+        await write("", more=False)
 
 
-@router.get("/{view_name}/stream", response_class=EventSourceResponse)
+@router.get("/{view_name}/stream", response_class=_EventStream)
 async def stream_view(
+    view_name: str,
     request: Request,
-    view_name: str = Depends(_streamed_view),
     service: ViewService = Depends(get_view_service),
     engine: AlertEngine = Depends(get_alert_engine),
     config: MonitorConfig = Depends(get_config),
+    _: None = Depends(require_read_auth),
 ):
     """ビューデータを Server-Sent Events で配信する。
 
     ``refresh_interval_ms`` ごとに確認し、データかアラートが変化したときだけ
     ``message`` イベントを送る。差分がなければ送信しない。共有キャッシュに
     より、複数クライアントが同じビューを購読してもクエリ・JSON 化は 1 回。
+    データを取得できない間は ``failed`` イベント(データはエラーコード)を 1 回送る。
     """
+    if view_name not in config.views:
+        # 配信を始めてからでは 404 を返せない(再接続のたびにエラーになる)ため先に確かめる
+        raise ViewNotFoundError(f"ビュー '{view_name}' は定義されていません")
     interval = max(config.refresh_interval_ms, 250) / 1000.0
     services = request.app.state.services
-    async for event in _sse_event_stream(
+    events = _sse_event_stream(
         service,
         engine,
         view_name,
         interval,
         request.is_disconnected,
         revision=lambda: services.config_revision,
-    ):
-        yield ServerSentEvent(event=event["event"], raw_data=event["data"])
+        # state は、受けた Server が必ず入れるが、ミドルウェアが自分の辞書に替えていることがある。
+        # ContextVar は、Server を lifespan の中で動かす、別の Server のことがある
+        server=getattr(request.state, _server.name, None) or _server.get(),
+    )
+    return _EventStream(
+        events,
+        # 届いたデータを、ブラウザやプロキシに保存させない。nginx に溜めさせない
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )

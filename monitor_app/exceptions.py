@@ -42,6 +42,13 @@ class QueryExecutionError(MonitorAppError):
     status_code = 500
 
 
+class DatabaseUnavailableError(QueryExecutionError):
+    """DB に接続できない・ロックを待ち切れなかった(どのビューも同じように失敗する)。
+
+    応答は :class:`QueryExecutionError` と同じ。そのビューの SQL の誤りと区別するための型。
+    """
+
+
 class ConflictError(MonitorAppError):
     """主キーの重複など、既存のデータと衝突して書き込めない。"""
 

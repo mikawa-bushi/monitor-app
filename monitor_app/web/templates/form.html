@@ -21,17 +21,17 @@
         <h1>{{ form.heading }}</h1>
         <p class="page-subtitle">必要な項目を入力して「{{ form.submit_label }}」を押してください</p>
     </div>
-    <a class="back-link" href="{{ url_for('index') }}">← 一覧へ</a>
+    <a class="back-link" href="{{ url_for('index') }}">← ダッシュボード</a>
 </div>
 
 <div class="card form-card">
     <form id="entry-form" class="form-grid" data-table="{{ table_name }}">
         {% for field in form.fields %}
         <div class="form-row">
-            <label for="f-{{ field.name }}">{{ field.label }}</label>
+            <label for="f-{{ field.name }}">{{ field.label }}{% if field.required %} <span class="required">必須</span>{% endif %}</label>
             {% if field.choices %}
             <select id="f-{{ field.name }}" name="{{ field.name }}"{% if field.required %} required{% endif %}>
-                <option value="">—</option>
+                <option value="">選んでください</option>
                 {% for choice in field.choices %}
                 <option value="{{ choice }}">{{ choice }}</option>
                 {% endfor %}

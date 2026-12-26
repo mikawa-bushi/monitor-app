@@ -7,6 +7,7 @@ DB への ``SELECT 1`` の結果で 200 / 503 を返すこと、バージョン�
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from unittest.mock import ANY
 
 import pytest
 from fastapi.testclient import TestClient
@@ -103,7 +104,7 @@ def test_health_shows_background_tasks_while_running(make_app):
     with TestClient(app) as client:
         tasks = client.get("/api/health").json()["tasks"]
     assert tasks == {
-        "alert scheduler": {"running": True, "last_tick": None, "last_error": None}
+        "alert scheduler": {"running": True, "last_tick": ANY, "last_error": None}
     }
 
 

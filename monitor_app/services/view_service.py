@@ -16,20 +16,32 @@ import itertools
 import logging
 import re
 import threading
-from collections.abc import Sequence
+import time
+from collections.abc import Callable, Hashable, Mapping, Sequence
+from contextlib import AbstractContextManager
 from typing import Any
 
 from pydantic_core import PydanticSerializationError, to_json
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 
+from ..db import errors as db_errors
 from ..db.engine import Database
-from ..db.gate import fetch_all
-from ..exceptions import QueryExecutionError, ViewNotFoundError
+from ..db.gate import fetch_all, fetch_gate
+from ..exceptions import (
+    DatabaseUnavailableError,
+    QueryExecutionError,
+    ViewNotFoundError,
+)
 from ..settings.declarative import MonitorConfig, ViewDef
-from .view_cache import ViewCache
+from .view_cache import Flight, ViewCache
 
 logger = logging.getLogger("monitor_app.views")
+
+#: いくつものビューを順に読むとき、1 つが終わるのを待って、次へ進むまでの秒数。
+PATIENCE = 5.0
+#: 終わらないビューがあったときに、残りを待つ秒数(同じ表を読むビューは、続けて終わらない)。
+IMPATIENCE = 0.5
 
 #: 上限(``max_rows``)のないビューがこの行数を超えたら 1 度だけ警告する。
 LARGE_VIEW_ROWS = 50_000
@@ -51,6 +63,15 @@ _TIME_RELATIVE_RE = re.compile(
     """,
     re.IGNORECASE | re.VERBOSE,
 )
+
+
+def subquery(query: str) -> str:
+    """行数を絞れる形に包んだ SQL。
+
+    ``)`` の前の改行は、``--`` のコメントで終わるクエリのため(``)`` もコメントになる)。
+    """
+    return f"SELECT * FROM ({query}\n) AS _sub"
+
 
 #: スナップショットの通し番号(計算を始めた順)。アラートが古いデータで評価し直さない
 #: ための順序付けに使う。
@@ -82,6 +103,12 @@ def dumps(value: Any) -> bytes:
     except PydanticSerializationError:
         # UTF-8 として読めない bytes(BLOB)など。表示用に base64 で表す。
         return to_json(value, inf_nan_mode="null", fallback=str, bytes_mode="base64")
+
+
+def no_answer(view_name: str, seconds: float) -> QueryExecutionError:
+    return QueryExecutionError(
+        f"ビュー '{view_name}': {seconds:g} 秒たっても応答がありません"
+    )
 
 
 class ViewSnapshot:
@@ -161,7 +188,9 @@ class ViewService:
     ) -> None:
         self.config = config
         self.db = db
-        self.cache = cache
+        self.cache = cache if cache is not None else ViewCache(0)
+        #: SQL が失敗しているビュー(名前, 先頭だけなら行数)。:meth:`log_failure` を参照。
+        self._failing: set[tuple[str, int | None]] = set()
         self._warned_large: set[str] = set()
         self._warn_lock = threading.Lock()
 
@@ -186,35 +215,60 @@ class ViewService:
         return limit, offset
 
     def _fetch(
-        self, sql: str, params: dict[str, Any]
+        self, sql: str, head: int | None
     ) -> tuple[list[str], Sequence[Sequence[Any]]]:
-        """読み取り専用接続で実行し、(列名, 行のタプル) を返す。"""
-        with self.db.readonly() as conn:
-            result = conn.execute(text(sql), params)
-            columns = list(result.keys())
-            # 実行はゲートの外、行の取り出しはゲートの中で 1000 行ずつ(GIL コンボイ対策)。
-            rows = fetch_all(result, self.db)
+        """読み取り専用接続で実行し、(列名, 行のタプル) を返す。
+
+        ``head`` があれば、先頭からその行数だけを読む。
+        """
+        connected = False
+        try:
+            with self.db.readonly() as conn:
+                connected = True
+                result = conn.execute(text(sql))
+                columns = list(result.keys())
+                # 実行はゲートの外、行の取り出しはゲートの中で 1000 行ずつ(GIL コンボイ対策)。
+                if head is None:
+                    rows = fetch_all(result, self.db)
+                else:
+                    with fetch_gate(self.db):
+                        rows = result.fetchmany(head)
+                    result.close()
+        except SQLAlchemyError as exc:
+            # 例外だけでは見分けられない: 行を取り出す途中の SQL の誤り(2 行目の JSON が
+            # 壊れているなど)も、接続の失敗と同じ形の例外になる。
+            if connected and db_errors.classify(exc) != db_errors.BUSY:
+                raise
+            raise DatabaseUnavailableError(
+                "データベースに接続できないか、ロックの待ち時間が切れました"
+            ) from exc
         return columns, rows
 
     def _compute_snapshot(
-        self, view_name: str, vdef: ViewDef, limit: int | None, offset: int
+        self,
+        view_name: str,
+        vdef: ViewDef,
+        limit: int | None,
+        offset: int,
+        head: int | None,
     ) -> ViewSnapshot:
         """クエリを実行してスナップショットを作る。キャッシュの計算関数。"""
         seq = next(_snapshot_seq)  # データを読む前に採番する(読んだ時点の順序)
         eff_limit, eff_offset = self._bounds(vdef.max_rows, limit, offset)
         sql = vdef.query
-        params: dict[str, Any] = {}
         if eff_limit is not None:
-            # 任意クエリを副問い合わせで包んで行数を絞る(#17)。
-            sql = f"SELECT * FROM ({vdef.query}) AS _sub LIMIT :_limit OFFSET :_offset"
-            params = {"_limit": eff_limit, "_offset": eff_offset}
+            # 任意クエリを副問い合わせで包んで行数を絞る(#17)。数はパラメータにしない
+            # (pg8000 は、パラメータがあると、SQL の中の余りの演算子 % を受け付けない)。
+            sql = f"{subquery(sql)} LIMIT {eff_limit} OFFSET {eff_offset}"
 
         try:
-            columns, raw = self._fetch(sql, params)
+            columns, raw = self._fetch(sql, head)
         except SQLAlchemyError as exc:
             raise QueryExecutionError(
                 f"ビュー '{view_name}' のクエリ実行に失敗しました"
             ) from exc
+        if limit is None:
+            self._failing.discard((view_name, head))
         rows: list[dict[str, Any]] = [dict(zip(columns, r)) for r in raw]
         if limit is None and vdef.max_rows is None and len(rows) > LARGE_VIEW_ROWS:
             self._warn_large(view_name, len(rows))
@@ -233,6 +287,18 @@ class ViewService:
             "cell_styles": cell_styles,
         }
         return ViewSnapshot(payload, seq=seq)
+
+    def log_failure(
+        self, view_name: str, exc: QueryExecutionError, *, head: int | None = None
+    ) -> None:
+        """失敗をログに残す。同じビューの失敗は、直るまで 1 回だけ。
+
+        画面は数秒ごとに取得し直すので、毎回残すとログがあふれる。``head`` は
+        :meth:`get_snapshot` に渡したもの(先頭だけなら取れることもあるので、分けて数える)。
+        """
+        if (view_name, head) not in self._failing:
+            self._failing.add((view_name, head))
+            logger.error("%s: %s", exc.code, exc.message, exc_info=exc)
 
     def _warn_large(self, view_name: str, count: int) -> None:
         with self._warn_lock:
@@ -256,37 +322,84 @@ class ViewService:
         limit: int | None = None,
         offset: int = 0,
         *,
+        head: int | None = None,
         wait: bool = True,
     ) -> ViewSnapshot:
         """ビューのスナップショット(共有オブジェクト。変更しないこと)を返す。
 
+        ``head`` を渡すと、全体を返すときと同じ SQL を実行し、先頭の ``head`` 行だけを読む
+        (``limit`` は SQL を包むので、書き方によっては失敗したり、列名が変わったりする)。
         ``wait=False`` なら、ほかの呼び出しが同じビューを計算中のとき、待たずに
         :class:`~monitor_app.services.view_cache.ComputationPending` を送出する。
         """
+        key, compute, options = self._plan(view_name, limit, offset, head)
+        return self.cache.get_or_compute(key, compute, wait=wait, **options)
+
+    def get_snapshots(
+        self, heads: Mapping[str, int | None], seconds: float
+    ) -> dict[str, ViewSnapshot | QueryExecutionError]:
+        """ビューを順に読み、スナップショットか、読めなかった理由を返す。
+
+        ``heads`` は、ビュー名と、:meth:`get_snapshot` に渡す ``head``。定義に無い名前は
+        無視する。SQL のいつまでも終わらないビューがあっても、残りを返す: 少し待って終わら
+        なければ、残したまま次を読み、最後に、始めから ``seconds`` 秒までは待つ。前回も
+        読めなかったビューは、最後には待たない。
+        """
+        deadline = time.monotonic() + seconds
+        flights: dict[str, Flight] = {}
+        patience = PATIENCE
+        for name, head in heads.items():
+            try:
+                key, compute, options = self._plan(name, None, 0, head)
+            except ViewNotFoundError:
+                continue
+            flight = flights[name] = self.cache.begin(key, compute, **options)
+            failing = (name, head) in self._failing
+            if not flight.done.wait(IMPATIENCE if failing else patience):
+                patience = IMPATIENCE
+            elif isinstance(flight.error, DatabaseUnavailableError):
+                flight.outcome()  # 残りのビューも同じだけ待って失敗するので、ここで送出する
+
+        results: dict[str, ViewSnapshot | QueryExecutionError] = {}
+        for name, flight in flights.items():
+            # ここまでの間に前の実行が終わって読めていれば、待つ(遅いだけのビューが元に戻る)
+            failing = (name, heads[name]) in self._failing
+            left = 0 if failing else max(deadline - time.monotonic(), 0)
+            try:
+                if not flight.done.wait(left):
+                    raise no_answer(name, seconds)
+                results[name] = flight.outcome()
+            except DatabaseUnavailableError:
+                raise
+            except QueryExecutionError as exc:
+                self.log_failure(name, exc, head=heads[name])
+                results[name] = exc
+        return results
+
+    def _plan(
+        self, view_name: str, limit: int | None, offset: int, head: int | None
+    ) -> tuple[Hashable, Callable[[], ViewSnapshot], dict[str, Any]]:
+        """共有キャッシュに渡すもの(キー、計算、そのほかの引数)。"""
         # 定義は 1 回だけ読む(画面で設定を変えて差し替えても、計算中の定義は変わらない)
         vdef = self.config.views.get(view_name)
         if vdef is None:
             raise ViewNotFoundError(f"ビュー '{view_name}' は定義されていません")
         if limit is None:
             offset = 0  # limit が無ければ offset は使わない(同じキャッシュを共有する)
-        if self.cache is None:
-            return self._compute_snapshot(view_name, vdef, limit, offset)
-        cacheable = None
+
+        def compute() -> ViewSnapshot:
+            return self._compute_snapshot(view_name, vdef, limit, offset, head)
+
+        def turn() -> AbstractContextManager[None]:
+            return self.db.running.turn(vdef.query, f"ビュー '{view_name}'")
+
+        options = {"time_relative": is_time_relative(vdef.query), "turn": turn}
         max_bytes = getattr(self.cache, "max_bytes", None)
         if limit is not None and max_bytes is not None:
             page_limit = max_bytes // PAGE_SHARE
-
-            def cacheable(snap: ViewSnapshot) -> bool:
-                # 大きなページは保存しない(計算中に相乗りした呼び出しには渡す)。
-                return snap.nbytes <= page_limit
-
-        return self.cache.get_or_compute(
-            (view_name, limit, offset),
-            lambda: self._compute_snapshot(view_name, vdef, limit, offset),
-            time_relative=is_time_relative(vdef.query),
-            cacheable=cacheable,
-            **({} if wait else {"wait": False}),
-        )
+            # 大きなページは保存しない(計算中に相乗りした呼び出しには渡す)。
+            options["cacheable"] = lambda snap: snap.nbytes <= page_limit
+        return (view_name, limit, offset, head, vdef.query), compute, options
 
     def get_view(
         self, view_name: str, limit: int | None = None, offset: int = 0

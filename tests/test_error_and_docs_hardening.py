@@ -127,7 +127,8 @@ def test_docs_need_login_when_reads_are_protected():
     ) as client:
         for path in ("/docs", "/redoc"):
             res = client.get(path)
-            assert res.status_code == 303 and res.headers["location"] == "/login"
+            login = (res.status_code, res.headers["location"])
+            assert login == (303, f"/login?next={path}")
         assert client.get("/openapi.json").status_code == 401
         headers = {"X-API-Key": KEY}
         assert client.get("/openapi.json", headers=headers).status_code == 200

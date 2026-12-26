@@ -2,7 +2,7 @@
 
 index ページの新ダッシュボード構成を検証する。
 - dashboard-config JSON に chart 付きビューだけが入っている
-- #status-bar と #dashboard-grid が存在する
+- 見出し・アラート・数字のカード・グラフ・そのほかの画面・データ入力の順に並ぶ
 - chart なしビューが list_views セクションにリンクとして出る(title 表示)
 - ビュー 0 件 config でも 200 で空状態文言が出る
 - /static/js/dashboard.js と /static/css/dashboard.css が 200
@@ -11,11 +11,20 @@ index ページの新ダッシュボード構成を検証する。
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 from fastapi.testclient import TestClient
 
-from monitor_app import MonitorConfig, TableDef, ViewDef
+from monitor_app import (
+    AlertRule,
+    DashboardCard,
+    FormDef,
+    KpiCard,
+    MonitorConfig,
+    TableDef,
+    ViewDef,
+)
 from monitor_app.main import create_app
 from monitor_app.settings.declarative import ChartDef
 from monitor_app.settings.runtime import AppSettings
@@ -29,14 +38,16 @@ def chart_def() -> ChartDef:
 
 @pytest.fixture
 def config_with_chart(chart_def) -> MonitorConfig:
-    """chart 付きビューと chart なしビューを両方持つ config。"""
+    """chart 付きビュー・chart なしビュー・KPI・入力フォームを持つ config。"""
     return MonitorConfig(
         tables={
             "orders": TableDef(
                 columns=["id", "amount"],
                 primary_key="id",
+                form=FormDef(),
             ),
         },
+        kpis={"count": KpiCard(title="注文", query="SELECT COUNT(*) FROM orders")},
         views={
             "chart_view": ViewDef(
                 query="SELECT id, amount FROM orders",
@@ -82,8 +93,6 @@ def test_dashboard_config_contains_chart_views_only(client_with_chart):
 
     # JSON を抽出して検証
     # <script id="dashboard-config" type="application/json">…</script>
-    import re
-
     m = re.search(
         r'<script[^>]*id="dashboard-config"[^>]*>(.*?)</script>',
         res.text,
@@ -97,16 +106,73 @@ def test_dashboard_config_contains_chart_views_only(client_with_chart):
     assert "plain_view" not in view_names, "chart なしビューが含まれている"
 
 
-def test_dashboard_has_status_bar_and_grid(client_with_chart):
-    """#status-bar と #dashboard-grid が HTML に存在する。"""
-    res = client_with_chart.get("/")
-    assert res.status_code == 200
-    assert 'id="status-bar"' in res.text
-    assert 'id="dashboard-grid"' in res.text
+def test_dashboard_sections_are_in_reading_order(client_with_chart):
+    main = client_with_chart.get("/").text.split("<main")[1]
+    order = [
+        "<h1>ダッシュボード</h1>",
+        'id="status-bar"',
+        'id="alert-banner"',
+        'id="kpi-grid"',
+        'id="dashboard-grid"',
+        "<h2>そのほかの画面</h2>",
+        "<h2>データ入力</h2>",
+    ]
+    assert sorted(order, key=main.index) == order
+
+
+def test_dashboard_links_to_the_wall_display_without_a_kiosk_setting(
+    config_with_chart, client_with_chart
+):
+    """/kiosk は設定が無くても開けるので、リンクもいつも出す。"""
+    assert config_with_chart.kiosk is None
+    main = client_with_chart.get("/").text.split("<main")[1]
+    link = re.search(r'<a[^>]*href="/kiosk">(.*?)</a>', main, re.S)
+    assert link and link[1].endswith("大型表示")
+
+
+@pytest.mark.parametrize(
+    ("cards", "loaded"),
+    [
+        pytest.param([], ["chart.umd.min.js", "chart-view.js"], id="グラフだけ"),
+        pytest.param(
+            [DashboardCard(view="plain_view")],
+            ["chart.umd.min.js", "chart-view.js", "table-render.js"],
+            id="グラフと表",
+        ),
+        pytest.param(
+            [DashboardCard(view="chart_view", as_table=True)],
+            ["table-render.js"],
+            id="グラフも表で出す",
+        ),
+        pytest.param([DashboardCard(view="chart_view", hidden=True)], [], id="無し"),
+    ],
+)
+def test_page_loads_only_the_scripts_its_cards_need(config_with_chart, cards, loaded):
+    config_with_chart.dashboard.cards = cards
+    settings = AppSettings(database_url="sqlite:///:memory:")
+    html = TestClient(create_app(config_with_chart, settings)).get("/").text
+    scripts = re.findall(r'<script src="/static/js/([\w.-]+)', html)
+    optional = ("chart.umd.min.js", "chart-view.js", "table-render.js")
+    assert [name for name in scripts if name in optional] == loaded
+    assert scripts[-1] == "dashboard.js"  # 使う部品がそろってから動く
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_no_alerts_line_needs_a_working_alert_rule(
+    config_with_chart, client_with_chart, enabled
+):
+    """何も監視していないのに「アラートはありません」と言わない。"""
+    assert "アラートはありません" not in client_with_chart.get("/").text
+    config_with_chart.alerts = [
+        AlertRule(view="chart_view", column="amount", op=">", value=1, enabled=enabled)
+    ]
+    settings = AppSettings(database_url="sqlite:///:memory:")
+    page = TestClient(create_app(config_with_chart, settings)).get("/").text
+    assert ("アラートはありません" in page) is enabled
 
 
 def test_chart_less_views_appear_in_list(client_with_chart):
-    """chart なしビューがビュー一覧セクションにタイトル付きリンクとして出る。"""
+    """chart なしビューが「そのほかの画面」にタイトル付きリンクとして出る。"""
     res = client_with_chart.get("/")
     assert res.status_code == 200
     # plain_view の title「注文一覧」がリンクテキストとして存在する
@@ -121,7 +187,7 @@ def test_empty_views_returns_200_with_guidance(client_no_views):
     """ビュー 0 件 config でも 200 で空状態の config 誘導文言が出る。"""
     res = client_no_views.get("/")
     assert res.status_code == 200
-    assert "config.py" in res.text or "ビューがありません" in res.text
+    assert "config.py" in res.text
 
 
 def test_dashboard_js_accessible(client_with_chart):

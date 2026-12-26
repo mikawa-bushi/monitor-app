@@ -67,8 +67,8 @@ def test_kiosk_loads_chart_js_only_when_needed():
 def test_kiosk_kpi_strip_only_when_kpis_defined():
     with_kpis = _client(_config(with_chart=False, with_kpis=True)).get("/kiosk").text
     without = _client(_config(with_chart=False, with_kpis=False)).get("/kiosk").text
-    assert 'id="kiosk-kpis"' in with_kpis
-    assert 'id="kiosk-kpis"' not in without
+    assert 'id="kpi-grid"' in with_kpis
+    assert 'id="kpi-grid"' not in without
 
 
 def test_kiosk_progress_and_areas_present():

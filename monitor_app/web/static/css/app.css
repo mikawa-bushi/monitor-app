@@ -17,11 +17,11 @@
      5. ページレイアウト(page, page-head, section-head, 控えめなボタン)
      6. カード
      7. テーブル
-     8. ビュー一覧
+     8. ほかの画面へのリンク
      9. 状態インジケータ
-    10. 知らせの枠(アラートバナー・設定ページの知らせ・点検と取り込みの結果)
+    10. アラートの行・知らせの枠(設定ページの知らせ・点検と取り込みの結果)
     11. グラフ
-    12. KPIカード
+    12. 数字のカード(KPI)
     13. 入力フォーム
     14. table-collapse
     15. 補助クラス
@@ -64,6 +64,12 @@
   /* グラフ用変数(U00 §3 契約) */
   --chart-grid: rgb(113 113 122 / 0.16);
   --chart-tick: #63636b;
+  /* 線・棒の色。緑は「良い」、赤は上限・下限と「重大」だけに使うので、入れない */
+  --series-1: #2563eb;
+  --series-2: #ea580c;
+  --series-3: #0d9488;
+  --series-4: #7c3aed;
+  --series-5: #db2777;
   --sidebar-width: 232px;
   --header-height: 56px;
   --page-gutter: 32px;
@@ -92,6 +98,11 @@
   --shadow: 0 0 0 1px rgb(255 255 255 / 0.06);
   --chart-grid: rgb(161 161 170 / 0.14);
   --chart-tick: #a1a1aa;
+  --series-1: #3b82f6;
+  --series-2: #ea580c;
+  --series-3: #0d9488;
+  --series-4: #8b5cf6;
+  --series-5: #db2777;
 }
 
 @media (max-width: 599px) {
@@ -207,6 +218,7 @@ textarea:focus {
 }
 
 .sidebar-brand a {
+  padding: 8px 0;
   font-weight: 650;
   font-size: 15px;
   color: var(--text);
@@ -229,9 +241,11 @@ textarea:focus {
 }
 
 .side-link {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 9px;
   margin: 1px 0;
-  padding: 7px 10px;
+  padding: 8px 10px;
   border-radius: var(--radius);
   color: var(--text);
   text-decoration: none;
@@ -248,14 +262,12 @@ textarea:focus {
   box-shadow: var(--shadow);
 }
 
+.side-link .icon { color: var(--muted); }
+.side-link.active .icon { color: var(--accent); }
+
 .nav-section-divider {
   margin: 12px 0;
   border-top: 1px solid var(--border);
-}
-
-.side-link--kiosk,
-.side-link--admin {
-  color: var(--muted);
 }
 
 .sidebar-overlay {
@@ -273,11 +285,16 @@ textarea:focus {
 .hamburger-btn {
   display: none;
   flex-direction: column;
+  align-items: center;
+  justify-content: center;
   gap: 4px;
+  width: 40px;
+  height: 40px;
+  margin-left: -9px; /* 線の左端を、下の中身とそろえる */
+  padding: 0;
   background: none;
   border: none;
   cursor: pointer;
-  padding: 4px;
 }
 
 .hamburger-btn span {
@@ -362,8 +379,8 @@ textarea:focus {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 34px;
-  height: 34px;
+  width: 40px;
+  height: 40px;
   padding: 0;
   background: none;
   border: none;
@@ -391,6 +408,8 @@ textarea:focus {
 }
 
 .page-narrow { max-width: calc(960px + 2 * var(--page-gutter)); }
+.page-narrow,
+.page-head { word-break: auto-phrase; } /* 日本語の文を、言葉の途中で折り返さない(対応するブラウザで) */
 
 .page-head {
   display: flex;
@@ -402,7 +421,7 @@ textarea:focus {
 }
 
 .page-head__main { flex: 1 1 20rem; min-width: 0; }  /* タイトルと補足をまとめる左側ブロック */
-.page-head__actions { display: flex; align-items: center; gap: 8px; }
+.page-head__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 
 .page-head h1 {
   margin: 0;
@@ -436,6 +455,7 @@ textarea:focus {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-height: 36px;
   padding: 6px 12px;
   font-size: 13px;
   font-weight: 500;
@@ -448,25 +468,39 @@ textarea:focus {
   box-shadow: var(--shadow);
   cursor: pointer;
 }
+.back-link .icon { color: var(--muted); }
 .back-link:hover,
 .notify-enable-btn:hover,
 .settings-btn:hover:not(:disabled) { background-image: var(--hover-layer); }
 
+/* 文字だけのリンクは低いので、文字の外側 8px まで押せるようにする */
+a.alert-source,
+.dash-card-title a,
+.dash-card-all { position: relative; }
+a.alert-source::before,
+.dash-card-title a::before,
+.dash-card-all::before {
+  content: "";
+  position: absolute;
+  inset: -8px;
+}
+
 /* --- 6. カード ----------------------------------------------------------- */
 .card,
+.alert-banner,
 .kpi-card,
 .view-list a,
 .settings-bar {
   background: var(--surface);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow);
+  overflow-wrap: anywhere; /* 空白の無い長い名前も、カードの幅で折り返す */
 }
 
-/* 縦の flex にするのは、中の要素の上下の余白を重ねずに足すため。長い語はカードの幅で折り返す */
+/* 縦の flex にするのは、中の要素の上下の余白を重ねずに足すため */
 .card {
   display: flex;
   flex-direction: column;
-  overflow-wrap: break-word;
   overflow: hidden;
 }
 
@@ -505,7 +539,7 @@ table.data tbody td {
 table.data tbody tr:last-child td { border-bottom: none; }
 table.data tbody tr:hover { background: var(--hover); }
 
-/* --- 8. ビュー一覧 ------------------------------------------------------- */
+/* --- 8. ほかの画面へのリンク --------------------------------------------- */
 .view-list {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
@@ -551,8 +585,90 @@ table.data tbody tr:hover { background: var(--hover); }
 .status.live .dot { background: var(--ok); }        /* 取得成功 */
 .status.error .dot { background: var(--critical); } /* 取得失敗 */
 
-/* --- 10. 知らせの枠 ------------------------------------------------------ */
-.alert-banner,
+/* --- 10. アラートの行・知らせの枠 ---------------------------------------- */
+/* アラート(alerts-ui.js が描く)。1 件 1 行。重大さは、色のほかに形の違う絵と言葉でも示す。 */
+.alert-banner {
+  margin-bottom: 16px;
+  overflow: hidden;
+}
+.alert-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.alert-item {
+  display: grid;
+  grid-template-columns: 6.6em minmax(0, 1fr) fit-content(40%);
+  align-items: center;
+  gap: 4px 12px;
+  padding: 9px 16px;
+}
+.alert-rows > * + *,
+.alert-group > .alert-rows,
+.alert-more { border-top: 1px solid var(--border); }
+.alert-item.level-critical { background: var(--critical-bg); }
+
+.alert-level {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 5px;
+  padding: 2px 9px 2px 6px;
+  font-size: 12.5px;
+  font-weight: 650;
+  white-space: nowrap;
+  border-radius: 999px;
+}
+.level-critical .alert-level { color: var(--on-andon-critical); background: var(--andon-critical); }
+.level-warning .alert-level { color: var(--warning-text); background: var(--warning-bg); }
+.level-info .alert-level { color: var(--accent); background: var(--info-bg); }
+
+.alert-text { font-weight: 600; word-break: auto-phrase; } /* 日本語を、言葉の途中で折り返さない */
+.alert-count {
+  font-weight: 400;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.alert-source { text-align: right; font-size: 13px; }
+a.alert-source { text-decoration: none; }
+a.alert-source:hover { text-decoration: underline; }
+a.alert-source::after { content: " →"; }
+
+/* 1 行にまとめた重大さ。押すと、下に 1 件ずつの行が開く */
+.alert-group > summary { cursor: pointer; }
+.alert-group > summary:focus-visible { outline-offset: -2px; }
+.alert-group > summary > .icon { justify-self: end; color: var(--muted); }
+.alert-group[open] > summary > .icon { transform: rotate(180deg); }
+.alert-group > .alert-rows > .alert-item { padding-left: 36px; }
+
+.alert-more > summary {
+  padding: 9px 16px;
+  font-size: 13px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.alert-more > summary:focus-visible { outline-offset: -2px; }
+.alert-more[open] > summary { border-bottom: 1px solid var(--border); }
+
+/* スマホの幅では 2 行にする: 1 行目に重大さとリンク、2 行目に文と件数 */
+@media (max-width: 599px) {
+  .alert-item { grid-template-columns: auto minmax(0, 1fr); padding: 10px 14px; }
+  .alert-text { grid-row: 2; grid-column: 1 / -1; }
+}
+
+/* アラートが無い間のバナー(alerts-ui.js が付け外しする)。ライブリージョンとして
+   アクセシビリティツリーに残したまま(最初のアラートも読み上げられるように)、
+   見えなくし、場所も取らない。 */
+.alert-banner.is-empty {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .settings-notice,
 .settings-issues,
 .upload-result {
@@ -562,16 +678,10 @@ table.data tbody tr:hover { background: var(--hover); }
   border: 1px solid var(--border);
   border-radius: 12px;
 }
-.alert-banner.level-info,
 .settings-notice {
   background: var(--info-bg);
   border-color: color-mix(in srgb, var(--accent) 35%, transparent);
 }
-.alert-banner.level-warning {
-  background: var(--warning-bg);
-  border-color: color-mix(in srgb, var(--warning) 45%, transparent);
-}
-.alert-banner.level-critical,
 .settings-notice--error,
 .upload-result.error {
   background: var(--critical-bg);
@@ -579,79 +689,121 @@ table.data tbody tr:hover { background: var(--hover); }
 }
 .upload-result.ok { border-color: color-mix(in srgb, var(--ok) 45%, transparent); }
 
-.alert-banner {
-  margin-bottom: 16px;
-  font-weight: 600;
-}
-.alert-banner .alert-item + .alert-item { margin-top: 2px; }
-/* アラートが無い間のバナー(alerts-ui.js が付け外しする)。ライブリージョンとして
-   アクセシビリティツリーに残したまま(最初のアラートも読み上げられるように)、
-   見えなくし、場所も取らない。 */
-.alert-banner.is-empty {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  padding: 0;
-  border: 0;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-.alert-banner.level-critical { animation: alert-pulse 1.2s ease-in-out infinite; }
-@keyframes alert-pulse {
-  50% { border-color: var(--critical); }
-}
-
 /* --- 11. グラフ(フェーズ2・D)------------------------------------------ */
 .chart-card { padding: 20px; height: 420px; margin-bottom: 16px; }
-.chart-card canvas { width: 100% !important; height: 100% !important; }
 
-/* --- 12. KPIカード(フェーズ2・E)-------------------------------------- */
+/* chart-view.js が作る。font-size は、軸の文字と線の太さにも使う */
+.chart {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  min-height: 240px;
+  font-size: 12px;
+}
+.chart-plot { position: relative; flex: 1; min-height: 140px; }
+.chart-plot canvas { position: absolute; top: 0; left: 0; } /* 枠を押し広げず、枠と一緒に縮む */
+.chart-message { margin: auto; font-size: 1.2em; color: var(--muted); }
+.chart-message.failed,
+.empty.failed { font-weight: 600; color: var(--warning-text); }
+
+/* 凡例。ボタンの余白を、まわりのすき間に重ねる。左は、見本がグラフの左端にそろう */
+.chart-legend { display: flex; flex-wrap: wrap; margin: -4px 0 -4px -0.5em; }
+.chart-legend:empty { display: none; }
+.chart-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5em;
+  min-height: 24px;
+  padding: 0.1em 0.5em;
+  color: var(--text);
+  background: none;
+  border: none;
+  border-radius: 6px;
+}
+button.chart-key { min-height: 36px; cursor: pointer; }
+button.chart-key:hover { background: var(--hover); }
+.chart-key[aria-pressed="false"] { color: var(--muted); text-decoration: line-through; }
+.chart-key[aria-pressed="false"] .chart-mark { opacity: 0.35; }
+
+/* 線の見本(色は chart-view.js が付ける): 棒は四角、折れ線は線、上限・下限・目標は点線 */
+.chart-mark { width: 1em; height: 1em; background: currentColor; border-radius: 0.25em; }
+.chart-mark.line { width: 1.5em; height: 0.25em; }
+.chart-mark.limit {
+  width: 1.8em;
+  height: 0;
+  background: none;
+  border-top: 0.17em dashed;
+  border-radius: 0;
+}
+
+/* --- 12. 数字のカード(KPI。kpis.js が描く)------------------------------ */
 .kpi-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
   gap: 12px;
-  margin-bottom: 8px;
+  margin-bottom: 12px;
 }
 .kpi-card {
-  position: relative;
+  --unit-size: 13px;
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
   padding: 16px 18px;
+  color: inherit;
+  text-decoration: none;
 }
-.kpi-card .kpi-title { color: var(--muted); font-size: 13px; }
-.kpi-card .kpi-value {
+a.kpi-card:hover { background-image: var(--hover-layer); }
+.kpi-title {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.kpi-value {
   margin-top: 6px;
   font-size: 30px;
   font-weight: 650;
   font-variant-numeric: tabular-nums;
   line-height: 1.15;
 }
-.kpi-card .kpi-unit { font-size: 13px; font-weight: 400; color: var(--muted); margin-left: 4px; }
-.kpi-card .kpi-target-row { margin-top: 6px; }
-
-/* kpis.js が付与する status クラス(API は good / bad / neutral を返す)*/
-.kpi-card.good::after,
-.kpi-card.ok::after,
-.kpi-card.bad::after {
-  content: "";
-  position: absolute;
-  top: 22px;
-  right: 18px;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--ok);
+/* 桁の多い数字は、途中で折り返すと小さい数に見える。1 行に収まるまで字を小さくする。--width と
+   --unit-width は、数字と単位のおおよその幅(em。kpis.js)。長すぎる単位は、数字の下に回す */
+.kpi-number {
+  font-size: min(1em, calc((100cqi - min(40cqi, var(--unit-width) * var(--unit-size) + 4px)) / var(--width)));
+  margin-right: 4px;
+  white-space: nowrap;
 }
-.kpi-card.bad::after { background: var(--critical); }
+.kpi-unit {
+  display: inline-block;
+  font-size: var(--unit-size);
+  font-weight: 400;
+  color: var(--muted);
+}
+/* 達成・未達と目標。カードの下端にそろえる */
+.kpi-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-top: auto;
+  padding-top: 8px;
+  color: var(--muted);
+  font-size: 12.5px;
+  word-break: keep-all;    /* 「120,000,000 円以上」は、空白のところで折り返す */
+  word-break: auto-phrase; /* 対応するブラウザでは、「データを取得できません」も言葉の間で */
+}
+.kpi-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 650;
+}
+.kpi-card.good .kpi-state { color: var(--ok-text); }
+.kpi-card.bad .kpi-state,
 .kpi-card.bad .kpi-value { color: var(--error-text); }
-
-/* link_view 付き KPI(<a> として描画される)。クリックで関連ビューへ */
-a.kpi-card {
-  color: inherit;
-  text-decoration: none;
-}
-a.kpi-card:hover { background-image: var(--hover-layer); }
 
 /* --- 13. 入力フォーム(フェーズ3・F)----------------------------------- */
 /* タッチ操作向けに入力欄・ボタンを大きめにする。 */
@@ -666,6 +818,7 @@ a.kpi-card:hover { background-image: var(--hover-layer); }
 .form-row { display: flex; flex-direction: column; gap: 6px; margin-bottom: 16px; }
 .form-grid .form-row { margin-bottom: 0; }
 .form-row label { font-weight: 500; font-size: 13.5px; }
+.required { margin-left: 4px; color: var(--error-text); font-size: 12px; }
 .form-row input:where(:not([type="checkbox"], [type="radio"])),
 .form-row select,
 .form-row textarea {
@@ -674,7 +827,7 @@ a.kpi-card:hover { background-image: var(--hover-layer); }
   padding: 8px 12px;
   font-size: 15px;
 }
-.form-row input[type="checkbox"] { width: 1.4rem; height: 1.4rem; }
+.form-grid input[type="checkbox"] { width: 36px; height: 36px; }
 .btn-submit {
   width: 100%;
   min-height: 48px;
@@ -705,8 +858,8 @@ details.table-collapse > summary {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 8px;
-  padding: 4px 0;
+  margin-bottom: 4px;
+  padding: 8px 0;
   color: var(--text);
   font-size: 13.5px;
   font-weight: 500;
@@ -733,6 +886,8 @@ details.table-collapse[open] > summary::before {
 }
 
 /* --- 15. 補助クラス ------------------------------------------------------ */
+.icon { flex: none; width: 1.2em; height: 1.2em; }  /* _icons.html の絵。大きさは文字に合わせる */
+
 .muted { color: var(--muted); }
 
 code {
@@ -740,7 +895,8 @@ code {
   font-size: 0.9em;
 }
 
-.empty {
+.empty,
+table.data tbody td.empty {
   padding: 24px 16px;
   text-align: center;
   color: var(--muted);

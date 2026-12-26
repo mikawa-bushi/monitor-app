@@ -6,8 +6,9 @@
 
 - ``setup()`` … 開始時に 1 回だけスレッドで実行する(既定は何もしない)。テーブル
   作成や大きな CSV の行数カウントのようなブロッキング処理でイベントループを止めない。
-- ``tick()`` … ``interval`` 秒ごとにスレッドで実行する。例外はログに残してループを
-  継続する(1 回の失敗でタスクを恒久停止させない)。
+- ``tick()`` … ``interval`` 秒ごとにスレッドで実行する(最初の 1 回は、``starts_at_once``
+  なら開始してすぐ)。例外はログに残してループを継続する(1 回の失敗でタスクを恒久停止
+  させない)。
 - ``start()`` / ``stop()`` … どちらも冪等。``stop()`` は停止の指示(``stopping``)を
   出してタスクをキャンセルし、実行中の setup / tick の終了を最大 ``stop_timeout`` 秒
   待つ。実行中の処理は次の SQL で打ち切られ、書きかけのトランザクションは取り消される
@@ -49,6 +50,8 @@ class PeriodicTask:
     name = "periodic task"
     #: tick 失敗時のログに使う処理名("<name> <tick_label> failed; continuing")。
     tick_label = "tick"
+    #: 最初の tick を、``interval`` 秒待たずに始めるか。
+    starts_at_once = False
     #: 開始・停止・失敗を記録するロガー(サブクラスは自分のロガーに差し替える)。
     _log = logging.getLogger("monitor_app.periodic")
     #: 最後に tick が成功して終わった時刻(UTC)。まだ一度も成功していなければ None。
@@ -158,8 +161,9 @@ class PeriodicTask:
                 self._log.exception("%s setup failed; not started", self.name)
                 return
             self._log_started()
-            while True:
+            if not self.starts_at_once:
                 await asyncio.sleep(self.interval)
+            while True:
                 self._noted_error = None
                 try:
                     await self._call(self.tick)
@@ -170,6 +174,7 @@ class PeriodicTask:
                     )
                 else:
                     self.record_result()
+                await asyncio.sleep(self.interval)
         except asyncio.CancelledError:
             self._log.info("%s stopped", self.name)
             raise

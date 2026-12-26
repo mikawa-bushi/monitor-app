@@ -39,7 +39,7 @@
 }
 
 /* --- カード・項目 -------------------------------------------------------- */
-.settings-card { padding: 20px; margin-bottom: 12px; }
+.settings-card { padding: 16px; margin-bottom: 12px; }
 .settings-card h3 { margin: 0 0 12px; font-size: 15px; font-weight: 600; }
 .settings-item { margin-bottom: 8px; }
 .settings-item__summary {
@@ -59,7 +59,7 @@
 .settings-item__summary code { color: var(--muted); }
 .settings-item__body { padding: 0 16px 16px; border-top: 1px solid var(--border); }
 .settings-item__footer { display: flex; justify-content: flex-end; margin-top: 12px; }
-.settings-alert { padding: 12px 16px; margin-bottom: 8px; }
+.settings-item__body > .settings-check { margin-bottom: 0.75rem; }
 .settings-name { margin: 0.75rem 0; color: var(--muted); }
 
 .settings-badge {
@@ -109,6 +109,8 @@
   resize: vertical;
 }
 .form-hint { margin: 0; font-size: 0.8rem; color: var(--muted); }
+.settings-panel > .form-hint,
+.settings-sub > .form-hint { margin-bottom: 8px; }
 
 .settings-inline {
   display: flex;
@@ -129,9 +131,10 @@
 /* 横に並べる行の中では、入力欄を横幅いっぱいに伸ばさない(色の選択と同じ行に置く) */
 .settings-inline > input[type="number"] { width: 9rem; flex: 0 0 9rem; }
 .settings-inline > span.settings-inline__label { min-width: 6rem; align-self: center; }
-.settings-check { display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.9rem; }
-.settings-check input { width: 1.05rem; height: 1.05rem; }
-.settings-channels { display: flex; flex-wrap: wrap; gap: 0.4rem 1.25rem; }
+.settings-check { display: inline-flex; align-items: center; gap: 0.35rem; min-height: 36px; font-size: 0.9rem; }
+.settings .settings-check input,
+.upload-force input { width: 1.05rem; height: 1.05rem; }
+.settings-channels { display: flex; flex-wrap: wrap; gap: 0 1.25rem; }
 .settings-color { display: inline-flex; align-items: center; gap: 0.4rem; }
 .settings-color select { width: auto; }
 .settings-swatch {
@@ -144,10 +147,139 @@
   border-radius: var(--radius);
 }
 
+/* --- アラート(settings-alerts.js)-------------------------------------- */
+.rules-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-bottom: 12px;
+}
+.rules-head .form-hint { flex: 1 1 20rem; }
+
+.rule {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  margin-bottom: 8px;
+  scroll-margin-bottom: 80px; /* いまのデータでの結果が届くと、その分だけ下に伸びる */
+}
+.rule > .switch { margin-left: 16px; }
+.rule__head {
+  display: grid;
+  grid-template-columns: 6.6em minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 12px 16px 12px 12px;
+  color: inherit;
+  text-align: left;
+  background: none;
+  border: none;
+  border-radius: var(--radius-lg);
+  cursor: pointer;
+}
+.rule__head:focus-visible { outline-offset: -2px; }
+.rule__title { display: block; font-weight: 600; }
+.rule__condition { display: block; font-size: 13px; color: var(--muted); }
+.rule__action { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+.rule__head:hover .rule__action { color: var(--text); }
+.rule__head[aria-expanded="true"] .rule__action .icon { transform: rotate(180deg); }
+.rule.is-off .rule__title { color: var(--muted); }
+.rule.is-off > .rule__head .alert-level { color: var(--muted); background: var(--bg); }
+.rule__body { grid-column: 1 / -1; padding: 0 16px 16px; border-top: 1px solid var(--border); }
+.rule__body ::placeholder { color: var(--muted); opacity: 1; }
+
+/* 入力欄を文の中に置く。続く「の」「が」が別の行に離れないように、入力欄と組にする */
+.sentence {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 16px 0;
+  font-size: 15px;
+}
+.sentence > span { display: inline-flex; align-items: center; gap: 8px; max-width: 100%; }
+.settings .sentence input,
+.settings .sentence select {
+  width: auto;
+  min-height: 40px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.settings .sentence input[type="number"] { width: 7em; text-align: right; }
+.settings .sentence select { max-width: 22em; field-sizing: content; } /* 幅は、長い選択肢ではなく選んだものに合わせる */
+
+/* いまのデータでの結果。行は alerts-ui.js が描く、本物と同じもの */
+.rule__preview { margin-top: 16px; padding: 12px 14px; background: var(--bg); border-radius: 12px; }
+.rule__preview[aria-busy] { opacity: 0.6; }
+.rule__range { display: inline-block; } /* 「(残日数は今 1〜12)」を、できるだけ 1 行に置く */
+.rule__preview .alert-rows { margin-top: 8px; overflow: hidden; background: var(--surface); border-radius: var(--radius); }
+.rule__preview .alert-rows:empty { display: none; }
+
+.switch {
+  position: relative;
+  flex: none;
+  width: 40px;
+  height: 24px;
+  margin: 0;
+  appearance: none;
+  background: var(--muted);
+  border-radius: 999px;
+  cursor: pointer;
+}
+.switch::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  background: var(--surface);
+  border-radius: 50%;
+}
+.switch::after { content: ""; position: absolute; inset: -6px 0; } /* 上下 6px まで押せる */
+.switch:checked { background: var(--ok); }
+.switch:checked::before { left: 19px; }
+.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.display-row { display: grid; grid-template-columns: 6.6em minmax(0, 1fr); align-items: center; gap: 6px 12px; margin-top: 12px; }
+.display-row + .settings-channels { margin-top: 16px; }
+.segments {
+  display: flex;
+  flex-wrap: wrap;
+  justify-self: start;
+  padding: 2px;
+  background: var(--bg);
+  border-radius: var(--radius);
+}
+.segments label { position: relative; }
+.segments input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.segments span { display: block; padding: 8.5px 10px; font-size: 13px; color: var(--muted); border-radius: 8px; }
+.segments input:checked + span { color: var(--text); font-weight: 600; background: var(--surface); box-shadow: var(--shadow); }
+.segments input:focus-visible + span { outline: 2px solid var(--accent); }
+
+/* スマホの幅では、重大さと「変える」を 1 行目に、文を 2 行目に置く */
+@media (max-width: 599px) {
+  .rule { align-items: start; }
+  .rule > .switch { margin: 12px 0 0 14px; }
+  .rule__head { grid-template-columns: minmax(0, 1fr) auto; padding-right: 14px; }
+  .rule__text { grid-row: 2; grid-column: 1 / -1; }
+  .rule__body { padding: 0 14px 14px; }
+  .display-row { grid-template-columns: minmax(0, 1fr); }
+}
+
 /* --- 知らせ・点検の結果・保存の帯 --------------------------------------- */
 .settings-notice { margin-bottom: 1rem; font-size: 0.9rem; }
 .settings-notice p { margin: 0; }
 .settings-notice p + p { margin-top: 0.35rem; }
+.settings-notice--changed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
 
 .settings-issues { margin: 1rem 0; }
 .settings-issues h3 { margin: 0 0 0.5rem; font-size: 0.95rem; }
@@ -158,6 +290,9 @@
 .issue--warning strong { color: var(--warning-text); }
 .issue__hint { color: var(--muted); font-size: 0.85rem; }
 
+/* 足したカードやフォーカスした欄へ画面を送るとき、上のヘッダーと下の帯(スマホの幅では 2 行)に
+   隠れないようにする */
+:root { scroll-padding: calc(var(--header-height) + 12px) 0 130px; }
 .settings-bar {
   position: sticky;
   bottom: 0;
@@ -186,16 +321,21 @@
 
 .settings-disabled { padding: 16px 20px; }
 .settings-disabled p { margin: 0; }
+.settings-disabled p + p { margin-top: 0.5rem; }
 
 /* --- CSV の取り込み ------------------------------------------------------ */
 .upload-mode { border: none; padding: 0; margin: 0 0 1.1rem; }
 .upload-mode legend { margin-bottom: 0.4rem; font-weight: 600; font-size: 0.95rem; }
 .upload-mode label,
-.upload-force { display: flex; gap: 0.5rem; align-items: flex-start; margin-bottom: 0.35rem; font-weight: 400; }
-.upload-mode input,
-.upload-force input { margin-top: 0.3rem; }
+.upload-force { display: flex; gap: 0.5rem; padding: 8px 0; font-weight: 400; }
+.upload-mode label { align-items: flex-start; }
+.upload-mode input { flex: none; margin-top: 0.3rem; }
+.upload-mode .form-hint { display: block; }
+.upload-force { align-items: center; }
 .upload-result { margin-top: 1rem; }
 .upload-result__title { margin: 0; font-weight: 600; }
 .upload-result.ok .upload-result__title { color: var(--ok-text); }
 .upload-result.error .upload-result__title { color: var(--error-text); }
 .upload-result__list { margin: 0.5rem 0 0; padding-left: 1.2rem; font-size: 0.9rem; }
+.upload-result__record { margin-top: 0.5rem; font-size: 0.85rem; color: var(--muted); }
+.upload-result__record summary { padding: 8px 0; cursor: pointer; }

@@ -107,10 +107,8 @@ PAGES = [
 
 
 def _urls(html: str) -> list[str]:
-    """HTML 中の href/src/action と、index.html の動的ローダー(s.src = "...")の URL。"""
-    attrs = re.findall(r'(?:href|src|action)="([^"]*)"', html)
-    loader = re.findall(r'\.src = "([^"]*)"', html)
-    return attrs + loader
+    """HTML 中の href/src/action の URL(同じページの中を指す "#..." は除く)。"""
+    return re.findall(r'(?:href|src|action)="(?!#)([^"]*)"', html)
 
 
 # ---------------------------------------------------------------------------
@@ -174,11 +172,12 @@ def test_login_form_posts_through_url_for(client):
 
 def test_csv_export_link_requests_a_bom(client):
     html = client.get("/table/items_view").text
-    assert 'href="/api/views/items_view/export?format=csv&amp;bom=1"' in html
+    link = 'href="/api/views/items_view/export?format=csv&amp;bom=1">CSV をダウンロード'
+    assert link in html
 
 
 def test_alert_banner_is_a_live_region(client):
-    for page in ("/table/items_view", "/kiosk"):
+    for page in ("/", "/table/items_view", "/kiosk"):
         assert re.search(
             r'id="alert-banner"[^>]*aria-live="polite"', client.get(page).text
         )
@@ -235,7 +234,8 @@ def test_root_path_links_point_inside_the_prefix(sub_client):
 def test_root_path_redirects_and_cookie_path(prefix):
     client = TestClient(_app(root_path="/monitor/", api_key="k", protect_reads=True))
     res = client.get(prefix + "/table/items_view", follow_redirects=False)
-    assert (res.status_code, res.headers["location"]) == (303, "/monitor/login")
+    login = "/monitor/login?next=/table/items_view"
+    assert (res.status_code, res.headers["location"]) == (303, login)
     res = client.post(prefix + "/api/login", data={"key": "x"}, follow_redirects=False)
     assert res.headers["location"] == "/monitor/login?error=1"
     res = client.post(prefix + "/api/login", data={"key": "k"}, follow_redirects=False)
@@ -290,7 +290,8 @@ def test_non_ascii_root_path_login_sets_an_encoded_cookie_path():
         raise_server_exceptions=False,
     )
     res = client.get("/table/items_view", follow_redirects=False)
-    assert (res.status_code, res.headers["location"]) == (303, encoded + "/login")
+    login = encoded + "/login?next=/table/items_view"
+    assert (res.status_code, res.headers["location"]) == (303, login)
     res = client.post("/api/login", data={"key": "k"}, follow_redirects=False)
     assert (res.status_code, res.headers["location"]) == (303, encoded + "/")
     assert f"path={encoded.lower()};" in res.headers["set-cookie"].lower()

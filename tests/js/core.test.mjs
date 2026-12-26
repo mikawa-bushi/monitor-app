@@ -2,56 +2,10 @@
 // ブラウザの代わりに最小限の window/document/fetch/タイマーを用意して読み込む。
 // 実行: node --test tests/js/*.test.mjs   (pytest からは tests/test_frontend_js.py が呼ぶ)
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const source = fs.readFileSync(
-  path.join(here, "..", "..", "monitor_app", "web", "static", "js", "core.js"),
-  "utf8"
-);
-
-// 手動で進める仮想タイマー
-function fakeClock() {
-  let now = 0;
-  let seq = 0;
-  const timers = new Map();
-  return {
-    setTimeout(fn, ms) {
-      const id = ++seq;
-      timers.set(id, { at: now + (ms || 0), fn });
-      return id;
-    },
-    clearTimeout(id) {
-      timers.delete(id);
-    },
-    pending() {
-      return [...timers.values()].map((t) => t.at - now).sort((a, b) => a - b);
-    },
-    async advance(ms) {
-      const end = now + ms;
-      for (;;) {
-        const due = [...timers.entries()]
-          .filter(([, t]) => t.at <= end)
-          .sort((a, b) => a[1].at - b[1].at)[0];
-        if (!due) break;
-        timers.delete(due[0]);
-        now = due[1].at;
-        due[1].fn();
-        await flush();
-      }
-      now = end;
-      await flush();
-    },
-  };
-}
-
-async function flush() {
-  for (let i = 0; i < 10; i++) await Promise.resolve();
-}
+import { FakeElement, fakeClock, flush, run } from "./fakes.mjs";
 
 function load({ root = "/monitor", revision = null, fetchImpl, abort = false } = {}) {
   const clock = fakeClock();
@@ -71,6 +25,8 @@ function load({ root = "/monitor", revision = null, fetchImpl, abort = false } =
     fetch: fetchImpl || (() => Promise.reject(new Error("no fetch"))),
     setTimeout: clock.setTimeout,
     clearTimeout: clock.clearTimeout,
+    Date: { now: clock.now },
+    performance: { now: clock.now },
     Promise,
     Error,
     Object,
@@ -78,7 +34,7 @@ function load({ root = "/monitor", revision = null, fetchImpl, abort = false } =
     Math,
   };
   if (abort) context.AbortController = AbortController; // 無い古いブラウザも再現できるように
-  vm.runInNewContext(source, context);
+  run("core.js", vm.createContext(context));
   return { core: window.MonitorCore, clock, reloads };
 }
 
@@ -136,19 +92,6 @@ test("url() prefixes the root path from the meta tag", () => {
   assert.equal(load({ root: null }).core.url("/kiosk"), "/kiosk");
 });
 
-test("worstLevel() orders critical > warning > info", () => {
-  const { core } = load();
-  assert.equal(core.worstLevel([]), null);
-  assert.equal(core.worstLevel(null), null);
-  assert.equal(core.worstLevel([{ level: "info" }]), "info");
-  assert.equal(core.worstLevel([{ level: "info" }, { level: "warning" }]), "warning");
-  assert.equal(
-    core.worstLevel([{ level: "warning" }, { level: "critical" }, { level: "info" }]),
-    "critical"
-  );
-  assert.equal(core.worstLevel([{ level: "strange" }]), "info");
-});
-
 test("getJson() skips unchanged responses by ETag, else by body", async () => {
   const replies = [];
   const { core } = load({ fetchImpl: async (url) => replies.shift()(url) });
@@ -171,6 +114,23 @@ test("getJson() skips unchanged responses by ETag, else by body", async () => {
   replies.push(() => response('{"b":1}'));
   assert.deepEqual(await core.getJson("/x", noEtag), { b: 1 });
   assert.equal(await core.getJson("/x", noEtag), core.UNCHANGED);
+});
+
+test("holdReload() reports each change of the settings instead of reloading", async () => {
+  const configs = ["v1", "v2", "v2", "v3"];
+  const { core, reloads } = load({
+    revision: "v1",
+    fetchImpl: async () => response('{"a":1}', { config: configs.shift() }),
+  });
+  let changes = 0;
+  core.holdReload(() => (changes += 1));
+  const seen = [];
+  while (configs.length) {
+    assert.deepEqual(await core.getJson("/x"), { a: 1 }); // データはそのまま使える
+    seen.push(changes);
+  }
+  assert.deepEqual(seen, [0, 1, 1, 2]);
+  assert.deepEqual(reloads, []);
 });
 
 test("getJson() rejects HTTP errors and forces the next render", async () => {
@@ -230,6 +190,19 @@ test("poll() backs off on failures and recovers on success", async () => {
   // 2 倍ずつ伸ばし、上限 30 秒。成功すると元の間隔に戻る
   assert.deepEqual(delays, [4000, 8000, 16000, 30000, 30000, 2000]);
   assert.equal(calls, 7);
+});
+
+test("poll() writes on opts.area when it last worked, and marks it stale while it fails", async () => {
+  const { core, clock } = load();
+  const area = new FakeElement("div");
+  const results = [false, true, true, false];
+  core.poll(() => results.shift(), 1000, { area });
+  const seen = [];
+  for (const ms of [0, 2000, 1000, 1000]) {
+    await clock.advance(ms);
+    seen.push([area.classList.contains("stale"), area.dataset.updated]);
+  }
+  assert.deepEqual(seen, [[true, undefined], [false, 2000], [false, 3000], [true, 3000]]);
 });
 
 test("poll() stop() and start()", async () => {
@@ -368,8 +341,32 @@ test("checkRevision() does nothing on pages without the revision meta", async ()
     fetchImpl: async () => response("{}", { config: "other" }),
   });
   await core.getJson("/api/views/x");
-  assert.equal(core.checkRevision(response("{}", { config: "x" })), false);
+  core.checkRevision(response("{}", { config: "x" }));
   assert.equal(reloads.length, 0);
+});
+
+test("getJson() reloads the page once when the login has expired, but not a page just opened", async () => {
+  const refused = { revision: "rev1", fetchImpl: async () => response("{}", { status: 401 }) };
+  const { core, clock, reloads } = load(refused);
+  const ask = () => assert.rejects(core.getJson("/api/alerts"));
+  await ask();
+  assert.equal(reloads.length, 0); // 読み直しても変わらないときに、繰り返さない
+  await clock.advance(60001);
+  await ask();
+  await ask();
+  assert.equal(reloads.length, 1);
+});
+
+test("an expired login does not reload a page that is being edited", async () => {
+  const fetchImpl = async () => response("{}", { status: 401, config: "rev1" });
+  for (const revision of ["rev1", null]) {
+    const { core, clock, reloads } = load({ revision, fetchImpl });
+    const changes = [];
+    if (revision) core.holdReload(() => changes.push(1));
+    await clock.advance(60001);
+    await assert.rejects(core.getJson("/api/settings"));
+    assert.deepEqual([reloads, changes], [[], []]);
+  }
 });
 
 test("send() posts JSON and returns the status and body without rejecting on HTTP errors", async () => {

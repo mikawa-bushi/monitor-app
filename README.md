@@ -35,11 +35,13 @@ Open http://127.0.0.1:9990. What to look at:
   the SQL sum of a ledger of stock movements.
 - **It moves on its own**: every 4 seconds a receipt, shipment or move happens, and the
   movement history, KPI cards and charts update by themselves.
-- **Alerts**: right after start, banners show an item below safety stock and lots within
-  2 days of their best-before date. About 90 seconds later a delivery arrives and the
-  safety-stock banner clears.
-- **Other screens**: `/kiosk` (wallboard) and `/form/movements` (entry form). When the
-  demo runs on your own PC, `/settings` (edit settings in the browser) works too.
+- **Alerts**: right after start, rows at the top of the page show lots within 2 days of
+  their best-before date (重大, critical) and an item below safety stock (注意, warning).
+  The link in a row opens its table. About 90 seconds later a delivery arrives and the
+  safety-stock row clears.
+- **Other screens**: `/kiosk` (wallboard; it stays on the view with the critical alert)
+  and `/form/movements` (entry form). When the demo runs on your own PC, the dashboard's
+  「レイアウトを編集」 (Edit layout) and `/settings` (edit settings in the browser) work too.
 
 The data lives in a temporary database that is deleted on exit. At start the demo
 prints where its `config.py` is.
@@ -85,10 +87,10 @@ Coming from 2.3? Read **Upgrading from 2.3.x** below.
 | CSV dashboard without a config file | Types, keys, charts and KPI cards are inferred from the data | `monitor-app serve FOLDER` |
 | One declarative config file | Tables, views (any SQL `SELECT`), cell styles, alerts, KPIs, forms; validated at startup, typos reported with the line number | `config.py` + `monitor-app check` |
 | Live updates | Server-Sent Events push changes to the browser; polling fallback | default (`refresh_mode="sse"` or `"polling"`) |
-| Dashboard | Home page with mini charts (1–4 columns), KPI cards and a grouped view list; light and dark theme | `dashboard=DashboardConfig(...)` |
-| Andon wallboard | Full-screen rotating views with a green/amber/red status light | `/kiosk`, `kiosk=KioskConfig(...)` |
-| Trend / SPC charts | Line and bar charts with UCL / LCL / target lines | `ViewDef(chart=ChartDef(...))` |
-| Threshold alerts | Banner, browser notification, webhook (Slack, Teams), e-mail; notified once per change, retried on failure | `alerts=[AlertRule(...)]` |
+| Dashboard | Home page with alerts, KPI cards that say whether the target is met, chart and table cards (1–4 columns) and grouped links to the other pages; drag the cards on the screen to change their order and width; light and dark theme | 「レイアウトを編集」 (Edit layout, `/?edit=1`) or `dashboard=DashboardConfig(...)` |
+| Andon wallboard | Full-screen rotating views with a green/amber/red status light; a critical alert brings up its view and keeps it there | `/kiosk`, `kiosk=KioskConfig(...)` |
+| Trend / SPC charts | Line and bar charts with upper limit, lower limit and target lines; click a name in the legend to hide or show its line (not on the wallboard) | `ViewDef(chart=ChartDef(...))` |
+| Threshold alerts | Rows at the top of the pages (most severe first, each with a link to its table), browser notification, webhook (Slack, Teams), e-mail; notified once per change, retried on failure | `alerts=[AlertRule(...)]` |
 | Operator entry forms | Touch-friendly forms generated from the table definition | `TableDef(form=FormDef(...))`, `/form/{table}` |
 | Settings and CSV upload in the browser | Edit display options, views (SQL), cell styles, charts, KPIs, alerts and the wallboard in the browser; applied without a restart, and open pages reload themselves. Upload CSV files into tables | `/settings`, `/upload` |
 | Data input | CSV import (UTF-8 or Excel cp932), folder watching (replace or append), bulk `POST` for PLC/MES/sensors, read-only `sources` (SQLite/JSONL/JSON) | `import-csv`, `MONITOR_INGEST_WATCH`, `/api/ingest/{table}` |
@@ -412,7 +414,13 @@ config = MonitorConfig(
   minutes after the start (`MONITOR_RETENTION_INTERVAL_MINUTES`). On text columns, each
   row is compared in its own ISO form; empty and non-ISO values are never deleted.
 - **Alerts** evaluate the full data of the view, in the background, even when nobody has
-  the page open. Notification channels: `console`, `webhook`, `email`.
+  the page open. Notification channels: `console`, `webhook`, `email`. You are notified
+  once when an alert starts and once when it ends, and once more when you raise its level
+  or add the webhook or e-mail channel while it is active. A rule cannot be checked while
+  the SQL of its view fails or takes longer than 60 s, or when the view no longer has its
+  column. The dashboard, the table pages, the wallboard and `/api/alerts` then show a
+  `warning` that says so (no webhook, e-mail or browser notification), and an alert that
+  was active stays.
 - Columns you add to a table later are added to an existing database by
   `monitor-app migrate` (tables are created at the first start and not changed after that).
 
@@ -432,10 +440,11 @@ config = MonitorConfig(
 | `tables` | `{}` | Table name → `TableDef` |
 | `views` | `{}` | View name → `ViewDef` |
 | `alerts` | `[]` | List of `AlertRule` |
+| `alert_display` | `AlertDisplay()` | How active alerts look on the screens: `AlertDisplay` |
 | `kpis` | `{}` | KPI name → `KpiCard` |
 | `kiosk` | (unset) | `KioskConfig`. Without it `/kiosk` still works and rotates all views every 15 seconds in the dark theme |
 | `sources` | `{}` | Source name → `SourceDef` |
-| `dashboard` | `DashboardConfig()` | Mini charts on the home page: `DashboardConfig` |
+| `dashboard` | `DashboardConfig()` | Cards on the home page: `DashboardConfig` |
 
 **`TableDef`** (values of `tables`)
 
@@ -488,7 +497,7 @@ config = MonitorConfig(
 | `equal_to` | (unset) | `Threshold` for equal values |
 | `width` | (unset) | Cell width, as a CSS value (for example `"120px"`) |
 | `font_size` | (unset) | Font size, as a CSS value (for example `"1.2rem"`) |
-| `align` | (unset) | Text alignment (`"left"`, `"center"`, `"right"`) |
+| `align` | (unset) | Alignment of the column and its heading (`"left"`, `"center"`, `"right"`). Unset: right when every non-empty value is a number, left otherwise. The first column names the row, so it stays left. `NUMERIC` values from PostgreSQL and MySQL (such as `SUM()` or `AVG()` of an integer column) reach the page as text, so set `"right"` for them |
 | `bold` | `False` | Bold text |
 
 **`Threshold`** (a condition of `CellStyle`)
@@ -505,13 +514,13 @@ config = MonitorConfig(
 | `type` | `"line"` | `"line"` or `"bar"` |
 | `x` | (required) | Column for the x axis |
 | `y` | (required) | Column for the y axis; a list draws several series |
-| `x_label` | (unset) | Title of the x axis. Unset: the column name |
+| `x_label` | (unset) | Title of the x axis. Unset: the heading of the column (`labels` of the view), or its name |
 | `y_label` | (unset) | Title or unit of the y axis |
-| `ucl` | (unset) | Upper control limit line |
-| `lcl` | (unset) | Lower control limit line |
-| `target` | (unset) | Target line |
+| `ucl` | (unset) | Upper control limit: a dashed line, named `上限` (upper limit) with its value |
+| `lcl` | (unset) | Lower control limit: a dashed line, named `下限` (lower limit) with its value |
+| `target` | (unset) | Target: a dashed line, named `目標` (target) with its value |
 
-**`AlertRule`** (items of `alerts`)
+**`AlertRule`** (items of `alerts`. Rules with the same condition are all shown, and all of them notify)
 
 | Key | Default | Description |
 |---|---|---|
@@ -519,9 +528,20 @@ config = MonitorConfig(
 | `column` | (required) | Column to watch |
 | `op` | (required) | `">"`, `">="`, `"<"`, `"<="`, `"=="` or `"!="` |
 | `value` | (required) | Number to compare with |
-| `level` | `"warning"` | `"info"`, `"warning"` or `"critical"` |
-| `message` | `""` | Text for the banner and the notifications. Empty: a text such as `temp_trend.temp > 80.0` |
-| `notify` | `[]` | Channels (`"console"`, `"webhook"`, `"email"`). The banner shows without any channel |
+| `level` | `"warning"` | `"info"`, `"warning"` or `"critical"`. The pages show お知らせ, 注意 or 重大 |
+| `message` | `""` | Text for the pages and the notifications. Empty: a sentence made from the column label and the condition, such as 「温度(℃)が 80 より大きい行があります」 (there are rows whose 温度(℃) is greater than 80) |
+| `notify` | `[]` | Channels (`"console"`, `"webhook"`, `"email"`). The pages show the alert without any channel |
+| `enabled` | `True` | `False` keeps the rule in the settings but switches it off: it is not evaluated and sends nothing |
+
+**`AlertDisplay`** (`alert_display`; only how alerts look. Evaluation, the channels in `notify` and `/api/alerts` ignore it)
+
+| Key | Default | Description |
+|---|---|---|
+| `critical` | `"rows"` | How `"critical"` alerts are shown: `"rows"` (one by one) or `"summary"` (folded into one row that opens to the single alerts; on the wallboard it stays closed). They cannot be hidden: switch a rule off with `enabled=False` or lower its `level` instead |
+| `warning` | `"rows"` | How `"warning"` alerts are shown: `"rows"`, `"summary"` or `"off"` (no row and no browser notification; while such alerts are active, the home page and the wallboard only give their number, and the light of the wallboard is amber). The notice that some alerts cannot be checked, because their data cannot be read, is shown even with `"off"` |
+| `info` | `"rows"` | How `"info"` alerts are shown: `"rows"`, `"summary"` or `"off"` |
+| `blink` | `True` | The frame and the light of a `"critical"` alert blink. `False` keeps them steady |
+| `hold_kiosk` | `True` | While a `"critical"` alert is active, the wallboard stays on its view. `False` keeps the rotation going |
 
 **`KpiCard`** (values of `kpis`)
 
@@ -530,25 +550,59 @@ config = MonitorConfig(
 | `title` | (required) | Card heading |
 | `query` | (required) | SQL that returns one value (starts with `SELECT` or `WITH`) |
 | `unit` | `""` | Unit |
-| `target` | (unset) | Target. The card then shows it and changes colour by whether the value meets it |
-| `higher_is_better` | `True` | Whether higher values are better (`False`: lower is better) |
-| `format` | `"{:.0f}"` | Number format (Python format string; `"{:.1f}"` shows one decimal) |
+| `target` | (unset) | Target. The card then says 「達成」 (met) or 「未達」 (not met) and shows the target, for example `未達 目標 0 品目以下` |
+| `higher_is_better` | `True` | Whether higher values are better (`False`: lower is better). The card writes 「以上」 (or more) after the target for `True` and 「以下」 (or less) for `False` |
+| `format` | `"{:.0f}"` | Number format of the value and the target (Python format string; `"{:.1f}"` shows one decimal). When rounding would hide whether the target is met, decimals are added: 74.6 against a target of 75 stays `74.6` |
 | `link_view` | (unset) | View opened when the card is clicked |
 
 **`KioskConfig`** (`kiosk=...`)
 
 | Key | Default | Description |
 |---|---|---|
-| `views` | `[]` | Views to rotate. Empty: all views |
+| `views` | `[]` | Views to rotate. Empty: all views. While a `"critical"` alert is active, only the views with such an alert are shown (in turn; if none of them is in this list, the rotation goes on as usual) |
 | `rotate_seconds` | `15` | Seconds per view |
 | `theme` | `"dark"` | `"dark"` or `"light"` |
 
-**`DashboardConfig`** (`dashboard=...`)
+When a table does not fit the screen, a line below it says so:
+`ほか 8 行(全 17 行)、3 列(全 10 列)` ("8 more of 17 rows, 3 more of 10 columns"). Nobody
+scrolls a wallboard, so write the view's SQL with the rows that matter at the top
+(`ORDER BY`) and the columns that matter on the left (the order in `SELECT`).
+
+Alerts get up to five lines, fewer when the table or chart needs the room. A last line
+counts the others: `ほか 重大 2 件、注意 1 件` ("2 more critical, 1 more warning"). Among
+alerts of the same severity, those of the view on the screen come first. If even those do
+not all fit, each turn of the view starts one alert further.
+
+When one line of alerts still leaves too little room, the lower rows of number cards are
+hidden, and a note under the clock counts them: `数字のカード ほか 9 枚` ("9 more number
+cards").
+
+The screen may also hang upright. The text size follows the shorter side of the screen.
+
+**`DashboardConfig`** (`dashboard=...`; every key except `views` can also be changed on the screen with 「レイアウトを編集」, Edit layout)
 
 | Key | Default | Description |
 |---|---|---|
 | `views` | `[]` | Views with a mini chart on the home page (only views with a `chart`). Empty: every view with a `chart` |
 | `columns` | `3` | Charts per row (1–4) |
+| `cards` | `[]` | Order and look of the cards: a list of `DashboardCard`. The cards you list come first, in that order; views you do not list follow by the rule of `views`, so a view with a `chart` that you add later still appears |
+| `kpis` | `[]` | Order of the KPI cards: a list of `DashboardKpi`. The KPIs you list come first; the rest follow |
+
+**`DashboardCard`** (items of `cards` in `dashboard`)
+
+| Key | Default | Description |
+|---|---|---|
+| `view` | (required) | View to show. A view without a `chart` works too and is shown as a table: its first 6 rows and a link 「すべて見る」 (See all) to the rest. A name that is not in `views` is skipped (`monitor-app check` reports it) |
+| `hidden` | `False` | `True` removes the card. The view stays reachable from 「そのほかの画面」 (Other pages) on the home page and from the sidebar |
+| `as_table` | `False` | `True` shows a view that has a `chart` as a table |
+| `width` | `"normal"` | `"normal"` (one column), `"wide"` (two columns) or `"full"` (the whole row). On a screen narrower than 900px the cards stand in one column |
+
+**`DashboardKpi`** (items of `kpis` in `dashboard`; the wallboard and `/api/kpis` ignore it)
+
+| Key | Default | Description |
+|---|---|---|
+| `kpi` | (required) | Name of a KPI in `kpis`. An unknown name is skipped (`monitor-app check` reports it) |
+| `hidden` | `False` | `True` removes the KPI from the home page |
 
 **`SourceDef`** (values of `sources`: read-only import from files of other tools; the rules are in [docs/design/integrations_v2_2.md](https://github.com/mikawa-bushi/monitor-app/blob/main/docs/design/integrations_v2_2.md), Japanese)
 
@@ -561,7 +615,7 @@ config = MonitorConfig(
 | `query` | (unset) | `sqlite`: your own `SELECT` (`:wm` receives the last read position) |
 | `watermark_column` | (unset) | `sqlite`: column used to read only new rows (only with `mode="append"`) |
 | `record_path` | (unset) | `json`: dotted path to the list of records |
-| `mapping` | `{}` | Source key → column name |
+| `mapping` | `{}` | Column name → source key. Dots reach into nested values: `{"machine": "meta.machine_id"}`. With a mapping, only the columns it names are filled |
 | `mode` | `"append"` | `"append"` or `"replace"` (`jsonl`: `"append"` only) |
 
 </details>
@@ -596,17 +650,32 @@ it 「v1 形式」, the v1 format) still loads; see **Migrating from v0.x** belo
 
 ## 🖱 Change settings and upload CSV files in the browser
 
-The **Settings** page (「設定」 in the sidebar, `/settings`) changes the following without
-editing `config.py`. Saving applies the change at once, without restarting the server,
-and open pages (the wallboard too) reload themselves.
+Change settings on the screen without editing `config.py`. Saving applies the change at
+once, without restarting the server, and open pages (the wallboard too) reload themselves.
+
+**The dashboard layout** is changed with 「レイアウトを編集」 (Edit layout, `/?edit=1`) at the
+top right of the dashboard, on the real cards:
+
+- Drag a card by its dotted grip with the mouse or a finger, or move it one place at a
+  time with the arrow buttons. Everything works with the keyboard alone, too.
+- Choose for each card whether it is a chart or a table, and its width. Choose the number
+  of charts per row (1–4) at the top right.
+- 「隠す」 (Hide) moves a card to 「出していないカード」 (Cards not shown) at the bottom. Press it
+  there to put it on the dashboard. Views without a chart are listed there as well and
+  become table cards.
+- 「保存」 (Save) changes the dashboard for everyone (not the wallboard). 「やめる」 (Quit)
+  changes nothing. 「最初の配置に戻す」 (Back to the first layout) followed by a save returns
+  to the layout in `config.py`.
+
+**All other settings** are on the **Settings** page (「設定」 in the sidebar, `/settings`):
 
 | Tab | What you can change |
 |---|---|
-| General | App name, header and footer text, refresh interval and mode |
-| Views | Title, description, group, row limit, SQL, column labels, cell styles, chart (control and target lines); add and delete views |
-| KPIs | Title, SQL, unit, target, number format, linked view; add and delete KPIs |
-| Alerts | View, column, condition, value, level, message, channels; add and delete alerts |
-| Wallboard and dashboard | Wallboard rotation, theme and views; how many charts per row on the home page and which ones |
+| 「全般」 General | App name, header and footer text, refresh interval (in seconds) and mode |
+| 「表とグラフ」 Tables and charts | Views: title, description, group, row limit, SQL, column labels, cell styles, chart (upper, lower and target lines); add and delete views |
+| 「数字のカード」 Number cards | KPIs: title, SQL, unit, target, number format, linked view; add and delete KPIs |
+| 「アラート」 Alerts | Condition (view, column, value), severity, text and channels of each alert; switch alerts off, add and delete them. How alerts look: per severity one by one, folded into one row or not shown; blinking and holding of the wallboard |
+| 「大型表示」 Wallboard | Rotation, theme and screens |
 
 - Tables, `sources` and the favicon stay in `config.py` (changing them would
   rebuild tables or read files on the server).
@@ -614,18 +683,32 @@ and open pages (the wallboard too) reload themselves.
   table `_settings`), so it survives restarts and is part of SQLite backups.
   Fields changed in the browser win over the same fields in `config.py`; the
   rest still come from `config.py` (a list such as the alerts is replaced as a
-  whole). **Return to config.py** deletes the stored difference.
+  whole). 「変えた設定をすべて消す」 (delete all changed settings) deletes the
+  stored difference, so that `config.py` alone applies again.
+- The condition of an alert reads as a sentence with choices in it ("when there
+  are rows whose [column] in [view] is less than [value], report them as
+  [critical]"). After every change, and before anything is saved, the page shows
+  how many rows of the current data match and the row that would appear on the
+  screens. 「アラートを設定」 on a table page (`/settings?view=<view>#alerts`)
+  opens the alerts of that table, or a new one when there is none.
 - Before saving, the same checks as `monitor-app check` run (dry-run of the
-  SQL, alert and chart columns, channels); errors block the save. **Check**
-  runs them without saving. SQL entered in the browser must be a single
-  `SELECT` with no `;` (not even inside quotes or comments; a trailing one is
-  fine) and runs read-only. Put SQL that needs `;` in `config.py`.
+  SQL, alert and chart columns, channels); an error that the save would add
+  blocks it. Errors that the settings in use already have are reported but do
+  not block it. 「保存せずに確かめる」 runs the checks without saving. SQL
+  entered in the browser must be a single `SELECT` with no `;` (not even inside
+  quotes or comments; a trailing one is fine) and runs read-only. Put SQL that
+  needs `;` in `config.py`.
 - If someone else saved in the meantime, the save is refused and the page asks
-  you to reload. With `MONITOR_AUDIT_ENABLED=true` changes go to the audit log
+  you to reload (for the dashboard layout, only if they changed the layout too).
+  With `MONITOR_AUDIT_ENABLED=true` changes go to the audit log
   (`/api/audit?table=_settings`).
-- If the stored difference no longer fits `config.py` (for example a view was
-  removed there), the server starts with `config.py` alone and the settings page
-  says so.
+- If a view, KPI or chart that was changed in the browser is later removed from
+  `config.py`, only the changes to it (title, alerts, its place on the
+  wallboard, …) are left out; the settings page and the log name them, and the
+  other changes stay in use. The stored difference is not rewritten, so
+  restoring `config.py` brings them back (unless someone saves in the browser
+  first). If nothing else is left, or the rest still does not fit, the server
+  starts with `config.py` alone.
 
 **Upload CSV** (「CSV の取り込み」 in the sidebar, `/upload`) imports a CSV file into a
 table with the same code as `monitor-app import-csv`: encoding detection (UTF-8, Excel's
@@ -633,10 +716,12 @@ Shift_JIS), header variants, one transaction (nothing changes when the file cann
 or a primary key repeats inside it) and refusing to replace a table from a CSV that lacks
 its columns. A row whose value cannot be converted does not fail the import. That row is
 skipped with a warning that names the line, and the other rows are imported. Choose
-**append** (rows whose key exists are skipped) or **replace** (all rows become the CSV's
-rows). The uploaded file is not kept on the server.
+whether to keep the current rows and add those of the CSV (a row whose key exists is not
+added, and the current one stays) or to delete all current rows and put the CSV's rows in
+their place (a CSV without a usable row deletes nothing). The uploaded file is not kept on
+the server.
 
-**Who can use them.** Settings and CSV upload are *admin features*:
+**Who can use them.** Settings, the dashboard layout and CSV upload are *admin features*:
 
 | Configuration | Who can use the admin features |
 |---|---|
@@ -661,7 +746,7 @@ setting) or set them as environment variables, which win over `.env`.
 | `MONITOR_SQLITE_JOURNAL_MODE` | `wal` | SQLite journal mode: `wal` (readers and writers don't wait for each other), `delete`, `truncate`, `persist`, `memory` or `off`. Databases on network shares use `delete` automatically. |
 | `MONITOR_SQLITE_SYNCHRONOUS` | `normal` | `off`, `normal`, `full` or `extra`. `normal` applies only in WAL mode: a power cut can lose the last commits but never corrupts the file. Otherwise SQLite's `full` is used. |
 | `MONITOR_SQLITE_BUSY_TIMEOUT_MS` | `5000` | How long SQLite waits for a lock, in milliseconds. |
-| `MONITOR_DB_WAIT_TIMEOUT` | `15` | Seconds to wait at startup until PostgreSQL/MySQL accepts connections (`0` = don't wait). Wrong passwords fail at once. Establishing a connection gives up after 10 s unless the URL sets its own timeout (this does not cover a MySQL port that accepts the connection and then sends nothing). |
+| `MONITOR_DB_WAIT_TIMEOUT` | `15` | Seconds to wait at startup until PostgreSQL/MySQL accepts connections (`0` = don't wait). Wrong passwords fail at once. Establishing a connection gives up after 10 s unless the URL sets its own timeout (after 60 s when a MySQL port accepts the connection and then sends nothing). |
 | **Server and web** | | |
 | `MONITOR_HOST` | `127.0.0.1` | Address to listen on. `127.0.0.1` = this PC only; `0.0.0.0` = other PCs too (then set `MONITOR_API_KEY`). |
 | `MONITOR_PORT` | `9990` | Port to listen on (0–65535). |
@@ -673,7 +758,7 @@ setting) or set them as environment variables, which win over `.env`.
 | **Security** | | |
 | `MONITOR_API_KEY` | (unset) | Turns on authentication: writes (API, forms, ingest) need the key — `X-API-Key` header, or a login in the browser (the session lasts 12 hours). Use 16 or more random characters; `monitor-app deploy` writes one into `.env`. An empty value counts as unset. |
 | `MONITOR_PROTECT_READS` | `false` | Require the key for reading too (pages, read APIs and the API documentation). Has no effect unless `MONITOR_API_KEY` is set (with `MONITOR_ADMIN_KEY` alone, reading and writing need no key). |
-| `MONITOR_ADMIN_KEY` | (unset) | Key for the admin features only (settings page, CSV upload). When set, they accept this key and nothing else; logging in with it also allows reading and writing. Unset: `MONITOR_API_KEY` works. See **Change settings and upload CSV files in the browser** above. |
+| `MONITOR_ADMIN_KEY` | (unset) | Key for the admin features only (settings page, dashboard layout, CSV upload). When set, they accept this key and nothing else; logging in with it also allows reading and writing. Unset: `MONITOR_API_KEY` works. See **Change settings and upload CSV files in the browser** above. |
 | `MONITOR_ALLOWED_HOSTS` | (unset) | Host names the server answers to (comma list; `*.example.com` matches subdomains, `*` turns the check off). Unset: a server that listens on `127.0.0.1` refuses host names other than `localhost`, its own names and IP addresses (DNS-rebinding protection); a server that listens on `0.0.0.0` or another address, and the reverse-proxy setups below, are not checked. A list is enforced on every interface. |
 | `MONITOR_CORS_ORIGINS` | `[]` | Other web origins allowed to call the API, as JSON: `["http://localhost:3000"]`. Empty = same origin only. |
 | **CSV import** | | |
@@ -948,8 +1033,29 @@ MONITOR_DATABASE_URL=postgresql+psycopg://monitor:change-me@db-server:5432/monit
   that installs it.
 - At startup Monitor App waits up to `MONITOR_DB_WAIT_TIMEOUT` (15 s) for the database
   server, so it can start together with it (at boot, for example). Establishing a
-  connection gives up after 10 s, also for a host that does not answer. Neither limit
-  covers a MySQL port that accepts the connection and then sends nothing.
+  connection gives up after 10 s, also for a host that does not answer. A MySQL port that
+  accepts the connection and then sends nothing is given up after 60 s.
+- When the connection dies silently while Monitor App runs (the database server loses
+  power, for example), the screens come back by themselves: a query without an answer for
+  30 s is run again over a new connection. The dead connection itself is given up within a
+  minute on Linux (other systems may take longer), and the database server is asked to
+  drop its side within about 10 minutes. A query that only takes long, because of a lock
+  for example, is not cut. At most three queries are run again at the same time, and they
+  do not take the places of the other screens. Only a write that was sending data at that
+  moment, a large import for example, may stand still for about 15 minutes. With psycopg,
+  values in the URL (`?keepalives_idle=60` and so on) decide when a dead connection is
+  given up.
+- Monitor App uses up to 18 database connections at the same time and keeps up to 5 of
+  them open. If its database account has a limit (`MAX_USER_CONNECTIONS` in MySQL,
+  `CONNECTION LIMIT` in PostgreSQL; there is none by default), allow at least 18, better
+  30: the server may count connections that died for about 10 more minutes. With a limit of
+  about 10, a table that stays locked also stops the other screens and the writes until the
+  lock ends.
+- With PgBouncer or another proxy in between, only the proxy can notice that its own
+  connection to the database died. Until it does, a view may stay unreadable, and its
+  alerts cannot be checked (the pages say so). PgBouncer needs about two hours by default,
+  and about two minutes with `tcp_keepidle = 60`, `tcp_keepintvl = 10` and
+  `tcp_keepcnt = 6` in `pgbouncer.ini`.
 - Tables are created at the first start. `monitor-app check` compares `config.py` with
   the existing tables and `monitor-app migrate` adds new columns.
 - **Tables created by 2.4** store whole-number columns other than keys as `BIGINT` (Unix
@@ -989,7 +1095,8 @@ It answers `200` when the database responds to `SELECT 1` and `503` (with
 
 | Path | Description |
 |---|---|
-| `/` | Home: dashboard with mini charts, KPI cards and the list of views |
+| `/` | Dashboard (home page): alerts, KPI cards, chart and table cards, links to the other pages and to the entry forms |
+| `/?edit=1` | Edit the dashboard layout (admin feature; a server without admin features shows the ordinary dashboard) |
 | `/table/{view}` | Live table / chart page |
 | `/kiosk` | Andon wallboard (full screen, rotating). Without `kiosk=` it rotates all views every 15 seconds in the dark theme |
 | `/form/{table}` | Operator entry form, for every table. `TableDef.form` adds a link on the home page and customises the form |
@@ -1001,13 +1108,15 @@ It answers `200` when the database responds to `SELECT 1` and `503` (with
 | `GET/PUT/DELETE /api/tables/{table}/{id}` | One row |
 | `POST /api/ingest/{table}` | Bulk insert (one object or a list). `?on_conflict=error` (default: duplicate key → `409`, nothing saved), `ignore` (skip existing keys; safe to resend), `update` (overwrite) |
 | `GET /api/views/{view}` | View data (`?limit=`, `?offset=`; `?offset=` works only together with `?limit=`); sends an `ETag`, answers `304` when unchanged |
-| `GET /api/views/batch?names=a,b` | Several views in one request |
-| `GET /api/views/{view}/stream` | Live updates (Server-Sent Events) |
+| `GET /api/views/batch?names=a,b` | Several views in one request. With `&head=b`, `b` returns only its first 10 rows (alerts are not evaluated for it). A view whose query fails or does not end within 50 seconds is named in `failed`; the others are still returned. A view that could not be read last time gets only half a second |
+| `GET /api/views/{view}/stream` | Live updates (Server-Sent Events). Sends `message` when the data or the alerts change (the same JSON as `GET /api/views/{view}`), `failed` when the data cannot be read (`message` follows once it can), and `reload` when the settings change (the stream then ends) |
 | `GET /api/views/{view}/export` | `?format=csv` (default) or `xlsx`. `xlsx` without the `xlsx` extra, and any other value, return CSV. `?bom=1` adds a UTF-8 BOM so Excel shows Japanese text correctly. Text that starts with `=` `+` `-` `@` is exported so that spreadsheets do not run it as a formula; `?raw=1` exports the values exactly as stored |
 | `GET /api/kpis`, `/api/alerts`, `/api/schema` | KPI values, active alerts, table definitions |
 | `GET /api/audit` | Change history (`?table=`, `?limit=`) when `MONITOR_AUDIT_ENABLED=true` |
-| `GET/PUT/DELETE /api/settings` | Settings editable in the browser / check and save (`{"settings": {...}, "revision": "..."}`; errors → `422`, saved by someone else first → `409`) / return to `config.py`. Admin feature |
+| `GET/PUT/DELETE /api/settings` | Settings editable in the browser / check and save (`{"settings": {...}, "revision": "..."}`; an error that the save adds → `422`, saved by someone else first → `409`) / return to `config.py`. Admin feature. `issues` lists the problems found; those that stop the save have `blocking: true`. `ok` is `true` only when there is no error at all, so a save next to an older error succeeds with `ok: false` |
+| `PATCH /api/settings` | Change and save only the fields you send, for example `{"settings": {"dashboard": {"columns": 2}}, "revision": "..."}` (JSON Merge Patch: `null` removes a field, a list is replaced as a whole). `revision` is required. Checks and response as for `PUT`; a field that cannot be changed in the browser → `422`. Admin feature |
 | `POST /api/settings/check` | Check without saving (same rules as `monitor-app check`). Admin feature |
+| `POST /api/settings/alert-preview` | Try one alert rule (the fields of `AlertRule`) on the current data without saving or notifying, for example `{"view": "temp_trend", "column": "temp", "op": ">", "value": 80}`. Returns the rows of the view (`rows`), the rows that match (`matches`), the lowest and highest value in the column now (`min`, `max`) and what the screens would show (`alert`, the shape of an `/api/alerts` item; its `count` is 0 when no row matches). `problem` says why the rule cannot fire, for example because the column does not exist or holds no number. Admin feature |
 | `POST /api/upload/{table}` | CSV upload (multipart `file`, `mode=append` or `replace`, `force`). Admin feature |
 | `POST /api/login` | Log in (form fields `key` and `next`). A matching key sets the session cookie and redirects to `next` (default `/`); a wrong key redirects to `/login?error=1` (both `303`) |
 | `POST /api/logout` | Log out: ends the session on the server (until the server restarts), deletes the cookie and redirects to `/login` (`303`) |
@@ -1034,8 +1143,8 @@ Errors raised by the app come back as JSON with a code, for example
   keys), `409 STALE_SETTINGS` (someone else saved the settings first)
 - `422 INVALID_PAYLOAD` (a malformed value, or a whole number that does not fit in 64 bits;
   on PostgreSQL/MySQL also text that is too long or a number out of the column's range),
-  `422 INVALID_SETTINGS` (the settings have errors and were not saved)
-- `503 DATABASE_BUSY` (the database is locked, for example by a large import; retry after
+  `422 INVALID_SETTINGS` (the save would add an error, so nothing was saved)
+- `503 DATABASE_BUSY` (the database is busy, for example with a large import; retry after
   the `Retry-After` seconds)
 - `500` (`DB_SCHEMA_MISMATCH`, `DATABASE_ERROR`, `INTERNAL_ERROR`,
   `QUERY_EXECUTION_ERROR`) with a `ref=` that points to the details in the server log

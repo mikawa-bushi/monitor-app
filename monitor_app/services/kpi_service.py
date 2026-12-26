@@ -2,13 +2,17 @@
 
 各カードはスカラー 1 値を返す SELECT を持つ。読み取り専用接続で実行し、
 目標との比較で状態(good / bad / neutral)を付けて返す。全カードの評価結果は
-ビューと同じ共有キャッシュ(キー ``('__kpis__',)``)に載せ、ホーム・Kiosk の
-定期ポーリングでデータが変わっていなければ再評価しない。
+ビューと同じ共有キャッシュに載せ、ホーム・Kiosk の定期ポーリングでデータが
+変わっていなければ再評価しない。
 """
 
 from __future__ import annotations
 
 import logging
+import math
+import re
+from collections.abc import Callable
+from contextlib import AbstractContextManager
 from typing import Any
 
 from sqlalchemy import text
@@ -22,13 +26,34 @@ from .view_service import is_time_relative
 
 logger = logging.getLogger("monitor_app.kpi")
 
-#: 共有キャッシュ上のキー(ビュー名と衝突しないタプル)。
-CACHE_KEY = ("__kpis__",)
+#: 書式の中の、小数点以下の桁数("{:,.0f}" の 0)。
+_DIGITS = re.compile(r"(\{[^{}]*\.)(\d+)([f%]\})")
 
 
-def _all_succeeded(result: tuple[list[dict[str, Any]], bool]) -> bool:
+def _write(fmt: str, value: float, holds: Callable[[float], bool]) -> str:
+    """value を書式 fmt で書く。丸めた数字で holds が成り立たなければ、成り立つまで桁を足す。"""
+    match = _DIGITS.search(fmt)
+    if match:
+        scale = 100 if match[3] == "%}" else 1
+        digits = int(match[2])
+        while digits < 15 and not holds(round(value * scale, digits) / scale):
+            digits += 1
+        fmt = _DIGITS.sub(rf"\g<1>{digits}\g<3>", fmt)
+    try:
+        return fmt.format(value)
+    except (ValueError, KeyError, IndexError, TypeError):
+        # 書けない形式("{}{}"・"{:d}" など)は値をそのまま出す(check が警告する)
+        return str(value)
+
+
+def _is_same(a: float, b: float) -> bool:
+    """計算の誤差(合計が 74.99999999999999 になるなど)を除けば、同じ数か。"""
+    return math.isclose(a, b, rel_tol=1e-12, abs_tol=1e-12)
+
+
+def _all_succeeded(cards: list[dict[str, Any]]) -> bool:
     """失敗した KPI を含む結果はキャッシュに残さない(次の呼び出しで評価し直す)。"""
-    return not result[1]
+    return not any(card["failed"] for card in cards)
 
 
 class KpiService:
@@ -42,10 +67,7 @@ class KpiService:
         self.db = db
         self.cache = cache
 
-    def _evaluate_card(
-        self, conn, key: str, card: KpiCard
-    ) -> tuple[dict[str, Any], bool]:
-        """1 枚を評価し、(結果, 失敗したか) を返す。"""
+    def _evaluate_card(self, conn, key: str, card: KpiCard) -> dict[str, Any]:
         value: float | None = None
         failed = False
         try:
@@ -53,7 +75,9 @@ class KpiService:
             with fetch_gate(self.db):
                 row = result.first()
             if row is not None and row[0] is not None:
-                value = float(row[0])
+                number = float(row[0])
+                # NaN と無限大は JSON で送れない。ビューのセルと同じく、値が無いことにする
+                value = number if math.isfinite(number) else None
         except (SQLAlchemyError, TypeError, ValueError):
             failed = True
             logger.exception("KPI '%s' の評価に失敗しました", key)
@@ -68,19 +92,27 @@ class KpiService:
             "display": self._format(card, value),
             "unit": card.unit,
             "target": card.target,
+            "target_display": self._format_target(card),
+            "higher_is_better": card.higher_is_better,
             "status": self._status(card, value),
+            "failed": failed,
             "link_view": card.link_view,
-        }, failed
+        }
 
-    @staticmethod
-    def _format(card: KpiCard, value: float | None) -> str:
+    def _format(self, card: KpiCard, value: float | None) -> str:
+        """丸めると達成と未達が逆に見える値(目標 75 に届かない 74.6)は、桁を足して書く。"""
         if value is None:
             return "—"
-        try:
-            return card.format.format(value)
-        except (ValueError, KeyError, IndexError, TypeError):
-            # 書けない形式("{}{}"・"{:d}" など)は値をそのまま出す(check が警告する)
-            return str(value)
+        status = self._status(card, value)
+        return _write(card.format, value, lambda v: self._status(card, v) == status)
+
+    @staticmethod
+    def _format_target(card: KpiCard) -> str | None:
+        """目標を、値と同じ書式で書く。目標より粗い書式なら、桁を足す。"""
+        target = card.target
+        if target is None:
+            return None
+        return _write(card.format, target, lambda v: _is_same(v, target))
 
     @staticmethod
     def _status(card: KpiCard, value: float | None) -> str:
@@ -88,15 +120,14 @@ class KpiService:
         if value is None or card.target is None:
             return "neutral"
         meets = value >= card.target if card.higher_is_better else value <= card.target
-        return "good" if meets else "bad"
+        return "good" if meets or _is_same(value, card.target) else "bad"
 
-    def _compute(self) -> tuple[list[dict[str, Any]], bool]:
+    def _compute(self) -> list[dict[str, Any]]:
         with self.db.readonly() as conn:
-            results = [
+            return [
                 self._evaluate_card(conn, key, card)
                 for key, card in self.config.kpis.items()
             ]
-        return [r for r, _ in results], any(failed for _, failed in results)
 
     def evaluate_all(self) -> list[dict[str, Any]]:
         """全 KPI を 1 本の読み取り専用コネクションで評価する(#V4)。
@@ -105,16 +136,20 @@ class KpiService:
         「KPI 枚数 × 頻度」の接続が発生していた。結果は共有キャッシュに載せ、
         失敗した KPI を含む結果は残さない(次の呼び出しで評価し直す)。
         """
+        queries = tuple(card.query for card in self.config.kpis.values())
+
+        def turn() -> AbstractContextManager[None]:
+            return self.db.running.turn(queries, "KPI カード")
+
         if self.cache is None:
-            return self._compute()[0]
-        time_relative = any(
-            is_time_relative(c.query) for c in self.config.kpis.values()
-        )
-        cards, _failed = self.cache.get_or_compute(
-            CACHE_KEY,
+            with turn():
+                return self._compute()
+        cards = self.cache.get_or_compute(
+            ("kpis", queries),
             self._compute,
-            time_relative=time_relative,
+            time_relative=any(map(is_time_relative, queries)),
             cacheable=_all_succeeded,
+            turn=turn,
         )
         # 呼び出し側が書き換えても共有キャッシュを壊さないようコピーを返す。
         return [dict(card) for card in cards]

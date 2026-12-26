@@ -3,11 +3,13 @@
 // SSE(差分配信)を優先し、使えない/切れた場合はポーリングにフォールバックする。
 //
 // 依存する DOM(table.html が用意する。id を変えるなら両方直すこと):
-//   #app-data[data-view-name|data-refresh-interval|data-refresh-mode] … 設定の受け取り口
+//   #app-data[data-view-name|data-refresh-interval|data-refresh-mode|data-alert-display]
+//                                       … 設定の受け取り口
 //   #view-title                         … 見出しの差し替え先
 //   #status / #status-text              … 接続状態インジケータ(class を live/error に変える)
 //   #thead-row / #tbody                 … テーブルの見出し行 / データ行の挿入先
-//   #row-count (任意)                   … データテーブル summary の行数バッジ
+//   #table-message                      … 最初のデータが届くまで、表の代わりに出す文
+//   #row-count (任意)                   … 「表で見る」に添える行数
 // 依存するスクリプト: core.js(MonitorCore)、table-render.js(MonitorTable)、
 //   alerts-ui.js(MonitorAlerts)、chart 付きなら chart-view.js(MonitorChart)。
 //
@@ -27,8 +29,8 @@
 //     最新のデータで描く。
 // 接続数の節約(CRIT-09): タブが非表示のまま一定時間たつと SSE を閉じ、表示に戻ったら
 //   開き直す(最初のイベントで最新に戻る)。ブラウザの同一ホスト 6 接続の上限を
-//   バックグラウンドのタブが使い切らないようにする。非表示の間もアラートの通知だけは
-//   短い取得(/api/alerts)で続ける。
+//   バックグラウンドのタブが使い切らないようにする。
+//   非表示の間も、アラートの通知だけは短い取得(/api/alerts)で続ける。
 
 (function () {
   "use strict";
@@ -42,12 +44,11 @@
 
   // 非表示になってから SSE を閉じるまでの猶予(タブを一瞬切り替えただけでは切らない)
   const HIDDEN_GRACE_MS = 5000;
-  // 非表示中にアラートだけを確認する間隔
-  const BACKGROUND_ALERT_MS = Math.max(interval, 15000);
 
   const titleEl = document.getElementById("view-title");
   const theadRow = document.getElementById("thead-row");
   const tbody = document.getElementById("tbody");
+  const messageEl = document.getElementById("table-message");
   const statusEl = document.getElementById("status");
   const statusText = document.getElementById("status-text");
   const bannerEl = document.getElementById("alert-banner");
@@ -55,69 +56,70 @@
   // chart 付きビューではテーブルが <details> の中にある(閉じている間は描かない)
   const collapseEl = tbody ? tbody.closest("details") : null;
 
-  // アラート表示(alerts-ui.js)。要素が無い場合も動くようにフォールバック。
-  const alertUi =
-    bannerEl && window.MonitorAlerts
-      ? window.MonitorAlerts.create(bannerEl)
-      : { update: function () {} };
-  if (window.MonitorAlerts) window.MonitorAlerts.requestPermission();
+  const alertUi = window.MonitorAlerts.create(bannerEl, {
+    view: viewName,
+    display: JSON.parse(root.dataset.alertDisplay),
+  });
+  const alertFeed = window.MonitorAlerts.watch(
+    alertUi.update,
+    Math.max(interval, 15000),
+    reconnectSilentStream
+  );
+  window.MonitorAlerts.requestPermission();
 
   // グラフ表示(chart-view.js)。chart-config がある場合のみ。
-  let chart = { update: function () {} };
+  let chart = { update: function () {}, fail: function () {} };
   const chartCfgEl = document.getElementById("chart-config");
-  const canvasEl = document.getElementById("chart");
-  if (chartCfgEl && canvasEl && window.MonitorChart) {
-    chart = window.MonitorChart.create(canvasEl, JSON.parse(chartCfgEl.textContent));
+  const chartEl = document.getElementById("chart");
+  if (chartCfgEl && chartEl && window.MonitorChart) {
+    chart = window.MonitorChart.create(chartEl, JSON.parse(chartCfgEl.textContent));
   }
 
-  let columns = [];
+  let loaded = false; // データを一度でも描いたか
   let pendingTable = null; // 折りたたみ中に届いた最新ペイロード(開いたときに描く)
   let transport = mode === "sse" && "EventSource" in window ? "sse" : "polling";
   let source = null; // EventSource
   let poller = null; // MonitorCore.poll のハンドル(ポーリング時)
-  let alertPoller = null; // 非表示中のアラート確認
   let hideTimer = null;
   // SSE の連続再接続失敗カウント。これを超えて初めてポーリングへ降格する(#U2)。
   let sseErrors = 0;
   const MAX_SSE_ERRORS = 6;
   const viewTracker = Core.tracker();
-  const alertTracker = Core.tracker();
 
   function setStatus(state, text) {
-    statusEl.className = "status" + (state ? " " + state : "");
+    statusEl.className = "status " + state;
     statusText.textContent = text;
   }
 
-  // テーブル描画は MonitorTable(table-render.js)に集約(#20)。
-  const EMPTY_TEXT =
-    "データがありません — " +
-    "ソース同期(monitor-app sync-sources)またはツールの稼働状況を確認してください";
+  // 前に取れたデータは残す。まだ 1 度も取れていなければ、グラフと表の場所にも書く
+  function showError(text) {
+    setStatus("error", text);
+    if (loaded) return;
+    chart.fail();
+    messageEl.textContent = "データを取得できません";
+    messageEl.classList.add("failed");
+  }
 
-  function renderTable(payload) {
-    const cols = payload.columns || [];
-    if (cols.join("|") !== columns.join("|")) {
-      columns = cols;
-      MonitorTable.renderHead(theadRow, cols, payload.column_labels);
-    }
-    MonitorTable.renderBody(tbody, payload.data || [], cols, payload.cell_styles || {}, {
-      emptyText: EMPTY_TEXT,
-    });
+  function showFailure() {
+    showError(loaded ? "データを更新できません" : "データを取得できません");
   }
 
   function render(payload) {
     if (payload.title) titleEl.textContent = payload.title;
     const rows = payload.data || [];
-    // #row-count バッジを更新(chart 付きビューの <details> summary に表示)
-    if (rowCountEl) rowCountEl.textContent = "全 " + rows.length + " 行";
+    // chart 付きビューの、表をたたんだ見出しに出す
+    if (rowCountEl) rowCountEl.textContent = "(全 " + rows.length + " 行)";
     if (collapseEl && !collapseEl.open) {
       pendingTable = payload;
     } else {
       pendingTable = null;
-      renderTable(payload);
+      MonitorTable.render(theadRow, tbody, payload);
     }
-    alertUi.update(payload.alerts);
+    alertFeed.receive(payload.alerts);
     chart.update(payload);
-    setStatus("live", "更新中");
+    messageEl.hidden = true;
+    loaded = true;
+    setStatus("live", "自動更新中");
   }
 
   if (collapseEl) {
@@ -125,7 +127,7 @@
       if (collapseEl.open && pendingTable) {
         const payload = pendingTable;
         pendingTable = null;
-        renderTable(payload);
+        MonitorTable.render(theadRow, tbody, payload);
       }
     });
   }
@@ -135,7 +137,7 @@
     try {
       const payload = await Core.getJson(viewPath, viewTracker);
       if (payload === Core.UNCHANGED) {
-        setStatus("live", "更新中"); // 変化なし: DOM の再構築は省く
+        setStatus("live", "自動更新中"); // 変化なし: DOM の再構築は省く
       } else {
         render(payload);
       }
@@ -143,7 +145,7 @@
     } catch (e) {
       // 描画で失敗した応答も「変化なし」扱いにせず、次の取得で描き直す
       viewTracker.reset();
-      setStatus("error", "取得に失敗しました");
+      showFailure();
       return false;
     }
   }
@@ -157,7 +159,6 @@
     closeStream();
     clearTimeout(hideTimer);
     hideTimer = null;
-    if (alertPoller) alertPoller.stop(); // ポーリングはアラートも含めて取得する
     transport = "polling";
     startPolling();
   }
@@ -175,14 +176,15 @@
     sseErrors = 0;
     const es = new EventSource(Core.url(viewPath + "/stream"));
     source = es;
-    es.onopen = function () {
-      sseErrors = 0;
-      setStatus("live", "更新中");
-    };
     es.onmessage = function (ev) {
       sseErrors = 0;
       render(JSON.parse(ev.data));
     };
+    // つながっているが、サーバーがデータを取れない(取れるようになれば message が届く)
+    es.addEventListener("failed", function () {
+      sseErrors = 0;
+      showFailure();
+    });
     // 設定ページで保存した(サーバーが配信を終える)。新しい設定でページを読み直す。
     es.addEventListener("reload", function () {
       closeStream();
@@ -192,8 +194,8 @@
       if (source !== es) return; // 自分で閉じた古い接続
       // EventSource はネットワーク瞬断時、自動で再接続を試みる(readyState=
       // CONNECTING)。一過性の切断でポーリングへ恒久降格しないよう、連続失敗が
-      // 閾値を超えたときだけフォールバックする(#U2)。成功時に sseErrors は
-      // onopen/onmessage で 0 に戻る。
+      // 閾値を超えたときだけフォールバックする(#U2)。sseErrors は、つながっただけでは
+      // なく、何かが届いたときに 0 に戻る(つながってもすぐ切れるサーバーがあるため)。
       if (es.readyState === EventSource.CLOSED) {
         // サーバ/プロキシが event-stream を返さない等の致命的失敗 → 即降格。
         fallbackToPolling();
@@ -201,35 +203,28 @@
       }
       // CONNECTING: ブラウザが自動再接続中。閾値まで待つ。
       sseErrors += 1;
-      setStatus("error", "再接続中… (" + sseErrors + "/" + MAX_SSE_ERRORS + ")");
+      showError("つなぎ直しています");
       if (sseErrors >= MAX_SSE_ERRORS) {
         fallbackToPolling();
       }
     };
   }
 
-  // --- タブが非表示の間(SSE のみ)-------------------------------------------
-  async function checkAlerts() {
-    try {
-      const body = await Core.getJson("/api/alerts", alertTracker);
-      if (body !== Core.UNCHANGED) alertUi.update(body.alerts || []);
-      return true;
-    } catch (e) {
-      alertTracker.reset();
-      return false;
-    }
+  // サーバーの電源断や通信の切断では、EventSource は切れたことに気づかず、「自動更新中」のまま
+  // 何も届かない。アラートの取得に応答が無いことで気づき、つなぎ直す
+  function reconnectSilentStream() {
+    if (!source) return;
+    showFailure();
+    openStream();
   }
 
+  // --- タブが非表示の間(SSE のみ)-------------------------------------------
   function enterBackground() {
     hideTimer = null;
     closeStream();
-    alertTracker.reset();
-    if (alertPoller) alertPoller.start();
-    else alertPoller = Core.poll(checkAlerts, BACKGROUND_ALERT_MS, { immediate: false });
   }
 
   function leaveBackground() {
-    if (alertPoller) alertPoller.stop();
     if (!source) openStream(); // 最初のイベントで最新の状態に戻る
   }
 
@@ -246,6 +241,7 @@
 
   // --- 開始・終了 ------------------------------------------------------------
   function start() {
+    alertFeed.start();
     if (transport === "sse") {
       if (document.hidden) enterBackground(); // 裏で開かれたタブは表示されてから接続する
       else openStream();
@@ -259,7 +255,7 @@
     hideTimer = null;
     closeStream();
     if (poller) poller.stop();
-    if (alertPoller) alertPoller.stop();
+    alertFeed.stop();
   }
 
   // beforeunload は bfcache(戻る/進むの高速表示)を無効にするブラウザがあるため

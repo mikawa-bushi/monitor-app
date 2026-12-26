@@ -22,11 +22,14 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import math
 import operator
 import queue
 import threading
-from collections.abc import Callable, Hashable
+from collections import Counter
+from collections.abc import Callable, Hashable, Iterable, Iterator
 from dataclasses import dataclass, field
+from typing import Any
 
 from ..settings.declarative import AlertRule, MonitorConfig
 from ..settings.runtime import AppSettings
@@ -43,6 +46,8 @@ _OPS: dict[str, Callable[[float, float], bool]] = {
     "!=": operator.ne,
 }
 
+_SEVERITY = {"info": 0, "warning": 1, "critical": 2}
+
 # 通知キューの 1 件: (channels, subject, body, level)。None は停止サインティネル。
 _NotifyItem = tuple[list[str], str, str, str] | None
 
@@ -52,7 +57,6 @@ DEFAULT_CLOSE_TIMEOUT = 5.0
 
 @dataclass
 class ActiveAlert:
-    key: str
     view: str
     column: str
     level: str
@@ -60,11 +64,52 @@ class ActiveAlert:
     count: int  # 違反している行数
 
 
+def _numbers(column: str, rows: Iterable[dict]) -> Iterator[float]:
+    """列の値のうち閾値と比べられるもの(空と、数値として読めない値は飛ばす)。"""
+    for row in rows:
+        raw = row.get(column)
+        if raw is None:
+            continue
+        try:
+            yield float(raw)
+        except (TypeError, ValueError):
+            continue
+
+
+def _count_matches(rule: AlertRule, numbers: Iterable[float]) -> int:
+    """ルールの条件に当てはまる(違反している)値の数。"""
+    compare = _OPS[rule.op]
+    return sum(1 for number in numbers if compare(number, rule.value))
+
+
+def _covers(told: AlertRule, rule: AlertRule) -> bool:
+    """``told`` の発生を知らせてあれば、``rule`` の発生は知らせなくてよいか。
+
+    console はサーバーのログなので、通知先に数えない。
+    """
+    more = set(rule.notify) - {*told.notify, "console"}
+    return not more and _SEVERITY[rule.level] <= _SEVERITY[told.level]
+
+
+def _build_unchecked(view: str, reason: str, count: int) -> ActiveAlert:
+    """``count`` 個のルールを確かめられないことを知らせる「注意」(列が空なのは、これだけ)。"""
+    return ActiveAlert(
+        view=view,
+        column="",
+        level="warning",
+        message=f"{reason}ため、確認できないアラートがあります",
+        count=count,
+    )
+
+
 @dataclass
 class AlertEngine:
     config: MonitorConfig
     settings: AppSettings
-    _active: dict[str, ActiveAlert] = field(default_factory=dict)
+    #: ルールの鍵(_index)→ 発火中のアラート。
+    _active: dict[Hashable, ActiveAlert] = field(default_factory=dict)
+    #: そのうち、設定を変えたので、次の評価で知らせ直すもの。
+    _untold: set[Hashable] = field(default_factory=set)
 
     def __post_init__(self) -> None:
         self._notifiers = build_notifiers(self.settings)
@@ -74,6 +119,10 @@ class AlertEngine:
         self._lock = threading.Lock()
         #: ビュー名 → (評価したデータのハッシュ, スナップショットの通し番号)。
         self._evaluated: dict[str, tuple[Hashable, int | None]] = {}
+        #: 最後の評価のときにデータを取れなかったビュー。
+        self._unreadable: set[str] = set()
+        #: ビュー名 → 最後に評価したデータの列(行が無ければ、列も分からないので None)。
+        self._columns: dict[str, set[str] | None] = {}
         # 非同期通知のキューとワーカー(#14)。ワーカーは初回通知時に遅延起動する。
         self._notify_queue: queue.Queue[_NotifyItem] = queue.Queue()
         self._worker: threading.Thread | None = None
@@ -85,29 +134,67 @@ class AlertEngine:
         self._warn_unusable_channels()
 
     @staticmethod
-    def _index(config: MonitorConfig) -> dict[str, list[AlertRule]]:
-        by_view: dict[str, list[AlertRule]] = {}
+    def _index(config: MonitorConfig) -> dict[str, dict[Hashable, AlertRule]]:
+        """ビュー → ルールの鍵 → ルール。止めてあるルール(``enabled=False``)は入れない。
+
+        鍵は条件(ビュー・列・比較・閾値)と、同じ条件のルールのうちの何番目か。設定を変えた
+        後も、条件が同じなら同じルールとみなす。同じ条件のルールは、どれも別に発火する。
+        """
+        by_view: dict[str, dict[Hashable, AlertRule]] = {}
+        seen: Counter[Hashable] = Counter()
         for rule in config.alerts:
-            by_view.setdefault(rule.view, []).append(rule)
+            if not rule.enabled:
+                continue
+            condition = (rule.view, rule.column, rule.op, rule.value)
+            by_view.setdefault(rule.view, {})[condition, seen[condition]] = rule
+            seen[condition] += 1
         return by_view
+
+    def _describe(self, rule: AlertRule) -> str:
+        """画面と通知に出す文(``message`` の無いルールは、列の見出しと条件から作る)。"""
+        labels = self.config.views[rule.view].labels
+        return rule.describe(labels.get(rule.column, ""))
+
+    def _build_alert(self, rule: AlertRule, count: int) -> ActiveAlert:
+        return ActiveAlert(
+            view=rule.view,
+            column=rule.column,
+            level=rule.level,
+            message=self._describe(rule),
+            count=count,
+        )
 
     def reconfigure(self, config: MonitorConfig) -> None:
         """ルールを差し替える(画面で設定を変えたとき。サーバーは止めない)。
 
-        消えたルール・条件(ビュー・列・比較・閾値)を変えたルールの発火中のアラートは、
-        通知せずに解除する(ルールが無くなったので「復帰」とは言えない)。評価済みの記録を
-        捨て、次の評価で全ビューを新しいルールで評価し直す(違反していれば、条件を変えた
-        ルールは新しく発火して通知する)。メッセージ・レベル・通知先だけを変えたルールは
-        発火中のまま、次の評価から新しい値を使う。
+        消えたルール・止めたルール・条件(ビュー・列・比較・閾値)を変えたルールの発火中の
+        アラートは、通知せずに解除する(ルールが無くなったので「復帰」とは言えない)。
+        評価済みの記録を捨て、次の評価で全ビューを新しいルールで評価し直す(違反していれば、
+        条件を変えたルールは新しく発火して通知する)。条件のほかだけを変えたルールは発火中の
+        まま、すぐに新しい値で出す。重大さを上げたか通知先を足したなら、次の評価で知らせ直す。
+        同じ条件だった別のルールの発火を引き継いだとき(2 つのルールの閾値を続けて変えた
+        など)も同じで、重大なアラートを知らせずに終わらない。
         """
         by_view = self._index(config)
-        keys = {self._rule_key(rule) for rule in config.alerts}
+        rules = {key: rule for group in by_view.values() for key, rule in group.items()}
         with self._lock:
+            before = {
+                k: r for group in self._by_view.values() for k, r in group.items()
+            }
             self.config = config
             self._by_view = by_view
-            for key in [k for k in self._active if k not in keys]:
-                del self._active[key]
+            self._active = {
+                key: self._build_alert(rules[key], alert.count)
+                for key, alert in self._active.items()
+                if key in rules
+            }
+            self._untold = {
+                key
+                for key in self._active
+                if key in self._untold or not _covers(before[key], rules[key])
+            }
             self._evaluated.clear()
+            self._columns.clear()
         self._warn_unusable_channels()
 
     # ------------------------------------------------------------------
@@ -235,24 +322,14 @@ class AlertEngine:
     # ------------------------------------------------------------------
     # 評価
     # ------------------------------------------------------------------
-    @staticmethod
-    def _rule_key(rule: AlertRule) -> str:
-        return f"{rule.view}:{rule.column}:{rule.op}:{rule.value}"
+    def note_unreadable(self, view_name: str) -> None:
+        """ビューのデータを取れず、評価できなかったことを記録する(次に評価するまで)。
 
-    def _evaluate_rule(self, rule: AlertRule, rows: list[dict]) -> int:
-        """ルールに違反する行数を返す。"""
-        compare = _OPS[rule.op]
-        violations = 0
-        for row in rows:
-            raw = row.get(rule.column)
-            if raw is None:
-                continue
-            try:
-                if compare(float(raw), rule.value):
-                    violations += 1
-            except (TypeError, ValueError):
-                continue
-        return violations
+        「アラートはありません」と出したままにしないよう、画面と API に「注意」として出す。
+        発火中のアラートは最後に確かめた状態のまま残し、通知はしない。
+        """
+        with self._lock:
+            self._unreadable.add(view_name)
 
     def evaluate_view(self, view_name: str, rows: list[dict]) -> list[ActiveAlert]:
         """1 つのビューのデータを評価し、発火/復帰時に通知する。
@@ -263,6 +340,7 @@ class AlertEngine:
         スレッドが続けて評価しても、通知が状態の変化と逆の順に届かないように)。
         """
         with self._lock:
+            self._unreadable.discard(view_name)
             # 直接渡されたデータで状態が変わるため、評価済みの記録は無効にする。
             self._evaluated.pop(view_name, None)
             results, edges = self._evaluate_locked(view_name, rows)
@@ -286,6 +364,7 @@ class AlertEngine:
         評価したら True。
         """
         with self._lock:
+            self._unreadable.discard(view_name)
             last = self._evaluated.get(view_name)
             if last is not None:
                 last_digest, last_version = last
@@ -308,26 +387,22 @@ class AlertEngine:
     ) -> tuple[list[ActiveAlert], list[tuple[str, AlertRule, ActiveAlert | None]]]:
         results: list[ActiveAlert] = []
         edges: list[tuple[str, AlertRule, ActiveAlert | None]] = []
-        for rule in self._by_view.get(view_name, []):
-            key = self._rule_key(rule)
-            count = self._evaluate_rule(rule, rows)
+        self._columns[view_name] = set(rows[0]) if rows else None
+        for key, rule in self._by_view.get(view_name, {}).items():
+            if self._lacks_column(rule):  # 復帰とは言えないので、発火中なら残す
+                continue
+            count = _count_matches(rule, _numbers(rule.column, rows))
             was_active = key in self._active
             if count > 0:
-                alert = ActiveAlert(
-                    key=key,
-                    view=rule.view,
-                    column=rule.column,
-                    level=rule.level,
-                    message=rule.describe(),
-                    count=count,
-                )
+                alert = self._build_alert(rule, count)
                 self._active[key] = alert
                 results.append(alert)
-                if not was_active:  # OFF → ON のエッジでのみ通知
+                if not was_active or key in self._untold:  # OFF → ON か、知らせ直すもの
                     edges.append(("fire", rule, alert))
             elif was_active:  # ON → OFF(復帰)
                 del self._active[key]
                 edges.append(("recover", rule, None))
+            self._untold.discard(key)
         return results, edges
 
     def _send_edges(
@@ -351,7 +426,7 @@ class AlertEngine:
         self._enqueue(
             rule.notify,
             f"復帰: {rule.view}",
-            f"{rule.describe()} は解消しました",
+            f"「{self._describe(rule)}」は解消しました",
             "info",
         )
 
@@ -362,13 +437,58 @@ class AlertEngine:
     def active_alerts(self) -> list[dict]:
         """現在アクティブな全アラートを辞書のリストで返す。"""
         with self._lock:
-            return [
-                {
-                    "view": a.view,
-                    "column": a.column,
-                    "level": a.level,
-                    "message": a.message,
-                    "count": a.count,
-                }
-                for a in self._active.values()
-            ]
+            alerts = [*self._active.values(), *self._unchecked()]
+            return [self._item(a) for a in alerts]
+
+    def _lacks_column(self, rule: AlertRule) -> bool:
+        """最後に評価したデータに、ルールの列が無かったか(名前を変えた、など)。"""
+        columns = self._columns.get(rule.view)
+        return columns is not None and rule.column not in columns
+
+    def _unchecked(self) -> Iterator[ActiveAlert]:
+        """今、確かめられないルールの知らせ。"""
+        for view, rules in self._by_view.items():
+            if view in self._unreadable:
+                yield _build_unchecked(view, "データを取得できない", len(rules))
+                continue
+            missing = [r.column for r in rules.values() if self._lacks_column(r)]
+            for column in dict.fromkeys(missing):
+                name = self.config.views[view].labels.get(column) or column
+                reason = f"「{name}」という列がない"
+                yield _build_unchecked(view, reason, missing.count(column))
+
+    def _item(self, a: ActiveAlert) -> dict[str, Any]:
+        """画面と API に渡すアラート 1 件。"""
+        return {
+            "view": a.view,
+            "view_title": self.config.views[a.view].title or a.view,
+            "column": a.column,
+            "level": a.level,
+            "message": a.message,
+            "count": a.count,
+        }
+
+    def preview(self, rule: AlertRule, payload: dict[str, Any]) -> dict[str, Any]:
+        """``rule`` を今のビューのデータ ``payload`` に当てはめた結果(保存する前の試し見)。
+
+        当てはまる行の数え方もアラートの形も、実際の評価と同じ。発火の状態には触れず、
+        通知もしない。止めてあるルールも、動かしたときの結果を返す。
+        """
+        rows = payload["data"]
+        numbers = list(_numbers(rule.column, rows))
+        finite = [number for number in numbers if math.isfinite(number)]
+        matches = _count_matches(rule, numbers)
+        name = payload["column_labels"].get(rule.column) or rule.column
+        problem = None
+        if rule.column not in payload["columns"]:
+            problem = f"「{name}」という列がないため、このアラートは出ません"
+        elif rows and not numbers:
+            problem = f"「{name}」の列に今は数値がないため、このアラートは出ません"
+        return {
+            "rows": len(rows),
+            "matches": matches,
+            "min": min(finite, default=None),
+            "max": max(finite, default=None),
+            "problem": problem,
+            "alert": self._item(self._build_alert(rule, matches)),
+        }
