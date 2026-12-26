@@ -26,6 +26,8 @@
 //       opts.maxDelay(既定: max(ms, 30 秒))まで伸ばし、成功で元に戻す。
 //       戻り値 { now(), stop(), start(), isRunning() }。now() は実行中なら直後にもう一度走る。
 //       opts.immediate === false なら初回も ms 後(既定はすぐ実行)。
+//       opts.area は fn が描く要素。最後に成功した時刻(ミリ秒)を data-updated に書き、失敗して
+//       いる間はクラス stale を付ける。
 //       fn の Promise が終わらないと次は始まらないため、fn の通信は getJson(打ち切りあり)で行う。
 //   MonitorCore.make(tag, className, ...children)
 //       要素を作る。children の文字列は、HTML ではなく文字として入る。
@@ -215,6 +217,10 @@
     function done(ok) {
       running = false;
       failures = ok ? 0 : failures + 1;
+      if (opts.area) {
+        opts.area.classList.toggle("stale", !ok);
+        if (ok) opts.area.dataset.updated = Date.now();
+      }
       if (stopped) return;
       if (again) {
         again = false;

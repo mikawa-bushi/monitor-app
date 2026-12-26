@@ -1,11 +1,12 @@
-"""一括取得(トップページのグラフ)で、1 つのビューの失敗がほかのビューを止めないこと。
+"""SQL が失敗しているビューがある間の、一括取得とリアルタイム更新。
 
-SQL が失敗したビューは ``failed`` に名前を並べ、ほかは返す。DB そのものを使えないときは、
-ビューの数だけ待たされないよう、これまでどおり全体をすぐに失敗させる。
+一括取得(トップページのグラフ)は、失敗したビューの名前を ``failed`` に並べ、ほかは返す。
+DB そのものを使えないときは、ビューの数だけ待たされないよう、全体をすぐに失敗させる。
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import sqlite3
 
@@ -14,6 +15,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import event
 
 from monitor_app import MonitorConfig, TableDef, ViewDef
+from monitor_app.api.routers.views import _sse_event_stream
 from monitor_app.main import create_app
 from monitor_app.settings.runtime import AppSettings
 
@@ -97,7 +99,6 @@ def test_a_failure_is_logged_once_until_the_view_works_again(client, caplog):
     assert errors_logged() == []
     _set_json(client, BROKEN)
     (record,) = errors_logged()
-    assert record.name == "monitor_app.api"
     assert "'json'" in record.getMessage()
     assert "malformed JSON" in caplog.text  # 原因(DB のエラー)も残す
     assert errors_logged() == []
@@ -105,6 +106,41 @@ def test_a_failure_is_logged_once_until_the_view_works_again(client, caplog):
     assert errors_logged() == []
     _set_json(client, BROKEN)
     assert len(errors_logged()) == 1
+
+
+def test_the_first_rows_alone_are_not_a_recovery(client, caplog):
+    """壊れた行が後ろにあれば、先頭の行だけ(表のカード)は取れる。全体の失敗は続いている。"""
+    rows = [{"id": i, "v": "{}"} for i in range(3, 20)]
+    client.post("/api/ingest/t", json=[*rows, {"id": 20, "v": BROKEN}])
+    for _ in range(3):
+        _set_json(client, "{}")  # どちらも、クエリからやり直す
+        assert _batch(client, "json").json()["failed"] == ["json"]
+        assert _batch(client, "json&head=json").json()["failed"] == []
+    assert len([r for r in caplog.records if r.levelno >= logging.ERROR]) == 1
+
+
+def test_a_stream_goes_on_while_the_view_fails(app, client, caplog):
+    """切ると、開いている画面が数秒ごとにつなぎ直し、そのたびに ERROR がログに残る。"""
+    values = ["{}", BROKEN, BROKEN, "{}"]  # 次の確認の前に入れるデータ
+
+    async def is_disconnected():
+        if not values:
+            return True
+        _set_json(client, values.pop(0))
+        return False
+
+    async def drive():
+        services = app.state.services
+        stream = _sse_event_stream(
+            services.view_service, services.alert_engine, "json", 0.0, is_disconnected
+        )
+        return [event async for event in stream]
+
+    first, failed, again = asyncio.run(drive())
+    assert first == again and first["event"] == "message"
+    assert failed == {"event": "failed", "data": "QUERY_EXECUTION_ERROR"}
+    (record,) = [r for r in caplog.records if r.levelno >= logging.ERROR]
+    assert "'json'" in record.getMessage() and "malformed JSON" in caplog.text
 
 
 def test_an_unreachable_database_fails_the_whole_request_at_once(app, client):

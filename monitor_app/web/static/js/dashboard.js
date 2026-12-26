@@ -1,11 +1,11 @@
 // ダッシュボード(トップページ)。
-// アラートの行(#alert-banner)と最終更新の時刻(#status-bar)を /api/alerts から描き、グラフと表の
-// カード(#dashboard-grid)を並べる。数字のカードは kpis.js が描く。
+// アラートの行(#alert-banner)を /api/alerts から描き、グラフと表のカード(#dashboard-grid)を並べる。
+// 数字のカード(#kpi-grid)は kpis.js が描く。その 3 つの、最終更新の時刻を書く(#status-bar)。
 //
 // #dashboard-config の JSON: { columns: int, views: [{name, title, chart, table, width}], kpis, alert_display }
 //
 // 取得は MonitorCore.poll(前回の取得が終わるまで次を始めない。失敗時は間隔を伸ばす)。
-// 応答が前回と同じなら描き直さない(「最終更新」の時刻だけ進める)。
+// 応答が前回と同じなら描き直さない。
 // core.js・alerts-ui.js・dashboard-cards.js の後に読み込む。
 
 (function () {
@@ -14,7 +14,7 @@
   var Core = window.MonitorCore;
   var config = JSON.parse(document.getElementById("dashboard-config").textContent);
 
-  // ---- アラートと最終更新の時刻 --------------------------------------
+  // ---- アラート --------------------------------------------------------
   var statusBar = document.getElementById("status-bar");
   var interval = parseInt(statusBar.dataset.refreshInterval, 10);
 
@@ -27,12 +27,6 @@
   unshownEl.hidden = true;
   bannerEl.after(unshownEl);
   var alertTracker = Core.tracker();
-  var lastUpdate = ""; // 最後に成功した時刻(失敗中に時刻だけ進まないように)
-
-  function setStatus(text, stale) {
-    statusBar.textContent = text;
-    statusBar.classList.toggle("stale", stale);
-  }
 
   async function loadAlerts() {
     try {
@@ -44,16 +38,35 @@
         if (noAlertsEl) noAlertsEl.hidden = body.alerts.length > 0;
       }
     } catch (e) {
-      // 取得・描画の失敗時は、出ているアラートを残しつつ stale を示す(#E9)。「アラートは
-      // ありません」は、確かめられないので消す。描けなかった応答も次の取得で描き直す
+      // 出ているアラートは残す(#E9)。「アラートはありません」は、確かめられないので消す。
+      // 描けなかった応答も、次の取得で描き直す
       alertTracker.reset();
       if (noAlertsEl) noAlertsEl.hidden = true;
-      setStatus("データを更新できません" + (lastUpdate && "(" + lastUpdate + ")"), true);
-      return false;
+      throw e;
     }
-    lastUpdate = "最終更新 " + new Date().toLocaleTimeString("ja-JP", { hour12: false });
-    setStatus(lastUpdate, false);
-    return true;
+  }
+
+  // ---- 最終更新の時刻 --------------------------------------------------
+  // アラート・数字・グラフと表は、別々に取得する。いちばん古いものの時刻を書く(どれかを取れない
+  // 間に、時刻だけが進まないように)。class と data-updated は MonitorCore.poll が付ける
+  function watchUpdates(areas) {
+    function show() {
+      var oldest = Math.min(...areas.map((area) => Number(area.dataset.updated || 0)));
+      var last = "";
+      if (oldest > 0) {
+        last = "最終更新 " + new Date(oldest).toLocaleTimeString("ja-JP", { hour12: false });
+      }
+      var stale = areas.some((area) => area.classList.contains("stale"));
+      if (!stale) statusBar.textContent = last || "読み込み中";
+      else if (last) statusBar.textContent = "データを更新できません(" + last + ")";
+      else statusBar.textContent = "データを取得できません";
+      statusBar.classList.toggle("stale", stale);
+    }
+    var observer = new MutationObserver(show);
+    areas.forEach((area) => {
+      observer.observe(area, { attributeFilter: ["class", "data-updated"] });
+    });
+    show();
   }
 
   // ---- グラフと表のカード --------------------------------------------
@@ -70,8 +83,11 @@
 
   // ---- 初期化 ---------------------------------------------------------
   function init() {
-    Core.poll(loadAlerts, interval);
-    var grid = document.getElementById("dashboard-grid"); // カードが 1 枚も無ければ、要素も無い
+    // カードが 1 枚も無ければ、要素も無い
+    var kpiGrid = document.getElementById("kpi-grid");
+    var grid = document.getElementById("dashboard-grid");
+    watchUpdates([bannerEl, kpiGrid, grid].filter(Boolean));
+    Core.poll(loadAlerts, interval, { area: bannerEl });
     if (grid) showCards(grid);
   }
 

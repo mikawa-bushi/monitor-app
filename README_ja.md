@@ -747,7 +747,7 @@ DB が `SELECT 1` に応答すれば `200`、応答しなければ `503`(`"statu
 | `POST /api/ingest/{table}` | 一括登録(オブジェクト 1 つか配列)。`?on_conflict=error`(既定。主キーの重複は `409` で何も保存しない)/ `ignore`(既にあるキーは読み飛ばす。再送しても安全)/ `update`(上書き) |
 | `GET /api/views/{view}` | ビューのデータ(`?limit=`、`?offset=`。`?offset=` は `?limit=` と一緒のときだけ効く)。`ETag` を返し、変わっていなければ `304` |
 | `GET /api/views/batch?names=a,b` | 複数のビューを 1 回で取得。`&head=b` を付けると、`b` は先頭の 10 行だけを返す(アラートは評価しない)。クエリが失敗したビューは `failed` に名前を並べ、ほかのビューは返す |
-| `GET /api/views/{view}/stream` | リアルタイム更新(Server-Sent Events) |
+| `GET /api/views/{view}/stream` | リアルタイム更新(Server-Sent Events)。データかアラートが変わったら `message`(中身は `GET /api/views/{view}` と同じ JSON)、データを取得できなければ `failed`(取れるようになれば `message` が届く)、設定が変わったら `reload` を送る(配信はそこで終わる) |
 | `GET /api/views/{view}/export` | `?format=csv`(既定)か `xlsx`。`xlsx` の extra が無いときの `xlsx` と、ほかの値では CSV を返す。`?bom=1` で UTF-8 の BOM を付ける(Excel で日本語が化けない)。`=` `+` `-` `@` で始まる文字列は、表計算ソフトが数式として実行しない形で書き出す。`?raw=1` なら保存した値そのまま |
 | `GET /api/kpis`、`/api/alerts`、`/api/schema` | KPI の値・発生中のアラート・表定義 |
 | `GET /api/audit` | 変更履歴(`?table=`、`?limit=`)。`MONITOR_AUDIT_ENABLED=true` のとき |

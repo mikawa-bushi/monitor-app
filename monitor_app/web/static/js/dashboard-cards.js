@@ -4,8 +4,8 @@
 //       ビュー 1 つのカードを作る。戻り値の node を画面に置く。
 //       view: { name, title, chart(ChartDef), table(true なら、グラフではなく先頭の行の表) }
 //   MonitorCards.feed(grid, interval, current)
-//       current() が返すカードのデータを、1 回の要求でまとめて取り続けて描く。取れない間は grid に
-//       クラス stale を付ける。戻り値は MonitorCore.poll と同じ。
+//       current() が返すカードのデータを、1 回の要求でまとめて取り続けて描く。取れない間は、前の
+//       データを残し、grid にクラス stale が付く。戻り値は MonitorCore.poll と同じ。
 //
 // core.js の後に読み込む。グラフには chart-view.js(と Chart.js)、表には table-render.js が要る。
 
@@ -68,7 +68,7 @@
 
     async function load() {
       const cards = current();
-      if (cards.length === 0) return true;
+      if (cards.length === 0) return;
       const added = cards.filter((card) => !drawn.includes(card));
       if (added.length > 0) tracker.reset(); // 前と同じ応答でも、足したカードには描く
       const names = (list) => list.map((card) => encodeURIComponent(card.name)).join(",");
@@ -86,16 +86,13 @@
         }
       } catch (e) {
         tracker.reset(); // 描けなかった応答は、次の取得で描き直す
-        grid.classList.add("stale"); // 前のデータは残し、古いことを示す(#E9)
         if (!body) added.forEach((card) => card.fail());
-        return false;
+        throw e;
       }
       drawn = cards;
-      grid.classList.remove("stale");
-      return true;
     }
 
-    return Core.poll(load, interval);
+    return Core.poll(load, interval, { area: grid });
   }
 
   window.MonitorCards = { create: create, feed: feed };

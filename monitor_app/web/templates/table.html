@@ -24,6 +24,7 @@
     #status, #status-text … 接続状態インジケータ
     #thead-row       … 見出し行(<th> をここに追加)
     #tbody           … データ行(<tr> をここに追加)
+    #table-message   … 最初のデータが届くまで、表の代わりに出す文
     #row-count       … 「表で見る」に添える行数(chart 付き時のみ)
     #chart           … グラフを作る場所(chart 付き時のみ)
     #chart-config    … ChartDef JSON(chart 付き時のみ)
@@ -60,6 +61,17 @@
    (critical は alerts-ui.js が role="alert" にして割り込みで通知する)。 #}
 <div id="alert-banner" class="alert-banner" aria-live="polite" hidden></div>
 
+{% set table %}
+<div class="card">
+    <div class="table-wrap">
+        <table class="data" id="data-table">
+            <thead><tr id="thead-row"></tr></thead>
+            <tbody id="tbody"></tbody>
+        </table>
+        <p id="table-message" class="empty">読み込み中</p>
+    </div>
+</div>
+{% endset %}
 {% if has_chart %}
 {# chart 付きビュー: チャートを主役として最上部に表示し、テーブルは折りたたみ。 #}
 <div id="chart" class="card chart-card"></div>
@@ -67,25 +79,10 @@
 
 <details class="table-collapse">
     <summary><span>表で見る<span id="row-count"></span></span></summary>
-    <div class="card">
-        <div class="table-wrap">
-            <table class="data" id="data-table">
-                <thead><tr id="thead-row"></tr></thead>
-                <tbody id="tbody"></tbody>
-            </table>
-        </div>
-    </div>
+    {{ table }}
 </details>
 {% else %}
-{# chart なしビュー: 従来どおりテーブルを直接表示(折りたたまない)。 #}
-<div class="card">
-    <div class="table-wrap">
-        <table class="data" id="data-table">
-            <thead><tr id="thead-row"></tr></thead>
-            <tbody id="tbody"></tbody>
-        </table>
-    </div>
-</div>
+{{ table }}
 {% endif %}
 
 {# JS への設定受け渡し用。画面には表示しない(hidden)。 #}
