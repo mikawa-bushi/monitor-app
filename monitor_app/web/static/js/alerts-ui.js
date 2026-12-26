@@ -4,6 +4,7 @@
 // 使い方:
 //   const ui = MonitorAlerts.create(bannerElement, opts);
 //   ui.update(payload.alerts);   // いま出ているすべてのアラート。返り値は、見せない設定の件数
+//   MonitorAlerts.watch(show, ms)  … アラートだけを ms ごとに取得して show に渡す
 //   MonitorAlerts.row(alert, opts) … 1 件の行(<li>)だけ
 //   MonitorAlerts.chip(level)      … 重大さの絵と言葉だけ
 //
@@ -14,7 +15,7 @@
 // 6 行目からは「ほか N 件を見る」にたたむ。
 //   opts.display         … 重大さごとの見せ方(config.py の alert_display)。"rows" は 1 件ずつ、
 //                          "summary" は 1 行にまとめ、開くと 1 件ずつ、"off" は画面にも
-//                          ブラウザ通知にも出さない(「確認できない」だけは、いつも出す)
+//                          ブラウザ通知にも出さない(「確認できない」の行だけは、いつも出す)
 //   opts.view            … このページが表示しているビュー。その行にはリンクを付けない
 //   opts.links === false … リンクにせず、画面の名前だけを書く(大型表示)
 //
@@ -88,7 +89,8 @@
   }
 
   // 「確認できないアラートがあります」。列が空なのは、これだけ。重大なアラートも確かめられて
-  // いないかもしれないので、「出さない」設定に従わない
+  // いないかもしれないので、「出さない」設定に従わず、行に出す。ブラウザ通知にはしない
+  // (少しの間だけ取れないこともあり、本当の異常の通知が埋もれる)
   function isUnchecked(alert) {
     return alert.column === "";
   }
@@ -143,13 +145,31 @@
 
       // 新規アラートが増えていれば、一番重いものをブラウザ通知(初回描画は対象外)。
       // 音は鳴らさない(現場の要望によりアラーム音は廃止。表示と通知のみ)。
-      const fresh = known && alerts.find((a) => known.indexOf(alertKey(a)) === -1);
+      const isFresh = (a) => !isUnchecked(a) && known.indexOf(alertKey(a)) === -1;
+      const fresh = known && alerts.find(isFresh);
       if (fresh) notify(fresh);
       known = alerts.map(alertKey);
       return all.length - alerts.length;
     }
 
     return { update: update };
+  }
+
+  // アラートは、ビューのデータと一緒に届く。そのビューを取れない間も、応答が返らない間も、ほかの
+  // 画面の重大なアラートを出せるように、アラートだけも取得する。データと一緒に届いたアラートは
+  // receive で渡す(取得を待つ間に届いていたら、そちらが新しい)
+  function watch(show, ms) {
+    let received = 0;
+    function receive(alerts) {
+      received += 1;
+      show(alerts);
+    }
+    const poller = Core.poll(async function () {
+      const before = received;
+      const body = await Core.getJson("/api/alerts");
+      if (received === before) receive(body.alerts);
+    }, ms);
+    return { receive: receive, start: poller.start, stop: poller.stop };
   }
 
   // 通知許可はロード時に勝手に要求せず、ユーザー操作(明示ボタン)を起点にする(#U4)。
@@ -175,6 +195,7 @@
     chip: chip,
     row: makeRow,
     create: create,
+    watch: watch,
     requestPermission: requestPermission,
   };
 })();

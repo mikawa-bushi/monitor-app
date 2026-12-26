@@ -4,16 +4,16 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import vm from "node:vm";
 
-import { FakeElement, fakeDocument, run } from "./fakes.mjs";
+import { FakeElement, fakeClock, fakeDocument, flush, run } from "./fakes.mjs";
 
-function load() {
+function load(globals = {}) {
   const notified = [];
   function Notification(title, options) {
     notified.push(title + ": " + options.body);
   }
   Notification.permission = "granted";
   const window = { Notification };
-  const context = vm.createContext({ window, document: fakeDocument(), Notification });
+  const context = vm.createContext({ window, document: fakeDocument(), Notification, ...globals });
   run("core.js", context);
   run("alerts-ui.js", context);
   const banner = new FakeElement("div");
@@ -167,14 +167,14 @@ test("出さない重大さは、行にも通知にも出さず、その件数�
   assert.deepEqual(notified, ["お知らせ: c"]);
 });
 
-test("確認できないアラートがあることは、「注意」を出さない設定でも出す", () => {
+test("確認できないアラートがあることは、「注意」を出さない設定でも行に出し、通知はしない", () => {
   const { MonitorAlerts, banner, notified } = load();
   const ui = MonitorAlerts.create(banner, { display: { warning: "off" } });
   ui.update([]);
   const unchecked = alert("warning", "確認できない", { column: "" });
   assert.equal(ui.update([alert("warning", "a"), unchecked]), 1);
   assert.deepEqual(texts(banner, ".alert-text"), ["確認できない 3 件"]);
-  assert.deepEqual(notified, ["注意: 確認できない"]);
+  assert.deepEqual(notified, []);
 });
 
 test("同じ列・同じ文でも、重さの違うアラートが増えたら通知する", () => {
@@ -183,4 +183,27 @@ test("同じ列・同じ文でも、重さの違うアラートが増えたら�
   ui.update([alert("warning", "温度が高い")]);
   ui.update([alert("warning", "温度が高い"), alert("critical", "温度が高い")]);
   assert.deepEqual(notified, ["重大: 温度が高い"]);
+});
+
+test("取得を待つ間にデータと一緒に届いたアラートを、古い応答で上書きしない", async () => {
+  const clock = fakeClock();
+  const answers = [];
+  const fetch = () =>
+    new Promise((resolve) => {
+      answers.push((alerts) =>
+        resolve({ ok: true, headers: { get: () => null }, json: async () => ({ alerts }) })
+      );
+    });
+  const { MonitorAlerts } = load({ fetch, ...clock });
+  const shown = [];
+  const feed = MonitorAlerts.watch((alerts) => shown.push(...alerts), 1000);
+  feed.receive(["新しい"]);
+  answers[0](["古い"]);
+  await flush();
+  assert.deepEqual(shown, ["新しい"]);
+
+  await clock.advance(1000);
+  answers[1](["次"]);
+  await flush();
+  assert.deepEqual(shown, ["新しい", "次"]);
 });
