@@ -114,6 +114,23 @@ test("getJson() skips unchanged responses by ETag, else by body", async () => {
   assert.equal(await core.getJson("/x", noEtag), core.UNCHANGED);
 });
 
+test("holdReload() reports each change of the settings instead of reloading", async () => {
+  const configs = ["v1", "v2", "v2", "v3"];
+  const { core, reloads } = load({
+    revision: "v1",
+    fetchImpl: async () => response('{"a":1}', { config: configs.shift() }),
+  });
+  let changes = 0;
+  core.holdReload(() => (changes += 1));
+  const seen = [];
+  while (configs.length) {
+    assert.deepEqual(await core.getJson("/x"), { a: 1 }); // データはそのまま使える
+    seen.push(changes);
+  }
+  assert.deepEqual(seen, [0, 1, 1, 2]);
+  assert.deepEqual(reloads, []);
+});
+
 test("getJson() rejects HTTP errors and forces the next render", async () => {
   const replies = [];
   const { core } = load({ fetchImpl: async () => replies.shift() });

@@ -40,8 +40,8 @@ Open http://127.0.0.1:9990. What to look at:
   The link in a row opens its table. About 90 seconds later a delivery arrives and the
   safety-stock row clears.
 - **Other screens**: `/kiosk` (wallboard; it stays on the view with the critical alert)
-  and `/form/movements` (entry form). When the demo runs on your own PC, `/settings`
-  (edit settings in the browser) works too.
+  and `/form/movements` (entry form). When the demo runs on your own PC, the dashboard's
+  「レイアウトを編集」 (Edit layout) and `/settings` (edit settings in the browser) work too.
 
 The data lives in a temporary database that is deleted on exit. At start the demo
 prints where its `config.py` is.
@@ -87,7 +87,7 @@ Coming from 2.3? Read **Upgrading from 2.3.x** below.
 | CSV dashboard without a config file | Types, keys, charts and KPI cards are inferred from the data | `monitor-app serve FOLDER` |
 | One declarative config file | Tables, views (any SQL `SELECT`), cell styles, alerts, KPIs, forms; validated at startup, typos reported with the line number | `config.py` + `monitor-app check` |
 | Live updates | Server-Sent Events push changes to the browser; polling fallback | default (`refresh_mode="sse"` or `"polling"`) |
-| Dashboard | Home page with alerts, KPI cards that say whether the target is met, chart and table cards (1–4 columns) and grouped links to the other pages; light and dark theme | `dashboard=DashboardConfig(...)` |
+| Dashboard | Home page with alerts, KPI cards that say whether the target is met, chart and table cards (1–4 columns) and grouped links to the other pages; drag the cards on the screen to change their order and width; light and dark theme | 「レイアウトを編集」 (Edit layout, `/?edit=1`) or `dashboard=DashboardConfig(...)` |
 | Andon wallboard | Full-screen rotating views with a green/amber/red status light; a critical alert brings up its view and keeps it there | `/kiosk`, `kiosk=KioskConfig(...)` |
 | Trend / SPC charts | Line and bar charts with upper limit, lower limit and target lines; click a name in the legend to hide or show its line | `ViewDef(chart=ChartDef(...))` |
 | Threshold alerts | Rows at the top of the pages (most severe first, each with a link to its table), browser notification, webhook (Slack, Teams), e-mail; notified once per change, retried on failure | `alerts=[AlertRule(...)]` |
@@ -555,7 +555,7 @@ When a table has more rows than fit the screen, a line below it says so: `ほか
 ("8 more of 17 rows"). Nobody scrolls a wallboard, so sort the view with `ORDER BY` to put
 the rows that matter first.
 
-**`DashboardConfig`** (`dashboard=...`)
+**`DashboardConfig`** (`dashboard=...`; every key can also be changed on the screen with 「レイアウトを編集」, Edit layout)
 
 | Key | Default | Description |
 |---|---|---|
@@ -626,9 +626,24 @@ it 「v1 形式」, the v1 format) still loads; see **Migrating from v0.x** belo
 
 ## 🖱 Change settings and upload CSV files in the browser
 
-The **Settings** page (「設定」 in the sidebar, `/settings`) changes the following without
-editing `config.py`. Saving applies the change at once, without restarting the server,
-and open pages (the wallboard too) reload themselves.
+Change settings on the screen without editing `config.py`. Saving applies the change at
+once, without restarting the server, and open pages (the wallboard too) reload themselves.
+
+**The dashboard layout** is changed with 「レイアウトを編集」 (Edit layout, `/?edit=1`) at the
+top right of the dashboard, on the real cards:
+
+- Drag a card by its dotted grip with the mouse or a finger, or move it one place at a
+  time with the arrow buttons. Everything works with the keyboard alone, too.
+- Choose for each card whether it is a chart or a table, and its width. Choose the number
+  of charts per row (1–4) at the top right.
+- 「隠す」 (Hide) moves a card to 「出していないカード」 (Cards not shown) at the bottom. Press it
+  there to put it on the dashboard. Views without a chart are listed there as well and
+  become table cards.
+- 「保存」 (Save) changes the dashboard for everyone (not the wallboard). 「やめる」 (Quit)
+  changes nothing. 「最初の配置に戻す」 (Back to the first layout) followed by a save returns
+  to the layout in `config.py`.
+
+**All other settings** are on the **Settings** page (「設定」 in the sidebar, `/settings`):
 
 | Tab | What you can change |
 |---|---|
@@ -636,7 +651,7 @@ and open pages (the wallboard too) reload themselves.
 | Views | Title, description, group, row limit, SQL, column labels, cell styles, chart (control and target lines); add and delete views |
 | KPIs | Title, SQL, unit, target, number format, linked view; add and delete KPIs |
 | Alerts | View, column, condition, value, level, message, channels; add and delete alerts |
-| Wallboard and dashboard | Wallboard rotation, theme and views; how many charts per row on the home page and which ones |
+| Wallboard | Rotation, theme and views |
 
 - Tables, `sources` and the favicon stay in `config.py` (changing them would
   rebuild tables or read files on the server).
@@ -652,7 +667,8 @@ and open pages (the wallboard too) reload themselves.
   `SELECT` with no `;` (not even inside quotes or comments; a trailing one is
   fine) and runs read-only. Put SQL that needs `;` in `config.py`.
 - If someone else saved in the meantime, the save is refused and the page asks
-  you to reload. With `MONITOR_AUDIT_ENABLED=true` changes go to the audit log
+  you to reload (for the dashboard layout, only if they changed the layout too).
+  With `MONITOR_AUDIT_ENABLED=true` changes go to the audit log
   (`/api/audit?table=_settings`).
 - If a view, KPI or chart that was changed in the browser is later removed from
   `config.py`, only the changes to it (title, alerts, its place on the
@@ -671,7 +687,7 @@ skipped with a warning that names the line, and the other rows are imported. Cho
 **append** (rows whose key exists are skipped) or **replace** (all rows become the CSV's
 rows). The uploaded file is not kept on the server.
 
-**Who can use them.** Settings and CSV upload are *admin features*:
+**Who can use them.** Settings, the dashboard layout and CSV upload are *admin features*:
 
 | Configuration | Who can use the admin features |
 |---|---|
@@ -708,7 +724,7 @@ setting) or set them as environment variables, which win over `.env`.
 | **Security** | | |
 | `MONITOR_API_KEY` | (unset) | Turns on authentication: writes (API, forms, ingest) need the key — `X-API-Key` header, or a login in the browser (the session lasts 12 hours). Use 16 or more random characters; `monitor-app deploy` writes one into `.env`. An empty value counts as unset. |
 | `MONITOR_PROTECT_READS` | `false` | Require the key for reading too (pages, read APIs and the API documentation). Has no effect unless `MONITOR_API_KEY` is set (with `MONITOR_ADMIN_KEY` alone, reading and writing need no key). |
-| `MONITOR_ADMIN_KEY` | (unset) | Key for the admin features only (settings page, CSV upload). When set, they accept this key and nothing else; logging in with it also allows reading and writing. Unset: `MONITOR_API_KEY` works. See **Change settings and upload CSV files in the browser** above. |
+| `MONITOR_ADMIN_KEY` | (unset) | Key for the admin features only (settings page, dashboard layout, CSV upload). When set, they accept this key and nothing else; logging in with it also allows reading and writing. Unset: `MONITOR_API_KEY` works. See **Change settings and upload CSV files in the browser** above. |
 | `MONITOR_ALLOWED_HOSTS` | (unset) | Host names the server answers to (comma list; `*.example.com` matches subdomains, `*` turns the check off). Unset: a server that listens on `127.0.0.1` refuses host names other than `localhost`, its own names and IP addresses (DNS-rebinding protection); a server that listens on `0.0.0.0` or another address, and the reverse-proxy setups below, are not checked. A list is enforced on every interface. |
 | `MONITOR_CORS_ORIGINS` | `[]` | Other web origins allowed to call the API, as JSON: `["http://localhost:3000"]`. Empty = same origin only. |
 | **CSV import** | | |
@@ -1022,6 +1038,7 @@ It answers `200` when the database responds to `SELECT 1` and `503` (with
 | Path | Description |
 |---|---|
 | `/` | Dashboard (home page): alerts, KPI cards, chart and table cards, links to the other pages and to the entry forms |
+| `/?edit=1` | Edit the dashboard layout (admin feature; a server without admin features shows the ordinary dashboard) |
 | `/table/{view}` | Live table / chart page |
 | `/kiosk` | Andon wallboard (full screen, rotating). Without `kiosk=` it rotates all views every 15 seconds in the dark theme |
 | `/form/{table}` | Operator entry form, for every table. `TableDef.form` adds a link on the home page and customises the form |

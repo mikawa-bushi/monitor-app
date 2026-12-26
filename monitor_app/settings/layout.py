@@ -9,7 +9,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .declarative import CardWidth, DashboardCard, MonitorConfig
+from .declarative import (
+    CardWidth,
+    DashboardCard,
+    DashboardConfig,
+    DashboardKpi,
+    MonitorConfig,
+)
 
 
 @dataclass(frozen=True)
@@ -87,4 +93,30 @@ def dashboard_layout(config: MonitorConfig) -> DashboardLayout:
         spare_cards=spare_cards,
         unknown_views=unknown_views,
         unknown_kpis=[n for n in kpis if n not in config.kpis],
+    )
+
+
+def full_layout(config: MonitorConfig) -> DashboardConfig:
+    """今の並びを、すべてのビューと KPI を書いた ``dashboard`` の設定で返す。
+
+    出すものが先、隠すものが後。編集の画面(/?edit=1)は、これを書き換えて保存する。
+    """
+    layout = dashboard_layout(config)
+    cards = [(card, False) for card in layout.cards]
+    cards += [(card, True) for card in layout.spare_cards]
+    kpis = [(name, False) for name in layout.kpis]
+    kpis += [(name, True) for name in layout.hidden_kpis]
+    return DashboardConfig(
+        views=config.dashboard.views,
+        columns=layout.columns,
+        cards=[
+            DashboardCard(
+                view=card.view,
+                hidden=hidden,
+                as_table=card.table and config.views[card.view].chart is not None,
+                width=card.width,
+            )
+            for card, hidden in cards
+        ],
+        kpis=[DashboardKpi(kpi=name, hidden=hidden) for name, hidden in kpis],
     )

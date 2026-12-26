@@ -413,7 +413,7 @@ textarea:focus {
 }
 
 .page-head__main { flex: 1 1 20rem; min-width: 0; }  /* タイトルと補足をまとめる左側ブロック */
-.page-head__actions { display: flex; align-items: center; gap: 8px; }
+.page-head__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 
 .page-head h1 {
   margin: 0;
@@ -474,13 +474,13 @@ textarea:focus {
   background: var(--surface);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow);
+  overflow-wrap: anywhere; /* 空白の無い長い名前も、カードの幅で折り返す */
 }
 
-/* 縦の flex にするのは、中の要素の上下の余白を重ねずに足すため。長い語はカードの幅で折り返す */
+/* 縦の flex にするのは、中の要素の上下の余白を重ねずに足すため */
 .card {
   display: flex;
   flex-direction: column;
-  overflow-wrap: break-word;
   overflow: hidden;
 }
 

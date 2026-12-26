@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 
 import pytest
 from fastapi.testclient import TestClient
@@ -559,6 +560,50 @@ def test_reset_returns_to_config_py():
     assert _stored(app) is None
 
 
+def _edit_data(client: TestClient) -> dict:
+    """ダッシュボードの編集の画面に渡している JSON。"""
+    html = client.get("/?edit=1").text
+    return json.loads(re.search(r'id="edit-data"[^>]*>(.*?)</script>', html, re.S)[1])
+
+
+def test_first_layout_of_the_editor_is_the_one_in_config_py():
+    """最初の配置に戻して保存すると、ダッシュボードについては何も残らない。"""
+    first = DashboardConfig(columns=2, cards=[DashboardCard(view="hot", width="wide")])
+    app = _app(_config(dashboard=first))
+    client = TestClient(app)
+    change = {"columns": 1, "cards": [{"view": "latest"}], "kpis": [{"kpi": "count"}]}
+    assert _patch(client, {"app_title": "A", "dashboard": change}).status_code == 200
+
+    edit = _edit_data(client)
+    assert [card["view"] for card in edit["layout"]["cards"]] == ["latest", "hot"]
+    assert [card["view"] for card in edit["first"]["layout"]["cards"]] == [
+        "hot",
+        "latest",
+    ]
+    res = _patch(client, {"dashboard": edit["first"]["dashboard"]}, edit["revision"])
+    assert res.status_code == 200, res.text
+    assert app.state.config.dashboard == first
+    assert _stored(app) == {"app_title": "A"}
+
+
+def test_first_layout_of_the_editor_works_without_a_view_deleted_on_the_screen():
+    """config.py の dashboard.views に、設定ページで消したビューの名前が残っている。"""
+    chart = ChartDef(x="line", y="temp")
+    views = {
+        name: ViewDef(query="SELECT line, temp FROM readings", chart=chart)
+        for name in ("hot", "latest")
+    }
+    config = _config(views=views, dashboard=DashboardConfig(views=list(views)))
+    client = TestClient(_app(config))
+    change = {"views": {"hot": None}, "dashboard": {"views": [], "columns": 1}}
+    assert _patch(client, change).status_code == 200
+
+    first = _edit_data(client)["first"]
+    assert [card["view"] for card in first["layout"]["cards"]] == ["latest"]
+    res = _patch(client, {"dashboard": first["dashboard"]})
+    assert res.status_code == 200, res.text
+
+
 def test_stale_revision_is_refused():
     client = TestClient(_app())
     body = _load(client)
@@ -966,10 +1011,17 @@ def test_no_keys_when_exposed_disables_the_editor(settings_kw):
     page = client.get("/settings")
     assert page.status_code == 200
     assert "MONITOR_ADMIN_KEY" in page.text and "settings-app" not in page.text
+    assert "?edit=1" not in page.text
     upload = client.post(
         "/api/upload/readings", files={"file": ("r.csv", b"id,line,temp\n1,A,1\n")}
     )
     assert upload.status_code == 403
+    # ダッシュボードの編集は、道具も誤りの画面も見せず、いつものダッシュボードを出す
+    for path in ("/", "/?edit=1"):
+        page = client.get(path)
+        assert page.status_code == 200
+        assert "dashboard-config" in page.text and "edit-data" not in page.text
+        assert "レイアウトを編集" not in page.text
 
 
 def test_api_key_protects_the_editor_when_no_admin_key():
@@ -1019,6 +1071,40 @@ def test_admin_key_separates_admins_from_api_key_holders():
     assert client.get("/api/settings").status_code == 401
 
 
+def test_layout_editor_opens_from_the_dashboard_and_the_settings_page():
+    client = TestClient(_app())
+    for path in ("/", "/settings"):
+        assert 'href="/?edit=1"' in client.get(path).text
+    assert "edit-data" in client.get("/?edit=1").text
+    for query in ("edit=", "edit=0", "edit=1x", "edit", "x=1"):
+        assert "dashboard-config" in client.get(f"/?{query}").text
+    # 並べるものが無ければ、編集へは誘わない
+    empty = TestClient(_app(MonitorConfig()))
+    assert "レイアウトを編集" not in empty.get("/").text
+
+
+@pytest.mark.parametrize("protect_reads", [False, True])
+def test_layout_editor_asks_for_the_admin_key_and_comes_back(protect_reads):
+    app = _app(
+        api_key="user-key-123456789",
+        admin_key="admin-key-123456789",
+        protect_reads=protect_reads,
+    )
+    client = TestClient(app)
+    client.post("/api/login", data={"key": "user-key-123456789"})
+    assert "レイアウトを編集" in client.get("/").text
+    client.cookies.clear()
+
+    login = client.get("/?edit=1")  # ログインの画面へ送られる
+    assert login.url.path == "/login"
+    assert "管理者の鍵" in login.text and 'value="/?edit=1"' in login.text
+    page = client.post(
+        "/api/login", data={"key": "admin-key-123456789", "next": "/?edit=1"}
+    )
+    assert str(page.url) == "http://testserver/?edit=1"
+    assert "edit-data" in page.text
+
+
 def test_audit_actor_of_an_admin_login_is_the_ui():
     app = _app(admin_key="admin-key-123456789", audit_enabled=True)
     client = TestClient(app)
@@ -1040,7 +1126,17 @@ def test_admin_session_cookie_cannot_be_replayed_after_logout():
 
 
 @pytest.mark.parametrize(
-    "target", ["//evil.example/x", "https://evil.example", "/a/../b", "/\\evil", "x"]
+    "target",
+    [
+        "//evil.example/x",
+        "https://evil.example",
+        "/a/../b",
+        "/\\evil",
+        "x",
+        "/?edit=2",
+        "/?edit=1&next=//evil.example",
+        "/settings?edit=1",
+    ],
 )
 def test_login_next_only_returns_inside_the_app(target):
     client = TestClient(_app(api_key="user-key-123456789"))

@@ -361,13 +361,26 @@ def browser(tmp_path_factory):
         shutil.rmtree(profile, ignore_errors=True)
 
 
-@pytest.fixture
-def tab(browser):
+@contextlib.contextmanager
+def _new_tab(browser: Cdp) -> Iterator[Tab]:
     context = browser.send("Target.createBrowserContext")["browserContextId"]
     page = Tab(browser, context)
     yield page
     page.close()
     browser.send("Target.disposeBrowserContext", {"browserContextId": context})
+
+
+@pytest.fixture
+def tab(browser):
+    with _new_tab(browser) as page:
+        yield page
+
+
+@pytest.fixture
+def other_tab(browser):
+    """別の人の画面(ログインも別)。"""
+    with _new_tab(browser) as page:
+        yield page
 
 
 def _url(port: int, path: str) -> str:
@@ -1165,24 +1178,32 @@ def test_lines_go_straight_from_point_to_point(charts, tab):
     assert _gap(tab, "--series-1", 90, points=(0, 1)) <= 2
 
 
-def test_legend_button_hides_and_shows_its_line_by_keyboard(charts, tab):
-    def press_space():
-        key = {"key": " ", "code": "Space", "windowsVirtualKeyCode": 32}
-        tab.send("Input.dispatchKeyEvent", {"type": "keyDown", "text": " ", **key})
-        tab.send("Input.dispatchKeyEvent", {"type": "keyUp", **key})
+def _key(tab: Tab, key: str) -> None:
+    """キーボードのキーを押して離す。"""
+    code, text = {
+        " ": (32, " "),
+        "Enter": (13, "\r"),
+        "Escape": (27, ""),
+        "Tab": (9, ""),
+    }[key]
+    event = {"key": key, "code": key.strip() or "Space", "windowsVirtualKeyCode": code}
+    tab.send("Input.dispatchKeyEvent", {"type": "keyDown", "text": text, **event})
+    tab.send("Input.dispatchKeyEvent", {"type": "keyUp", **event})
 
+
+def test_legend_button_hides_and_shows_its_line_by_keyboard(charts, tab):
     button = 'document.querySelectorAll(".chart-legend button")[1]'
     for view, top_without_limit in (("usage", 100), ("one", 40)):
         _open_chart(tab, charts, f"/table/{view}")
         assert tab.eval(f"{button}.innerText.trim()") == "上限 90"
         assert _gap(tab, "--critical", 90) <= 8
         tab.eval(f"{button}.focus(); 1")
-        press_space()
+        _key(tab, " ")
         assert tab.eval(f"{button}.getAttribute('aria-pressed')") == "false"
         assert _gap(tab, "--critical", 90) > 200
         # 消した上限のために、縦軸を広げておかない
         assert tab.eval(f"{CHART}.scales.y.max") == top_without_limit
-        press_space()
+        _key(tab, " ")
         assert tab.eval(f"{button}.getAttribute('aria-pressed')") == "true"
         assert _gap(tab, "--critical", 90) <= 8
 
@@ -1422,14 +1443,19 @@ def _texts(tab: Tab, selector: str) -> list[str]:
     )
 
 
-def _open_board(tab: Tab, port: int) -> None:
-    """ダッシュボードを開き、全部のカードにデータが届くのを待つ。"""
-    tab.goto(_url(port, "/"))
+def _cards_drawn(tab: Tab) -> None:
+    """全部のカードにデータが届くのを待つ。"""
     tab.wait_for(
-        '!!document.querySelector(".kpi-card, .dash-card")'
+        '!!document.querySelector(".kpi-value, .dash-card")'
+        ' && !document.querySelector(".kpi-card:not(:has(.kpi-value))")'
         ' && ![...document.querySelectorAll(".chart-message")]'
         '.some((message) => message.innerText === "読み込み中")'
     )
+
+
+def _open_board(tab: Tab, port: int) -> None:
+    tab.goto(_url(port, "/"))
+    _cards_drawn(tab)
 
 
 def test_board_without_a_layout_shows_all_charts_and_numbers_in_config_order(
@@ -1584,6 +1610,722 @@ def test_table_cards_are_readable_in_both_themes(board, tab):
 
 
 # ---------------------------------------------------------------------------
+# ダッシュボードの並びの編集(/?edit=1)
+# ---------------------------------------------------------------------------
+#: BOARD_CONFIG のまま(何も保存していないとき)に出るカード
+CHARTS = ["時間帯別の出荷", "日別の出荷", "棚列別の保管率"]
+NUMBERS = ["本日の出荷", "本日の入荷", "安全在庫割れ"]
+
+
+class Pointer:
+    """マウス(touch=True なら指)。ページには、本物の入力として届く。"""
+
+    def __init__(self, tab: Tab, *, touch: bool = False) -> None:
+        self.tab = tab
+        self.touch = touch
+        self.at = (0.0, 0.0)
+
+    def _send(self, kind: str) -> None:
+        x, y = self.at
+        if self.touch:
+            points = [] if kind in ("End", "Cancel") else [{"x": x, "y": y}]
+            params = {"type": f"touch{kind}", "touchPoints": points}
+            self.tab.send("Input.dispatchTouchEvent", params)
+            return
+        names = {"Start": "mousePressed", "Move": "mouseMoved", "End": "mouseReleased"}
+        params = {"type": names[kind], "x": x, "y": y, "button": "left"}
+        params |= {"buttons": int(kind != "End"), "clickCount": 1}
+        self.tab.send("Input.dispatchMouseEvent", params)
+
+    def press(self, x: float, y: float) -> None:
+        self.at = (x, y)
+        self._send("Start")
+
+    def move(self, x: float, y: float) -> None:
+        from_x, from_y = self.at
+        for step in (0.25, 0.5, 0.75, 1):
+            self.at = (from_x + (x - from_x) * step, from_y + (y - from_y) * step)
+            self._send("Move")
+
+    def release(self) -> None:
+        self._send("End")
+
+    def cancel(self) -> None:
+        """指の操作が、着信などで途切れる。"""
+        self._send("Cancel")
+
+
+def _open_editor(tab: Tab, port: int) -> None:
+    """ログインして編集の画面を開く。"""
+    _login_as_admin(tab, port, "/?edit=1")
+    _cards_drawn(tab)
+
+
+#: 並んでいるカードの名前。つかんでいるカードは除き、それが入る場所は「枠」
+ORDER_JS = """((grid) => [...document.querySelectorAll(grid + " > :not(.lifted)")]
+    .map((el) => el.getAttribute("aria-label") ?? "枠"))"""
+
+
+def _order(tab: Tab, grid: str = "#edit-cards") -> list[str]:
+    return tab.eval(f"{ORDER_JS}('{grid}')")
+
+
+def _grip(tab: Tab, name: str, at: float = 0.5) -> tuple[float, float]:
+    """カードのつまみの真ん中。画面の上から at(0〜1)の高さに来るように、ページを送る。"""
+    x, y = tab.eval(f"""(() => {{
+        const grip = document.querySelector('.edit-item[aria-label="{name}"] .edit-grip');
+        const top = grip.getBoundingClientRect().top - innerHeight * {at};
+        scrollBy({{ top, behavior: "instant" }});
+        const box = grip.getBoundingClientRect();
+        return [box.x + box.width / 2, box.y + box.height / 2]; }})()""")
+    return x, y
+
+
+def _corner(tab: Tab, name: str) -> tuple[float, float]:
+    """カードの左上。"""
+    x, y = tab.eval(f"""(() => {{
+        const item = document.querySelector('.edit-item[aria-label="{name}"]');
+        const box = item.getBoundingClientRect(); return [box.x, box.y]; }})()""")
+    return x, y
+
+
+def _live(tab: Tab) -> str:
+    """読み上げる文。"""
+    return tab.eval('document.getElementById("edit-live").textContent')
+
+
+def _status(tab: Tab) -> str:
+    """下の帯の文。"""
+    return tab.eval('document.getElementById("edit-status").innerText')
+
+
+#: 押すもの → [入っているカードの名前(カードの外なら ""), 名前]
+CALLED_JS = """((el) => [el.closest(".edit-item")?.getAttribute("aria-label") ?? "",
+    el.getAttribute("aria-label") ?? el.innerText.trim().replace(/\\s+/g, " ")])"""
+
+
+def _focus(tab: Tab) -> list[str]:
+    """フォーカスのあるもの([カードの名前, 押すものの名前])。"""
+    return tab.eval(f"{CALLED_JS}(document.activeElement)")
+
+
+def _press_key_on(tab: Tab, name: str, card: str = "") -> None:
+    """Tab キーだけで card の中の name まで進み、Enter を押す。"""
+    for _ in range(100):
+        if _focus(tab) == [card, name]:
+            _key(tab, "Enter")
+            return
+        _key(tab, "Tab")
+    raise AssertionError(f"Tab キーで {card or '画面'} の「{name}」に届きません")
+
+
+def _click(tab: Tab, name: str, card: str = "") -> None:
+    """card の中の name を押す。card が無ければ、カードの外のもの。"""
+    wanted = json.dumps([card, name], ensure_ascii=False)
+    tab.eval(f"""[...document.querySelectorAll("main button, main a")]
+        .find((el) => {CALLED_JS}(el).join() === {wanted}.join()).click(); 1""")
+
+
+def _dashboard(port: int) -> dict:
+    return _settings(port)["settings"]["dashboard"]
+
+
+def _wait_for_board(tab: Tab) -> None:
+    """保存して、いつものダッシュボードに移るのを待つ。"""
+    tab.wait_for(f'location.pathname + location.search === "{ROOT}/"')
+    tab.wait_for("document.readyState === 'complete'")
+    _cards_drawn(tab)
+
+
+@pytest.mark.parametrize("touch", [False, True], ids=["mouse", "touch"])
+@pytest.mark.parametrize(
+    ("grid", "name", "onto", "order"),
+    [
+        ("#edit-cards", CHARTS[2], CHARTS[1], [CHARTS[0], CHARTS[2], CHARTS[1]]),
+        ("#edit-cards", CHARTS[0], CHARTS[1], [CHARTS[1], CHARTS[0], CHARTS[2]]),
+        ("#edit-kpis", NUMBERS[2], NUMBERS[0], [NUMBERS[2], *NUMBERS[:2]]),
+    ],
+    ids=["forward", "back", "number"],
+)
+def test_card_moves_by_its_grip(board, tab, touch, grid, name, onto, order):
+    """マウスでも指でも、つかんで動かせる。途中でほかのカードが場所を空ける。"""
+    _screen(tab, *((390, 844) if touch else (1440, 900)), mobile=touch)
+    _open_editor(tab, board)
+    # 動かしても、描いたグラフはそのまま残る
+    canvases = "[...document.querySelectorAll('canvas')]"
+    tab.eval(f"{canvases}.forEach((canvas) => (canvas.kept = true)); 1")
+
+    pointer = Pointer(tab, touch=touch)
+    going_up = order.index(name) < _order(tab, grid).index(name)
+    x, y = _grip(tab, name, at=0.7 if going_up else 0.2)
+    from_x, from_y = _corner(tab, name)
+    to_x, to_y = _corner(tab, onto)
+    dx, dy = (to_x - from_x) * 0.8, (to_y - from_y) * 0.8  # ぴったり合わせなくてよい
+    pointer.press(x, y)
+    tab.cdp.pump(0.8)  # 指を置いたまま、少し待ってから動かす人もいる
+    pointer.move(x + dx, y + dy)
+    held = ["枠" if card == name else card for card in order]
+    tab.wait_for(f"{json.dumps(held)}.join() === {ORDER_JS}('{grid}').join()")
+    tab.wait_for(f"""(() => {{
+        const box = document.querySelector(".lifted").getBoundingClientRect();
+        const off = [box.x - {from_x + dx}, box.y - {from_y + dy}];
+        return Math.hypot(...off) < 5; }})()""")
+
+    pointer.release()
+    assert _order(tab, grid) == order
+    assert _live(tab) == f"「{name}」を {order.index(name) + 1} 番目に動かしました"
+    assert _status(tab) == "保存していない変更があります"
+    drawn = f"""{canvases}.map((canvas) => canvas.kept && canvas.getContext("2d")
+        .getImageData(0, 0, canvas.width, canvas.height).data.some((v) => v))"""
+    assert tab.eval(drawn) == [True] * 3
+    assert tab.errors() == []
+
+
+@pytest.mark.parametrize(
+    ("width", "height", "touch"),
+    [(1440, 2000, False), (390, 844, True)],
+    ids=["mouse", "touch"],
+)
+def test_place_of_a_held_card_does_not_jump_back_and_forth(
+    board, tab, width, height, touch
+):
+    """幅の違うカードの間でも、指を止めている間は、入る場所もページも動かない。"""
+    cards = [
+        {"view": "usage"},
+        {"view": "stock", "width": "wide"},
+        {"view": "daily"},
+        {"view": "hourly", "width": "full"},
+        {"view": "moves"},
+    ]
+    _save(board, dashboard={"cards": cards})
+    _screen(tab, width, height, mobile=touch)
+    _open_editor(tab, board)
+    pointer = Pointer(tab, touch=touch)
+    pointer.press(*_grip(tab, "日別の出荷"))
+    tab.eval("""(() => {
+        const grid = document.getElementById("edit-cards");
+        window.moved = 0;
+        new MutationObserver(() => (moved += 1)).observe(grid, { childList: true });
+        addEventListener("scroll", () => (moved += 1));
+        return 1; })()""")
+    places = set()
+    for right in (0.25, 0.6):
+        for down in (0.2, 0.35, 0.5, 0.65, 0.75):
+            pointer.move(width * right, height * down)
+            tab.cdp.pump(0.15)
+            tab.eval("moved = 0; 1")
+            tab.cdp.pump(0.15)
+            assert tab.eval("moved") == 0, (right, down)
+            places.add(_order(tab).index("枠"))
+    assert len(places) >= 2
+
+
+def test_page_and_other_cards_stay_as_they_are_when_a_row_gets_empty(board, tab):
+    """いちばん下まで送ったページは、段が 1 つ減ると、縮んだ分だけ跳ねる。"""
+    cards = [
+        {"view": "usage"},
+        {"view": "stock", "width": "full"},
+        {"view": "daily"},
+        {"view": "hourly", "hidden": True},
+    ]
+    _save(board, dashboard={"columns": 2, "cards": cards})
+    _screen(tab, 1440, 1200)
+    _open_editor(tab, board)
+    pointer = Pointer(tab)
+    pointer.press(*_grip(tab, "日別の出荷", at=0))
+    shape = """[scrollY, ...[...document.querySelectorAll("#edit-cards .edit-item")]
+        .map((item) => item.offsetHeight)]"""
+    before = tab.eval(shape)
+    pointer.move(1200, 200)  # 「棚列別の保管率」の右の空きへ
+    tab.wait_for(f"{ORDER_JS}('#edit-cards').indexOf('枠') === 1")
+    tab.cdp.pump(0.3)
+    assert tab.eval(shape) == before
+
+
+def test_pressing_the_grip_alone_changes_nothing(board, tab):
+    """横いっぱいのカードは、置く番号が違っても同じ場所になることがある。"""
+    cards = [{"view": "usage"}, {"view": "stock", "width": "full"}, {"view": "daily"}]
+    _save(board, dashboard={"cards": cards})
+    _screen(tab, 1440, 900)
+    _open_editor(tab, board)
+    order = _order(tab)
+    pointer = Pointer(tab)
+    for name in order:
+        pointer.press(*_grip(tab, name))
+        tab.wait_for('!!document.querySelector(".edit-slot")')
+        pointer.release()
+    assert _order(tab) == order
+    assert _status(tab) == "変更はありません"
+
+
+@pytest.mark.parametrize("touch", [False, True], ids=["mouse", "touch"])
+def test_page_scrolls_while_a_card_is_held_near_the_edge(board, tab, touch):
+    _save(board, dashboard={"columns": 1})
+    width, height = (390, 844) if touch else (1440, 700)
+    _screen(tab, width, height, mobile=touch)
+    _open_editor(tab, board)
+    first, second, third = CHARTS
+    pointer = Pointer(tab, touch=touch)
+    for edge, held in (
+        (height - 20, [second, third, "枠"]),
+        (20, ["枠", second, third]),
+    ):
+        x, y = _grip(tab, first, at=0.4)
+        pointer.press(x, y)
+        pointer.move(x, edge)
+        tab.wait_for(f"{ORDER_JS}('#edit-cards').join() === '{','.join(held)}'")
+        pointer.release()
+        assert _order(tab) == [first if card == "枠" else card for card in held]
+    assert _status(tab) == "変更はありません"  # 元の並びに戻った
+
+
+@pytest.mark.parametrize("touch", [False, True], ids=["escape", "cancelled-touch"])
+def test_held_card_can_be_put_back(board, tab, touch):
+    _screen(tab, *((390, 844) if touch else (1440, 900)), mobile=touch)
+    _open_editor(tab, board)
+    pointer = Pointer(tab, touch=touch)
+    x, y = _grip(tab, CHARTS[0], at=0.2)
+    (from_x, from_y), (to_x, to_y) = (_corner(tab, name) for name in CHARTS[:2])
+    pointer.press(x, y)
+    pointer.move(x + to_x - from_x, y + to_y - from_y)
+    tab.wait_for(f"{ORDER_JS}('#edit-cards').indexOf('枠') > 0")
+    if touch:
+        pointer.cancel()
+    else:
+        _key(tab, "Escape")
+        pointer.release()
+    assert _order(tab) == CHARTS
+    assert _live(tab) == "元の場所に戻しました"
+    assert _status(tab) == "変更はありません"
+
+
+def test_everything_can_be_done_with_the_keyboard_alone(board, tab):
+    """ダッシュボードから編集を開き、並べ替え・幅・見せ方・隠す・足す・列の数・保存まで。"""
+    _screen(tab, 1440, 900)
+    _open_editor(tab, board)
+    _open_board(tab, board)
+    _press_key_on(tab, "レイアウトを編集")
+    tab.wait_for("location.search === '?edit=1' && document.readyState === 'complete'")
+    _cards_drawn(tab)
+    hourly, daily, usage = CHARTS
+
+    _press_key_on(tab, "前へ", usage)
+    assert _order(tab) == [hourly, usage, daily]
+    assert _live(tab) == f"「{usage}」を 2 番目に動かしました"
+    for _ in range(2):  # フォーカスは同じボタンに残り、続けて押せる。端では何も起きない
+        assert _focus(tab) == [usage, "前へ"]
+        _key(tab, "Enter")
+        assert _order(tab) == [usage, hourly, daily]
+    assert tab.eval('document.activeElement.getAttribute("aria-disabled")') == "true"
+
+    _press_key_on(tab, "横いっぱい", usage)
+    _press_key_on(tab, "表", hourly)
+    # 場所の変わらないカードからは、フォーカスが外れない(読み上げがボタンの名前を繰り返さない)
+    tab.eval(
+        "window.focused = 0; addEventListener('focus', () => (focused += 1), true)"
+    )
+    _key(tab, "Enter")
+    assert (_focus(tab), tab.eval("focused")) == ([hourly, "表"], 0)
+    _press_key_on(tab, "隠す", daily)
+    assert _focus(tab) == [hourly, "隠す"]
+    _press_key_on(tab, "在庫一覧 表")
+    assert _focus(tab) == ["在庫一覧", "在庫一覧"]
+    _press_key_on(tab, "2")
+    _press_key_on(tab, "前へ", "安全在庫割れ")
+    assert _order(tab, "#edit-kpis") == [NUMBERS[0], NUMBERS[2], NUMBERS[1]]
+    _press_key_on(tab, "保存")
+
+    _wait_for_board(tab)
+    assert tab.eval(f"{SHELVES_JS}(2)") == [
+        [["usage", 2]],
+        [["hourly", 1], ["stock", 1]],
+    ]
+    assert tab.eval(CARDS_JS) == {usage: "グラフ", hourly: "表", "在庫一覧": "表"}
+    assert _texts(tab, ".kpi-title") == [NUMBERS[0], NUMBERS[2], NUMBERS[1]]
+    plain = {"hidden": False, "as_table": False, "width": "normal"}
+    assert _dashboard(board) == {
+        "views": [],
+        "columns": 2,
+        # 何も書かなければ出るカードだけは、隠すことも書く(入出庫の記録は書かない)
+        "cards": [
+            {"view": "usage", **plain, "width": "full"},
+            {"view": "hourly", **plain, "as_table": True},
+            {"view": "stock", **plain},
+            {"view": "daily", **plain, "hidden": True},
+        ],
+        "kpis": [
+            {"kpi": name, "hidden": False} for name in ("shipped", "short", "received")
+        ],
+    }
+    assert tab.errors() == []
+
+
+#: フォーカスのあるものが、ヘッダーにも下の帯にも隠れずに見えているか
+FOCUS_IN_VIEW_JS = """(() => {
+    const box = document.activeElement.getBoundingClientRect();
+    const header = document.querySelector(".site-header").getBoundingClientRect();
+    const bar = document.getElementById("edit-bar").getBoundingClientRect();
+    return box.top >= header.bottom && box.bottom <= bar.top; })()"""
+
+
+def test_card_moved_by_its_button_stays_in_view(board, tab):
+    _save(board, dashboard={"columns": 1})
+    _screen(tab, 1440, 700)
+    _open_editor(tab, board)
+    _press_key_on(tab, "後ろへ", CHARTS[0])
+    tab.wait_for(FOCUS_IN_VIEW_JS)
+    _key(tab, "Enter")
+    assert _order(tab) == [CHARTS[1], CHARTS[2], CHARTS[0]]
+    assert _focus(tab) == [CHARTS[0], "後ろへ"]
+    tab.wait_for(FOCUS_IN_VIEW_JS)
+
+
+@pytest.mark.parametrize(
+    ("grid", "name", "chip", "neighbour"),
+    [
+        ("#edit-cards", "日別の出荷", "日別の出荷 グラフ", "棚列別の保管率"),
+        ("#edit-kpis", "安全在庫割れ", "安全在庫割れ 数字", "本日の入荷"),
+    ],
+)
+def test_hidden_card_waits_below_and_comes_back_at_the_end(
+    board, tab, grid, name, chip, neighbour
+):
+    _save(board, dashboard={"columns": 1})
+    _screen(tab, 1440, 900)
+    _open_editor(tab, board)
+    others = [card for card in _order(tab, grid) if card != name]
+    _click(tab, "隠す", name)
+    assert _order(tab, grid) == others
+    assert _live(tab) == f"「{name}」を隠しました。「出していないカード」から戻せます"
+    assert _focus(tab) == [neighbour, "隠す"]
+
+    _click(tab, chip)
+    assert _order(tab, grid) == [*others, name]
+    assert _live(tab) == f"「{name}」を最後に加えました"
+    assert _focus(tab) == [name, name]
+    tab.wait_for(FOCUS_IN_VIEW_JS)
+    _cards_drawn(tab)
+    assert tab.eval(
+        "document.activeElement.querySelector('canvas, .kpi-value') !== null"
+    )
+
+
+def test_every_card_can_be_hidden_and_brought_back(board, tab):
+    _screen(tab, 1440, 900)
+    _open_editor(tab, board)
+    for name in [*NUMBERS, *CHARTS]:
+        _click(tab, "隠す", name)
+    assert _order(tab) == _order(tab, "#edit-kpis") == []
+    assert _focus(tab) == ["", "本日の出荷 数字"]
+    _click(tab, "保存")
+    tab.wait_for(f'location.pathname + location.search === "{ROOT}/"')
+    tab.wait_for("document.readyState === 'complete'")
+    assert _texts(tab, "main .empty") == [
+        "このダッシュボードのカードは、すべて隠してあります。"
+        "「レイアウトを編集」から戻せます。"
+    ]
+
+    _click(tab, "レイアウトを編集")
+    tab.wait_for("location.search === '?edit=1' && document.readyState === 'complete'")
+    _click(tab, "棚列別の保管率 グラフ")
+    _click(tab, "保存")
+    _wait_for_board(tab)
+    assert _texts(tab, ".dash-card-title") == ["棚列別の保管率"]
+    assert tab.errors() == []
+
+
+def test_card_shows_its_data_as_a_chart_and_as_a_table(board, tab):
+    _screen(tab, 1440, 900)
+    _open_editor(tab, board)
+    name = "日別の出荷"
+    card = f"""document.querySelector('[aria-label="{name}"] .edit-body')"""
+    drawn = f"""{card}.querySelector("canvas")?.getContext("2d")
+        .getImageData(0, 0, 400, 200).data.some((value) => value)"""
+    for _ in range(2):
+        _click(tab, "表", name)
+        tab.wait_for(f"{card}.querySelectorAll('tbody tr').length === 2")
+        assert tab.eval(f"!{card}.querySelector('canvas')")
+        _click(tab, "グラフ", name)
+        tab.wait_for(drawn)
+        assert tab.eval(f"!{card}.querySelector('table')")
+    assert _status(tab) == "変更はありません"
+    assert tab.errors() == []
+
+
+def test_only_widths_that_look_different_are_offered(board, tab):
+    _save(board, dashboard={"cards": [{"view": "usage", "width": "wide"}]})
+    _screen(tab, 1440, 900)
+    _open_editor(tab, board)
+    offered = """[...document.querySelectorAll(
+        '[aria-label="棚列別の保管率"] [aria-label="幅"] button')]
+        .filter((el) => el.checkVisibility())
+        .map((el) => (el.ariaPressed === "true" ? "✓" : "") + el.innerText)"""
+    grid = "getComputedStyle(document.getElementById('edit-cards'))"
+    shelves = f"{grid}.gridTemplateColumns.split(' ')"
+    for columns, widths in (
+        ("4", ["標準", "✓広い", "横いっぱい"]),
+        ("3", ["標準", "✓広い", "横いっぱい"]),
+        ("2", ["標準", "✓横いっぱい"]),
+        ("1", []),
+    ):
+        _click(tab, columns)
+        assert tab.eval(offered) == widths
+        assert tab.eval(f"{shelves}.length") == int(columns)
+
+
+def test_saved_layout_reaches_a_dashboard_that_is_already_open(board, tab, other_tab):
+    _open_board(other_tab, board)
+    _open_editor(tab, board)
+    _click(tab, "前へ", "棚列別の保管率")
+    _click(tab, "隠す", "本日の出荷")
+    _click(tab, "保存")
+    _wait_for_board(tab)
+    saved = [
+        "本日の入荷",
+        "安全在庫割れ",
+        "時間帯別の出荷",
+        "棚列別の保管率",
+        "日別の出荷",
+    ]
+    titles = ".kpi-title, .dash-card-title"
+    assert _texts(tab, titles) == saved
+    other_tab.wait_for(f"""[...document.querySelectorAll("{titles}")]
+        .map((el) => el.textContent).join() === "{",".join(saved)}" """)
+
+
+def test_first_layout_comes_back_and_nothing_stays_saved(board, tab):
+    cards = [{"view": "stock"}, {"view": "daily", "hidden": True}]
+    kpis = [{"kpi": "short"}, {"kpi": "shipped", "hidden": True}]
+    _save(board, dashboard={"columns": 1, "cards": cards, "kpis": kpis})
+    _open_editor(tab, board)
+    assert _order(tab) == ["在庫一覧", "時間帯別の出荷", "棚列別の保管率"]
+    _click(tab, "最初の配置に戻す")
+    assert _order(tab) == CHARTS
+    assert _order(tab, "#edit-kpis") == NUMBERS
+    assert _status(tab) == "保存していない変更があります"
+    assert _dashboard(board)["columns"] == 1  # 保存するまでは変わらない
+    _click(tab, "保存")
+    _wait_for_board(tab)
+    assert _texts(tab, ".dash-card-title") == CHARTS
+    assert _settings(board)["customized"] is False
+
+
+def _dialog(tab: Tab, action: str, *, accept: bool) -> dict:
+    """action(JS)で開いた確認の窓に答え、その種類と文を返す。"""
+    opened = "Page.javascriptDialogOpening"
+    before = len(tab.network(opened))
+    tab.eval(f"setTimeout(() => {{ {action} }}, 0); 1")
+    deadline = time.monotonic() + 8
+    while len(tab.network(opened)) == before:
+        assert time.monotonic() < deadline, f"確認の窓が開きません: {action}"
+        tab.cdp.pump(0.05)
+    tab.send("Page.handleJavaScriptDialog", {"accept": accept})
+    return tab.network(opened)[-1]
+
+
+def test_quitting_keeps_the_old_layout_and_asks_only_about_changes(board, tab):
+    quit_page = 'document.getElementById("edit-quit").click()'
+    _open_editor(tab, board)
+    _press_key_on(tab, "後ろへ", CHARTS[0])
+    moved = [CHARTS[1], CHARTS[0], CHARTS[2]]
+    asked = _dialog(tab, quit_page, accept=False)
+    question = "保存していない変更があります。保存しないで終わりますか?"
+    assert (asked["type"], asked["message"]) == ("confirm", question)
+    # ブラウザで読み直す・閉じるときも、ブラウザが聞く
+    assert _dialog(tab, "location.reload()", accept=False)["type"] == "beforeunload"
+    assert _order(tab) == moved
+
+    asked = len(tab.network("Page.javascriptDialogOpening"))
+    _dialog(tab, quit_page, accept=True)
+    _wait_for_board(tab)
+    assert _texts(tab, ".dash-card-title") == CHARTS
+    assert _settings(board)["customized"] is False
+    tab.goto(_url(board, "/?edit=1"))
+    tab.eval(quit_page)
+    _wait_for_board(tab)
+    assert len(tab.network("Page.javascriptDialogOpening")) == asked + 1
+
+
+def _patches(tab: Tab) -> list[int]:
+    """設定を保存する要求への、応答の状態コード。"""
+    sent = {
+        r["requestId"]
+        for r in tab.network("Network.requestWillBeSent")
+        if r["request"]["method"] == "PATCH"
+    }
+    received = tab.network("Network.responseReceived")
+    return [r["response"]["status"] for r in received if r["requestId"] in sent]
+
+
+#: ほかの人が保存したことに、編集の画面が先に気づくか、保存を断られて(409)初めて気づくか
+noticed = pytest.mark.parametrize("noticed", [True, False], ids=["noticed", "refused"])
+
+
+@noticed
+def test_someone_elses_change_of_other_settings_does_not_disturb(board, tab, noticed):
+    """編集の途中で読み直さない。並びを変えたのでなければ、聞かずに保存する。"""
+    _open_editor(tab, board)
+    _click(tab, "前へ", "棚列別の保管率")
+    mine = _order(tab)
+    tab.eval("window.same_page = true")
+    if not noticed:
+        tab.eval("MonitorCore.holdReload(() => {}); 1")
+    _save(board, app_title="別の名前")
+    tab.cdp.pump(2)
+    assert tab.eval("window.same_page") is True
+    assert _order(tab) == mine
+    assert _status(tab) == "保存していない変更があります"
+    _click(tab, "保存")
+    _wait_for_board(tab)
+    assert _texts(tab, ".dash-card-title") == mine
+    assert _settings(board)["settings"]["app_title"] == "別の名前"
+    assert _patches(tab) == ([200] if noticed else [409, 200])
+
+
+@noticed
+def test_someone_elses_layout_is_not_overwritten(board, tab, noticed):
+    _open_editor(tab, board)
+    _click(tab, "前へ", "棚列別の保管率")
+    mine = _order(tab)
+    if not noticed:
+        tab.eval("MonitorCore.holdReload(() => {}); 1")
+    _save(board, dashboard={"columns": 2, "cards": [{"view": "stock"}]})
+    theirs = _dashboard(board)
+    if not noticed:
+        _click(tab, "保存")
+    tab.wait_for("""document.getElementById("edit-status").innerText
+        .includes("ほかの人が、先にダッシュボードの並びを変えました")""")
+    assert _order(tab) == mine  # 変更は画面に残る
+    _click(tab, "保存")  # もう一度押しても、上書きしない
+    tab.cdp.pump(1)
+    assert _dashboard(board) == theirs
+    assert 200 not in _patches(tab)
+    _click(tab, "読み込み直す(今の変更は捨てる)")
+    tab.wait_for(f"{ORDER_JS}('#edit-cards')[0] === '在庫一覧'")
+    assert _status(tab) == "変更はありません"
+
+
+def test_expired_login_keeps_the_draft(board, tab):
+    _open_editor(tab, board)
+    _click(tab, "前へ", "棚列別の保管率")
+    mine = _order(tab)
+    tab.send("Network.clearBrowserCookies")
+    _click(tab, "保存")
+    tab.wait_for("!!document.querySelector('#edit-status a')")
+    link = tab.eval("""(() => { const link = document.querySelector("#edit-status a");
+        return [link.innerText, decodeURIComponent(link.getAttribute("href")),
+                link.target]; })()""")
+    assert link == ["ログインする", ROOT + "/login?next=/?edit=1", "_blank"]
+    assert _order(tab) == mine
+    # 別のタブでログインすれば、この画面のまま保存できる
+    tab.eval(f"""fetch("{ROOT}/api/login", {{ method: "POST",
+        body: new URLSearchParams({{ key: "{ADMIN_KEY}" }}) }}).then(() => 1)""")
+    _click(tab, "保存")
+    _wait_for_board(tab)
+    assert _texts(tab, ".dash-card-title") == mine
+
+
+@pytest.mark.parametrize(
+    ("answer", "reason"),
+    [
+        ("Promise.reject(new Error('offline'))", "サーバーにつながらないため"),
+        ("new Response('{}', { status: 500 })", "HTTP 500"),
+    ],
+)
+def test_failed_save_says_so_and_keeps_the_draft(board, tab, answer, reason):
+    _open_editor(tab, board)
+    _click(tab, "前へ", "棚列別の保管率")
+    mine = _order(tab)
+    tab.eval("""window.real = fetch; window.fetch = (url, init) =>
+        init.method === "PATCH"
+            ? new Promise((resolve) => (window.reply = resolve)) : real(url, init); 1""")
+    _click(tab, "保存")
+    assert _status(tab) == "保存しています"
+    pointer = Pointer(tab)
+    pointer.press(*_grip(tab, mine[0]))
+    assert tab.eval("!document.querySelector('.edit-slot')")  # 返事を待つ間は動かせない
+    pointer.release()
+
+    tab.eval(f"reply({answer}); 1")
+    tab.wait_for(
+        f'document.getElementById("edit-status").innerText.includes("{reason}")'
+    )
+    assert "変更はこの画面に残っています" in _status(tab)
+    assert _order(tab) == mine
+    tab.eval("window.fetch = real; 1")
+    _click(tab, "保存")
+    _wait_for_board(tab)
+    assert _texts(tab, ".dash-card-title") == mine
+
+
+@pytest.mark.parametrize(
+    ("width", "height", "mobile"),
+    [(390, 844, True), (900, 900, False)],
+    ids=["phone", "narrow"],
+)
+def test_edit_tools_fit_and_can_be_pressed_and_read(board, tab, width, height, mobile):
+    """スマホと、4 列がいちばん狭くなる幅で。"""
+    cards = [{"view": "usage"}, {"view": "stock"}, {"view": "daily", "hidden": True}]
+    _save(board, dashboard={"columns": 4, "cards": cards})
+    _screen(tab, width, height, mobile=mobile)
+    _open_editor(tab, board)
+    _click(tab, "後ろへ", "棚列別の保管率")
+    problems = tab.eval("""[...document.querySelectorAll(
+        "main button, main a, .edit-grip")]
+        .filter((el) => el.checkVisibility() && !el.closest("[inert]"))
+        .filter((el) => {
+            const box = el.getBoundingClientRect();
+            const card = (el.closest(".edit-item") ?? document.documentElement)
+                .getBoundingClientRect();
+            return box.width < 36 || box.height < 36
+                || box.left < card.left || box.right > card.right; })
+        .map((el) => el.outerHTML)""")
+    assert problems == []
+    assert tab.eval("document.documentElement.scrollWidth") <= width
+    for theme in ("light", "dark"):
+        tab.eval(f'document.documentElement.setAttribute("data-theme", "{theme}")')
+        result = tab.eval(CONTRAST_JS)
+        assert result["theme"] == theme
+        assert result["failing"] == [], result["failing"]
+    assert tab.eval(MISSING_ICONS_JS) == []
+    assert tab.errors() == []
+
+
+def test_long_names_without_spaces_stay_inside_their_cards(board, tab):
+    """題を書かないビューは、config.py に書いた英数字の名前で出る。"""
+    long = {"title": "defect_rate_by_line_and_product_category_last_90_days"}
+    _save(
+        board,
+        views={"hourly": long, "stock": long, "moves": long},
+        kpis={"shipped": long, "received": long},
+        alerts=[{"view": "hourly", "column": "a", "op": ">", "value": 0}],
+        dashboard={
+            "cards": [{"view": "hourly"}, {"view": "stock"}],
+            "kpis": [{"kpi": "shipped"}, {"kpi": "received", "hidden": True}],
+        },
+    )
+    # [長い名前の数, カードからはみ出すもの]
+    names = f"""(() => {{
+        const all = "main a, main button, .kpi-title, .edit-title";
+        const names = [...document.querySelectorAll(all)].filter((el) =>
+            el.checkVisibility() && el.textContent.includes("{long["title"]}"));
+        const right = (el) => el.getBoundingClientRect().right;
+        const out = names.filter((el) => {{
+            const card = el.closest(".card, .kpi-card, .alert-banner, .view-list a");
+            const end = el.getBoundingClientRect().left + el.scrollWidth;
+            return Math.max(right(el), end) > right(card); }});
+        return [names.length, out.map((el) => el.outerHTML)]; }})()"""
+    _screen(tab, 390, 844, mobile=True)
+    _open_editor(tab, board)
+    assert tab.eval(names) == [5, []]  # 数字・グラフ・表・出していないカード 2 つ
+    assert tab.eval("document.documentElement.scrollWidth") == 390
+    _open_board(tab, board)
+    tab.wait_for("!!document.querySelector('.alert-source')")
+    assert tab.eval(names) == [5, []]  # アラート・数字・グラフ・表・そのほかの画面
+    assert tab.eval("document.documentElement.scrollWidth") == 390
+
+
+# ---------------------------------------------------------------------------
 # 管理の画面(設定ページ・CSV の取り込み)
 # ---------------------------------------------------------------------------
 
@@ -1592,12 +2334,12 @@ def _login_as_admin(tab: Tab, server: int, page: str) -> None:
     """管理の画面を開き、ログインの画面で管理者の鍵を入れて戻る。"""
     tab.goto(_url(server, page))
     assert tab.eval("location.pathname") == ROOT + "/login"
-    assert tab.eval("location.search") == f"?next={page}"
+    assert tab.eval("decodeURIComponent(location.search)") == f"?next={page}"
     tab.eval(
         f'document.getElementById("key").value = "{ADMIN_KEY}";'
         ' document.querySelector("form").submit(); 1'
     )
-    tab.wait_for(f'location.pathname === "{ROOT}{page}"')
+    tab.wait_for(f'location.pathname + location.search === "{ROOT}{page}"')
     tab.wait_for("document.readyState === 'complete'")
 
 
@@ -1654,6 +2396,32 @@ def test_settings_page_edits_a_view_and_saves_it(server, tab):
         assert tab.errors() == []
     finally:
         _reset_settings(server)
+
+
+def test_deleted_views_and_charts_also_leave_the_lists_that_name_them(board, tab):
+    """大型表示とダッシュボードの一覧に名前が残ると、保存できず、画面では直せない。"""
+    _save(
+        board,
+        kiosk={"views": ["hourly", "stock"]},
+        dashboard={"views": ["hourly", "daily", "usage"]},
+    )
+    _login_as_admin(tab, board, "/settings")
+    _settings_loaded(tab)
+    views = "document.querySelectorAll('[data-panel=views] details')"
+    delete = f"{views}[0].querySelector('.settings-item__footer button').click()"
+    assert "時間帯別の出荷" in _dialog(tab, delete, accept=True)["message"]
+    # 削除したので、上から 2 つ目が「日別の出荷」
+    tab.eval(f"""[...{views}[1].querySelectorAll("h4")]
+        .find((el) => el.textContent === "グラフ")
+        .parentNode.querySelector("input").click(); 1""")
+    tab.eval('document.getElementById("btn-save").click(); 1')
+    tab.wait_for('document.getElementById("settings-status").className.includes("ok")')
+    saved = _settings(board)["settings"]
+    assert list(saved["views"]) == ["stock", "daily", "moves", "usage"]
+    assert saved["views"]["daily"]["chart"] is None
+    assert saved["kiosk"]["views"] == ["stock"]
+    assert saved["dashboard"]["views"] == ["usage"]
+    assert tab.errors() == []
 
 
 def test_settings_check_reports_sql_errors_without_saving(server, tab):

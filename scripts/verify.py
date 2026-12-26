@@ -26,6 +26,7 @@ Chrome が無いなどで走らせられないステップもスキップでは�
 import base64
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -69,8 +70,9 @@ VIEWS = [
 ]
 #: ページを開いてから、データの描画を待つ秒数。
 SETTLE_SECONDS = 1.5
-#: デモの全画面のパス。サイドバー(ビュー・大型表示・取り込み・設定)と入力フォームへのリンク。
-PAGES_JS = """[...new Set(["/", ...[...document.querySelectorAll(
+#: デモの全画面のパス。ダッシュボードとその編集の画面、サイドバー(ビュー・大型表示・
+#: 取り込み・設定)と入力フォームへのリンク。
+PAGES_JS = """[...new Set(["/", "/?edit=1", ...[...document.querySelectorAll(
     ".sidebar-nav a, a[href*='/form/']")].map(a => a.pathname)])]"""
 
 
@@ -411,7 +413,7 @@ def shoot_pages(sock: socket.socket, base: str, out: str, log) -> tuple[int, lis
             # キオスクのテーマは localStorage ではなく config で決まるため、属性で揃える
             js(sock, f'document.documentElement.setAttribute("data-theme", "{theme}")')
             time.sleep(SETTLE_SECONDS)
-            slug = path.strip("/").replace("/", "_") or "index"
+            slug = re.sub(r"\W+", "_", path).strip("_") or "index"
             file = os.path.join(out, name.format(slug))
             png = cdp(sock, "Page.captureScreenshot", format="png")["data"]
             with open(file, "wb") as f:

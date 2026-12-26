@@ -1,0 +1,210 @@
+/* ============================================================================
+   dashboard-edit.css — ダッシュボードの並びを編集する画面(/?edit=1)だけで使う見た目
+
+   カードと、その並べ方は dashboard.css・app.css、下の帯は settings.css のものを使う。
+   指でも押せるように、押すところはどれも縦横 36px 以上にする。
+   ============================================================================ */
+
+:root {
+  /* 動かしたカードへ画面を送るとき、上のヘッダーと下の帯に隠れないようにする */
+  scroll-padding: calc(var(--header-height) + 12px) 0 120px;
+  /* つかんで動かす間に、並びが変わった分だけブラウザがページを送ると、入る場所が行ったり来たりする */
+  overflow-anchor: none;
+}
+
+/* ---- 見出し・横に並べる数・アラートの場所 ------------------------------ */
+.edit-sample { margin: 0 2px; vertical-align: -0.2em; }
+
+.edit-columns {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.edit-columns small { flex-basis: 100%; font-size: 12.5px; }
+@media (min-width: 900px) {
+  .edit-columns small { display: none; }
+}
+
+.edit-alerts {
+  flex-flow: row wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 16px;
+  padding: 6px 16px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.edit-alerts p { margin: 6px 0; }
+.edit-alerts a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  text-decoration: none;
+}
+.edit-alerts a:hover { text-decoration: underline; }
+
+/* ---- 1 つだけを選ぶボタンの並び(横に並べる数・見せ方・幅) ------------- */
+.edit-choice {
+  display: inline-flex;
+  flex-wrap: wrap;
+  padding: 2px;
+  background: var(--bg);
+  border-radius: var(--radius);
+}
+.edit-choice button {
+  min-width: 36px;
+  min-height: 36px;
+  padding: 4px 9px;
+  font-size: 13px;
+  color: var(--muted);
+  background: none;
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.edit-choice button:hover { color: var(--text); }
+.edit-choice button[aria-pressed="true"] {
+  font-weight: 600;
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.edit-columns .edit-choice { background: var(--surface); box-shadow: var(--shadow); }
+.edit-columns .edit-choice button[aria-pressed="true"] {
+  color: var(--on-accent);
+  background: var(--accent);
+  box-shadow: none;
+}
+
+/* ---- 動かせるカード ----------------------------------------------------- */
+/* 動かす間は、並びの高さを決めておく(dashboard-edit.js)。余った高さで、段を伸ばさない */
+.kpi-grid,
+.dashboard-grid { align-content: start; }
+
+.edit-item {
+  outline: 1.5px dashed color-mix(in srgb, var(--accent) 45%, transparent);
+  outline-offset: -1px;
+}
+.edit-item:focus { outline: 2px solid var(--accent); }
+
+.edit-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  padding: 8px 18px 0;
+}
+.edit-grip,
+.edit-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  font-size: 13px;
+  color: var(--text);
+  border: none;
+  border-radius: 8px;
+}
+.edit-grip {
+  margin-left: -10px;      /* 絵の左端を、カードの中身とそろえる */
+  color: var(--muted);
+  cursor: grab;
+  touch-action: none;      /* 指で動かしても、ページを送らない */
+  -webkit-user-select: none;
+  user-select: none;
+}
+.edit-tool { background: var(--bg); cursor: pointer; }
+.edit-grip:hover,
+.edit-tool:hover { background-image: var(--hover-layer); }
+.edit-title { flex: 1 0 calc(100% - 32px); font-weight: 600; } /* つまみの横を 1 行使う */
+.edit-hide { width: auto; padding: 0 9px; margin: 0 -9px 0 auto; color: var(--muted); background: none; }
+.edit-hide:hover { color: var(--text); }
+
+/* 中のカードは、枠と影を外側の .edit-item に任せる。題はつまみの横に出し、押しても開かないので、
+   開くことを示す矢印は消す */
+.edit-body {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.edit-body .kpi-card,
+.edit-body .dash-card { background: none; box-shadow: none; }
+.edit-body .dash-card { padding-top: 10px; }
+.edit-body .dash-card-title,
+.edit-body .kpi-title .icon { display: none; }
+
+/* 数字のカードはスマホで幅が 173px しかない。1 行に 4 つ入れる */
+.kpi-grid .edit-tools { gap: 4px; padding: 6px 6px 0; }
+.kpi-grid .edit-grip { margin: 0; }
+.kpi-grid .edit-left { margin-left: auto; }
+.kpi-grid .edit-hide { width: 36px; padding: 0; margin: 0; color: var(--text); background: var(--bg); }
+.kpi-grid .edit-hide span { display: none; }
+.edit-body .kpi-card { min-height: 88px; padding-top: 4px; }
+
+/* つかんでいるカードと、離したときに入る場所 */
+.edit-item.lifted {
+  position: fixed;
+  z-index: 30;
+  outline: 2px solid var(--accent);
+  box-shadow: 0 14px 40px rgb(0 0 0 / 0.25);
+  rotate: 0.6deg;
+}
+.lifted .edit-grip { cursor: grabbing; }
+.edit-slot {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  border: 2px dashed var(--accent);
+  border-radius: var(--radius-lg);
+}
+
+/* ---- 出していないカード -------------------------------------------------- */
+.edit-tray { padding: 16px 18px; margin-top: 20px; }
+.edit-tray h2 { margin: 0 0 4px; font-size: 15px; font-weight: 600; }
+.edit-tray p { margin: 0 0 12px; font-size: 13px; color: var(--muted); }
+.edit-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.edit-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 4px 14px 4px 10px;
+  font-size: 13px;
+  text-align: left;
+  color: var(--text);
+  background: var(--bg);
+  border: none;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.edit-chip:hover { background-image: var(--hover-layer); }
+.edit-chip .icon { color: var(--accent); }
+.edit-chip small { color: var(--muted); white-space: nowrap; }
+
+/* ---- 下の帯 ------------------------------------------------------------- */
+.edit-bar { bottom: 12px; box-shadow: var(--shadow), 0 8px 28px rgb(0 0 0 / 0.14); }
+.edit-bar .settings-status { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; flex: 1 1 16rem; }
+.edit-bar .dirty::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  background: var(--warning);
+  border-radius: 50%;
+}
+
+[aria-disabled="true"] { cursor: default; opacity: 0.4; }
+
+/* 画面には出さず、読み上げだけに使う */
+.edit-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}

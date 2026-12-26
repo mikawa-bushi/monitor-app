@@ -337,7 +337,7 @@
         rotate_seconds: kiosk ? kiosk.rotate_seconds : 15,
         theme: kiosk ? kiosk.theme : "dark",
       },
-      dashboard: Object.assign({}, settings.dashboard, { views: settings.dashboard.views.slice() }),
+      dashboard: settings.dashboard,
       alert_display: settings.alert_display,
     };
   }
@@ -412,15 +412,25 @@
         link_view: blankToNull(k.link_view),
       };
     });
+    // 大型表示とダッシュボードの一覧からは、消したビューとグラフも除く。名前が残っていると保存
+    // できず、この画面では直せない
+    const names = Object.keys(views);
+    const charts = names.filter((name) => views[name].chart);
     return Object.assign({}, m.general, {
       views: views,
       kpis: kpis,
       alerts: m.alerts, // 画面用の形のまま(AlertRule と同じ項目)
       kiosk: m.kiosk.enabled
-        ? { views: m.kiosk.views, rotate_seconds: m.kiosk.rotate_seconds, theme: m.kiosk.theme }
+        ? {
+            views: m.kiosk.views.filter((name) => names.includes(name)),
+            rotate_seconds: m.kiosk.rotate_seconds,
+            theme: m.kiosk.theme,
+          }
         : null,
-      // この画面に出していない項目(カードの並び・アラートの見せ方)も、そのまま返す
-      dashboard: m.dashboard,
+      // この画面に出していない項目(ダッシュボードの並び・アラートの見せ方)も、そのまま返す
+      dashboard: Object.assign({}, m.dashboard, {
+        views: m.dashboard.views.filter((name) => charts.includes(name)),
+      }),
       alert_display: m.alert_display,
     });
   }
@@ -454,10 +464,6 @@
 
   function viewNames() {
     return model.views.map((v) => v.name.trim()).filter(Boolean);
-  }
-
-  function chartViewNames() {
-    return model.views.filter((v) => v.chart && v.name.trim()).map((v) => v.name.trim());
   }
 
   // ---------------------------------------------------------------------------
@@ -849,13 +855,8 @@
   }
 
   // ---------------------------------------------------------------------------
-  // 大型表示・ダッシュボード
+  // 大型表示
   // ---------------------------------------------------------------------------
-  function viewChecklist(selected, names, emptyText) {
-    if (!names.length) return h("p", { className: "form-hint", text: emptyText });
-    return checklist(selected, names.map((n) => [n, [n]]));
-  }
-
   function renderDisplay(panel) {
     const k = model.kiosk;
     const kioskBody = h("div", { className: "settings-sub" });
@@ -877,7 +878,9 @@
       kioskBody.appendChild(
         h("div", { className: "form-row" }, [
           h("span", { className: "settings-label", text: "表示するビュー(何も選ばなければすべて)" }),
-          viewChecklist(k.views, viewNames(), "ビューがありません"),
+          viewNames().length
+            ? checklist(k.views, viewNames().map((n) => [n, [n]]))
+            : h("p", { className: "form-hint", text: "ビューがありません" }),
         ])
       );
     }
@@ -887,34 +890,6 @@
         h("h3", { text: "大型表示(Andon)" }),
         checkInput(k, "enabled", "大型表示を設定する(しなければ、すべてのビューを 15 秒ごとに切り替えます)", fillKiosk),
         kioskBody,
-      ])
-    );
-    const d = model.dashboard;
-    panel.appendChild(
-      h("div", { className: "card settings-card" }, [
-        h("h3", { text: "トップページのグラフ" }),
-        field(
-          "1 行に並べる数",
-          selectInput(
-            { value: String(d.columns) },
-            "value",
-            [
-              ["1", "1"],
-              ["2", "2"],
-              ["3", "3"],
-              ["4", "4"],
-            ],
-            {
-              onChange: function (value) {
-                d.columns = Number(value);
-              },
-            }
-          )
-        ),
-        h("div", { className: "form-row" }, [
-          h("span", { className: "settings-label", text: "並べるグラフ(何も選ばなければ、グラフのあるビューすべて)" }),
-          viewChecklist(d.views, chartViewNames(), "グラフのあるビューがありません(ビューの「グラフ」で設定します)"),
-        ]),
       ])
     );
   }

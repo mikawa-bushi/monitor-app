@@ -4,6 +4,7 @@
   base.html を継承する。base.html の共通コンテキストに加えて受け取る変数:
     dashboard_json      : str  — JSON文字列。{columns, views:[{name,title,chart,table,width}], kpis}
     layout              : DashboardLayout — 出すカードと、隠したカード
+    can_edit            : bool — 並びを編集する画面を、(ログインすれば)使えるか
     has_charts          : bool — グラフのカードがあるか(Chart.js 読込判定)
     has_tables          : bool — 表のカードがあるか(table-render.js 読込判定)
     list_views          : list — カードになっていないビュー。nav_groups と同形式
@@ -23,6 +24,9 @@
         {# dashboard.js が、最終更新の時刻か、更新できないことを書く #}
         <span id="status-bar" class="status-bar" data-refresh-interval="{{ refresh_interval_ms }}">読み込み中</span>
         <a class="back-link" href="{{ url_for('kiosk') }}"><svg class="icon" aria-hidden="true"><use href="#i-screen"/></svg>大型表示</a>
+        {% if can_edit %}
+        <a class="back-link" href="{{ url_for('index') }}?edit=1"><svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg>レイアウトを編集</a>
+        {% endif %}
     </div>
 </div>
 
@@ -46,7 +50,7 @@
 {% endif %}
 {% if layout.all_hidden %}
 <div class="card">
-    <p class="empty">このダッシュボードのカードは、すべて隠してあります。</p>
+    <p class="empty">このダッシュボードのカードは、すべて隠してあります。{% if can_edit %}「レイアウトを編集」から戻せます。{% endif %}</p>
 </div>
 {% elif not views %}
 {# 設定する人に向けて書く #}

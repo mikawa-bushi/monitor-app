@@ -38,7 +38,8 @@ from ..deps import (
 router = APIRouter(prefix="/api", tags=["Auth"])
 
 #: ログインの後に戻れるパス(アプリ内の絶対パスだけ。ほかのサイトへは戻さない)。
-_NEXT_RE = re.compile(r"/(?:[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*)?")
+#: クエリは、ダッシュボードの編集の画面(/?edit=1)だけ。
+_NEXT_RE = re.compile(r"/(?:\?edit=1|[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*)?")
 
 
 def safe_next(value: str | None) -> str:
