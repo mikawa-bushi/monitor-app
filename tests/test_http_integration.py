@@ -175,6 +175,7 @@ def test_sse_is_not_compressed_and_matches_the_view_json(app, accept):
     assert start["status"] == 200
     assert snapshot.mime_type(headers["content-type"]) == "text/event-stream"
     assert "content-encoding" not in headers  # 1 件ずつすぐ届ける
+    assert (b"cache-control", b"no-store") in start["headers"]  # データを残させない
     event = snapshot.parse_sse(raw)[0]
     data = json.loads(event["data"])
     assert data["data"] == payload["data"] and "alerts" in data
@@ -190,6 +191,13 @@ def test_stream_of_an_unknown_view_is_a_404(app):
         response = client.get("/api/views/nope/stream")
     assert response.status_code == 404
     assert response.json()["detail"]["code"] == "VIEW_NOT_FOUND"
+
+
+@pytest.mark.parametrize("view", ["orders_summary", "nope"])
+def test_stream_requires_the_key_before_it_tells_whether_a_view_exists(view):
+    app = snapshot.create_contract_app({"api_key": "secret", "protect_reads": True})
+    with TestClient(app) as client:
+        assert client.get(f"/api/views/{view}/stream").status_code == 401
 
 
 def test_page_links_encode_view_names_with_special_characters(tmp_path):

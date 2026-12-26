@@ -13,19 +13,20 @@ GET と一括取得は ``ETag`` を返し、``If-None-Match`` が一致すれば
 from __future__ import annotations
 
 import csv
+import functools
 import hashlib
-import inspect
 import io
 import re
 import unicodedata
 from collections.abc import Callable
+from contextvars import ContextVar
 from urllib.parse import quote
 
 import anyio
 from anyio.lowlevel import RunVar
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import Response, StreamingResponse
-from sse_starlette.sse import EventSourceResponse
+from uvicorn import Server
 
 from ...exceptions import ViewNotFoundError
 from ...security import neutralize_formula
@@ -55,13 +56,14 @@ _sse_limiter: RunVar[anyio.CapacityLimiter] = RunVar("monitor_app_sse_limiter")
 _FLIGHT_POLL = 0.05
 #: その待ちの上限(秒)。超えたら通常どおり取得する(キャッシュの相乗りの待ちに任せる)。
 _FLIGHT_WAIT = 30.0
-#: サーバーの停止のとき、SSE の配信を自分で終える(最後のチャンクを送る)のを待つ秒数。
-#: 打ち切られた応答は uvicorn が ERROR(ASGI callable returned without completing
-#: response)として接続ごとに記録するため、停止の合図で配信を終えて正常に閉じる。
-_SSE_SHUTDOWN_GRACE = 1.0
-#: 停止の合図(``shutdown_event``)を使える sse-starlette か(3.3 以降)。
-_SSE_HAS_SHUTDOWN_EVENT = (
-    "shutdown_event" in inspect.signature(EventSourceResponse.__init__).parameters
+#: SSE の配信が、サーバーの停止を確かめる間隔(秒)。
+_STOP_POLL = 0.5
+#: 変化が無い間も SSE で何かを送る間隔(秒)。途中の機器に、使っていない接続として
+#: 切られないようにする。
+_PING_INTERVAL = 15.0
+#: このリクエストを受けた uvicorn の Server。``request.state`` にも同じ名前で入れる。
+_server: ContextVar[Server | None] = ContextVar(
+    "monitor_app_uvicorn_server", default=None
 )
 
 
@@ -367,6 +369,7 @@ async def _next_frame(
     engine: AlertEngine,
     view_name: str,
     last_key: tuple | None,
+    server: Server | None = None,
 ) -> tuple | None:
     """次の SSE フレームをスレッドで作る(SSE 用の枠 ``SSE_THREADS`` の中で)。
 
@@ -375,15 +378,27 @@ async def _next_frame(
     埋まらず、計算が終わればすぐ全員に届く。
     """
     limiter = _sse_thread_limiter()
+
+    def unless_stopping(make: Callable[..., tuple | None], *args) -> tuple | None:
+        """枠を待つ間に停止が始まっていたら、クエリを始めない。"""
+        return None if _stopping(server) else make(*args)
+
     try:
         return await anyio.to_thread.run_sync(
-            _sse_frame, service, engine, view_name, last_key, limiter=limiter
+            unless_stopping,
+            _sse_frame,
+            service,
+            engine,
+            view_name,
+            last_key,
+            limiter=limiter,
         )
     except ComputationPending as pending:
         with anyio.move_on_after(_FLIGHT_WAIT):
-            while not pending.done.is_set():
+            while not pending.done.is_set() and not _stopping(server):
                 await anyio.sleep(_FLIGHT_POLL)
         return await anyio.to_thread.run_sync(
+            unless_stopping,
             _joined_frame,
             pending,
             service,
@@ -394,44 +409,119 @@ async def _next_frame(
         )
 
 
+def _known_to_requests(method):
+    """uvicorn の ``Server`` のメソッドに、自分をリクエストへ知らせる処理を足す。"""
+
+    @functools.wraps(method)
+    async def wrapper(self: Server, *args, **kwargs):
+        self.lifespan.state[_server.name] = self  # request.state は、この辞書の写し
+        token = _server.set(self)
+        try:
+            return await method(self, *args, **kwargs)
+        finally:
+            _server.reset(token)
+
+    return wrapper
+
+
+# uvicorn は、アプリに Server を渡さない。startup は待ち受けを始めるところなので、その間の
+# ContextVar が、どのリクエストにも引き継がれる。on_tick(動いている間、0.1 秒ごと)は、この
+# モジュールが import される前から動いている Server のため(ほかのアプリの lifespan の中で、
+# monitor-app を読み込むプログラムなど)。そのときは request.state だけに入る。
+Server.startup = _known_to_requests(Server.startup)
+Server.on_tick = _known_to_requests(Server.on_tick)
+
+
+def _stopping(server: Server | None) -> bool:
+    """uvicorn が接続を受けるのをやめたか。ほかのサーバーで動いているとき(None)は偽。
+
+    uvicorn は配信中の応答が終わるのを待ってから止まる。SSE を自分で終えないと、画面が
+    開いている間は止まらない。ASGI の停止の合図(lifespan.shutdown)は接続がすべて閉じた
+    後に届くため、使えない。``should_exit`` は、リクエスト数の上限
+    (``limit_max_requests``)で止まるときには立たない。
+    """
+    return server is not None and any(not s.is_serving() for s in server.servers)
+
+
 async def _sse_event_stream(
     service: ViewService,
     engine: AlertEngine,
     view_name: str,
     interval: float,
     is_disconnected,
-    stop: anyio.Event | None = None,
     *,
     revision: Callable[[], str] | None = None,
+    server: Server | None = None,
 ):
     """SSE イベントを生成する。データかアラートが変わったときだけ ``message`` を送る。
 
     ``is_disconnected`` は ``request.is_disconnected``(テストでは差し替え可能)。
     ブロッキングなクエリ/JSON 化はスレッドへ逃がす(:func:`_next_frame`)。
-    ``stop`` が立ったら(サーバーの停止)、次の確認を待たずに配信を終える。
+    ``server`` が停止を始めたら、次の確認を待たずに配信を終える。
     ``revision`` は使う設定の版を返す関数。接続したときから変わったら(画面で設定を
     変えた)、``reload`` イベントを送って配信を終える(画面が読み直す)。
     """
     last_key: tuple | None = None
     started = revision() if revision is not None else None
     while True:
-        if (stop is not None and stop.is_set()) or await is_disconnected():
+        if _stopping(server) or await is_disconnected():
             break
         if revision is not None and revision() != started:
             yield {"event": "reload", "data": "settings changed"}
             break
-        frame = await _next_frame(service, engine, view_name, last_key)
+        frame = await _next_frame(service, engine, view_name, last_key, server)
         if frame is not None:
             last_key, data = frame
             yield {"event": "message", "data": data}
-        if stop is None:
-            await anyio.sleep(interval)
-        else:
-            with anyio.move_on_after(interval):
-                await stop.wait()
+        rest = interval
+        while rest >= 0 and not _stopping(server):
+            await anyio.sleep(min(rest, _STOP_POLL))
+            rest -= _STOP_POLL
 
 
-@router.get("/{view_name}/stream")
+class _EventStream(StreamingResponse):
+    """Server-Sent Events の応答。``{"event": …, "data": …}`` を順に送る。
+
+    FastAPI の ``EventSourceResponse`` は使わない。送る前のイベントを溜めるので、受け取りの
+    遅い画面に古いデータが届き、受け取らなくなった画面(スリープした PC など)の接続が
+    切れるたびに、ERROR がログに残る。
+    """
+
+    media_type = "text/event-stream"
+
+    async def stream_response(self, send) -> None:
+        # サーバーが大きなイベントを分けて送る途中に、ping を挟まない
+        turn = anyio.Lock()
+
+        async def write(text: str, more: bool = True) -> None:
+            body = {"type": "http.response.body", "body": text.encode()}
+            try:
+                async with turn:
+                    await send({**body, "more_body": more})
+            except OSError:  # 画面が閉じた(ASGI 2.4 のサーバー)
+                tasks.cancel_scope.cancel()
+
+        async def ping() -> None:
+            while True:
+                await anyio.sleep(_PING_INTERVAL)
+                await write(": ping\r\n\r\n")
+
+        start = {"type": "http.response.start", "status": self.status_code}
+        try:
+            await send({**start, "headers": self.raw_headers})
+        except OSError:  # 要求のすぐ後に、画面が閉じた
+            return
+        async with anyio.create_task_group() as tasks:
+            tasks.start_soon(ping)
+            async for e in self.body_iterator:
+                # data は 1 行の JSON(文字列の中の改行は、JSON が \n と書く)
+                await write(f"event: {e['event']}\r\ndata: {e['data']}\r\n\r\n")
+            tasks.cancel_scope.cancel()
+        # ping が終わってから送る(これより後に ping を送ると、サーバーがエラーにする)
+        await write("", more=False)
+
+
+@router.get("/{view_name}/stream", response_class=_EventStream)
 async def stream_view(
     view_name: str,
     request: Request,
@@ -451,18 +541,19 @@ async def stream_view(
         raise ViewNotFoundError(f"ビュー '{view_name}' は定義されていません")
     interval = max(config.refresh_interval_ms, 250) / 1000.0
     services = request.app.state.services
-    stop = anyio.Event() if _SSE_HAS_SHUTDOWN_EVENT else None
-    stream = _sse_event_stream(
+    events = _sse_event_stream(
         service,
         engine,
         view_name,
         interval,
         request.is_disconnected,
-        stop,
         revision=lambda: services.config_revision,
+        # state は、受けた Server が必ず入れるが、ミドルウェアが自分の辞書に替えていることがある。
+        # ContextVar は、Server を lifespan の中で動かす、別の Server のことがある
+        server=getattr(request.state, _server.name, None) or _server.get(),
     )
-    if stop is None:  # pragma: no cover - sse-starlette 3.3 未満
-        return EventSourceResponse(stream)
-    return EventSourceResponse(
-        stream, shutdown_event=stop, shutdown_grace_period=_SSE_SHUTDOWN_GRACE
+    return _EventStream(
+        events,
+        # 届いたデータを、ブラウザやプロキシに保存させない。nginx に溜めさせない
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
     )

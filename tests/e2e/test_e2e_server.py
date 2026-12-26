@@ -2,8 +2,7 @@
 
 ``python -m monitor_app runserver`` を本物のサブプロセスとして起動し、TestClient では
 通らない部分(uvicorn の起動とシグナル処理、ソケット越しの SSE のワイヤ形式)を確かめる。
-SSE の接続中に SIGTERM を送っても停止がハングしないこと(DEPLOY-05。uvicorn 0.47 未満で
-発生)もここで守る。
+SSE の接続中に SIGTERM を送っても停止がハングしないこと(DEPLOY-05)もここで守る。
 """
 
 from __future__ import annotations

@@ -30,8 +30,6 @@ dependencies = [
     # 0.165.1 以前は、fastapi が使う opentelemetry-api の 1.46.0 と組み合わせると、すべての
     # リクエストが TypeError で失敗する(2.6.0 を新しく入れると 500 になった)
     "fastapi>=0.165.2,<1.0",
-    # 0.47 未満は SSE 接続中に SIGTERM で停止できない(sse-starlette の
-    # handle_exit パッチが間に合わない)。0.47 以降は即時に停止する。
     # [standard](uvloop・httptools など)は依存を減らすため付けない。利用者が同じ環境に
     # 入れれば、uvicorn が自動で使う
     "uvicorn>=0.47,<1.0",
@@ -49,10 +47,6 @@ dependencies = [
     # CORSMiddleware を直接 import するため明示宣言。複数 CVE のため下限を固定
     "starlette>=1.6.0,<2.0",
     "python-multipart>=0.0.31",
-    # 3.1 未満は停止用のイベントが最初のイベントループに結び付き、ループが変わると
-    # SSE が動かない(2.x)、または SIGTERM での停止が数秒遅れる(3.0)。3.3 未満には
-    # 停止の合図(shutdown_event)が無く、停止のたびに接続ごとの ERROR がログに残る
-    "sse-starlette>=3.3,<4.0",
     # MySQL 対応。1.2 未満は MySQL 8 の既定の認証方式(caching_sha2_password)で、
     # サーバーの再起動後やパスワード違いのときに cryptography が無いと RuntimeError になる
     # (正しいパスワードでも接続できない)
