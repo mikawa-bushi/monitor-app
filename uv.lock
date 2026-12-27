@@ -430,9 +430,7 @@ source = { editable = "." }
 dependencies = [
     { name = "fastapi" },
     { name = "jinja2" },
-    { name = "pg8000" },
     { name = "pydantic" },
-    { name = "pymysql" },
     { name = "python-multipart" },
     { name = "sqlalchemy" },
     { name = "starlette" },
@@ -440,6 +438,12 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+mysql = [
+    { name = "pymysql" },
+]
+pg8000 = [
+    { name = "pg8000" },
+]
 postgres = [
     { name = "psycopg", extra = ["binary"] },
 ]
@@ -460,16 +464,16 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.165.2,<1.0" },
     { name = "jinja2", specifier = ">=3.1.6,<4.0" },
     { name = "openpyxl", marker = "extra == 'xlsx'", specifier = ">=3.1,<4.0" },
-    { name = "pg8000", specifier = ">=1.31.5,<2.0" },
+    { name = "pg8000", marker = "extra == 'pg8000'", specifier = ">=1.31.5,<2.0" },
     { name = "psycopg", extras = ["binary"], marker = "extra == 'postgres'", specifier = ">=3.2,<4.0" },
     { name = "pydantic", specifier = ">=2.9,<3.0" },
-    { name = "pymysql", specifier = ">=1.2,<2.0" },
+    { name = "pymysql", marker = "extra == 'mysql'", specifier = ">=1.2,<2.0" },
     { name = "python-multipart", specifier = ">=0.0.31" },
     { name = "sqlalchemy", specifier = ">=2.0.8,<3.0" },
     { name = "starlette", specifier = ">=1.6.0,<2.0" },
     { name = "uvicorn", specifier = ">=0.47,<1.0" },
 ]
-provides-extras = ["xlsx", "postgres"]
+provides-extras = ["xlsx", "postgres", "mysql", "pg8000"]
 
 [package.metadata.requires-dev]
 dev = [

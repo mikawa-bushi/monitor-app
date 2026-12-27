@@ -87,7 +87,7 @@ jobs:
         run: |
           uv venv .venv-lowest
           uv pip install --python .venv-lowest/bin/python \
-            --resolution lowest-direct -e ".[xlsx,postgres]" --group dev
+            --resolution lowest-direct -e ".[xlsx,postgres,mysql,pg8000]" --group dev
           uv pip list --python .venv-lowest/bin/python
       - name: Tests
         run: .venv-lowest/bin/python -m pytest -q
@@ -132,7 +132,7 @@ jobs:
         with:
           version: ${{ env.UV_VERSION }}
           python-version: "3.12"
-      - name: Install (uv.lock, all extras so psycopg is tested too)
+      - name: Install (uv.lock, all extras for the database drivers)
         run: uv sync --locked --all-extras
       - name: Server database tests
         run: uv run --no-sync python -m pytest -q -m server_db tests/server_db

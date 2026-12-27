@@ -43,17 +43,19 @@ dependencies = [
     # CORSMiddleware を直接 import するため明示宣言。複数 CVE のため下限を固定
     "starlette>=1.6.0,<2.0",
     "python-multipart>=0.0.31",
-    # MySQL 対応。1.2 未満は MySQL 8 の既定の認証方式(caching_sha2_password)で、
-    # サーバーの再起動後やパスワード違いのときに cryptography が無いと RuntimeError になる
-    # (正しいパスワードでも接続できない)
-    "pymysql>=1.2,<2.0",
-    "pg8000>=1.31.5,<2.0",  # PostgreSQL 対応(CVE-2025-61385 修正)
 ]
 
 [project.optional-dependencies]
 xlsx = ["openpyxl>=3.1,<4.0"]  # Excel エクスポート
-# 高速な PostgreSQL ドライバ(postgresql+psycopg://)。pg8000 比で取り込みが十数倍速い
+# PostgreSQL(postgresql+psycopg://)
 postgres = ["psycopg[binary]>=3.2,<4.0"]
+# MySQL(mysql+pymysql://)。1.2 未満は MySQL 8 の既定の認証方式(caching_sha2_password)で、
+# サーバーの再起動後やパスワード違いのときに cryptography が無いと RuntimeError になる
+# (正しいパスワードでも接続できない)
+mysql = ["pymysql>=1.2,<2.0"]
+# psycopg のビルド済みファイルが無い環境(32 ビットの ARM)の PostgreSQL
+# (postgresql+pg8000://)。取り込みは psycopg より十数倍遅い。CVE-2025-61385 の修正が下限
+pg8000 = ["pg8000>=1.31.5,<2.0"]
 
 [project.urls]
 Homepage = "https://github.com/mikawa-bushi/monitor-app"

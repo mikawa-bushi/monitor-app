@@ -47,6 +47,7 @@
 - グラフに描くデータが無いときは、空の目盛りの代わりに「読み込み中」「データがありません」「データを取得できません」と出す
 - 設定ページのタブ「大型表示・ダッシュボード」を「大型表示」にした。「トップページのグラフ」の欄(グラフの選択と、1 行に並べる数)は「レイアウトを編集」に移し、設定ページの右上からも開けるようにした
 - `message` を書いていないアラートのルールは、列の見出しと条件から作った文で出す(「温度(℃)が 80 より大きい行があります」。見出しが無ければ列名を使う)。これまでは `temp_trend.temp > 80.0` のような式だった。画面のほか、メール・Webhook・サーバーのログに届く本文も変わる。復帰の通知の本文は `「温度(℃)が 80 より大きい行があります」は解消しました` の形になる(文を書いたルールでも、文をかぎ括弧で囲む)。件名は変わらない
+- 依存を減らすため、PostgreSQL と MySQL のドライバを既定では入れないようにした。使う人だけが追加機能で入れる。PostgreSQL は `monitor-app[postgres]`(psycopg)、MySQL は `monitor-app[mysql]`(PyMySQL)、32 ビットの ARM の PostgreSQL は `monitor-app[pg8000]`(pg8000)。既定の SQLite には要らない。URL に書いたドライバが入っていないと、どのコマンドも、入れるためのコマンドを表示して終了コード 1 で終わる。更新のしかたは「Upgrade notes」を参照
 
 ### Fixed
 - リアルタイム更新の画面が開いていても、サーバーが止まるようにした。次の 2 つの止め方では、画面を閉じるまで止まらなかった。`create_app()` のアプリを別のスレッドの uvicorn で動かし、`server.should_exit = True` で止めたとき。uvicorn を `--limit-max-requests` を付けて起動し、リクエスト数の上限に達したとき
@@ -75,6 +76,9 @@
 - ビューの名前か、入力フォームのあるテーブルの名前が、空か `/` を含むときは、起動と `monitor-app check` で、直し方を添えたエラーにする(これまでは起動でき、その名前へのリンクがある画面が、どれも `500` になった。ビューなら、トップページも表の画面も開けなかった)
 - メモリ上の SQLite(`MONITOR_DATABASE_URL=sqlite:///:memory:`)で、画面や取り込みが同時に動くと、データが壊れることがあったのを直した。ビューの行が欠けたり、文字が壊れたりし、書き込みも、断られたり、成功と答えた後で消えたりした。大きな CSV の取り込みと重なると、すべての表が消えることも、サーバーが落ちることもあった(ファイルの SQLite・PostgreSQL・MySQL では起きない)。接続が 1 本しかないので、1 つずつ順番に使う。30 秒待っても順番が来なければ(長い取り込みの間や、終わらない SQL があるとき)、待っていた側を失敗にする
 - データベースの接続が空くのを 30 秒待っても使えなかった要求(書き込みと、KPI カード・表の行・監査ログの取得)に、`500 INTERNAL_ERROR` ではなく、`503 DATABASE_BUSY` と `Retry-After` を返す(少し待って送り直せばよい)
+
+### Upgrade notes
+- **PostgreSQL・MySQL を使っている場合**: ドライバを追加機能で入れ直す。`MONITOR_DATABASE_URL` が `mysql+pymysql://` なら `monitor-app[mysql]`、`postgresql+pg8000://` なら `monitor-app[pg8000]`、`postgresql+psycopg://` なら `monitor-app[postgres]`(これまでどおり)。pip は `pip install -U "monitor-app[mysql]"`、pipx は `pipx install --force "monitor-app[mysql]"`、uv は `uv tool install -U "monitor-app[mysql]"`。pipx と uv は書いた追加機能だけに入れ替えるので、Excel の出力(`xlsx`)なども使っているなら `monitor-app[xlsx,mysql]` のように並べて書く。`uv tool upgrade` で更新すると、入れ直すまで、どのコマンドもこの案内を出して止まる。`pip install -U` と `pipx upgrade` では前のドライバが残るので動き続けるが、環境を作り直すと無くなる。SQLite を使っている場合は何もしなくてよい
 
 ## [2.7.0] - 2026-12-04
 

@@ -168,7 +168,7 @@ def test_bad_database_urls_are_reported_briefly(
 
 
 def test_missing_database_driver_is_reported_briefly(tmp_path, monkeypatch):
-    """mysql:// は同梱していない mysqlclient を使う。同梱のドライバを案内する。"""
+    """mysql:// は追加機能に無い mysqlclient を使う。追加機能のドライバを案内する。"""
     project = helpers.start_project(tmp_path)
     monkeypatch.chdir(project)
     monkeypatch.setenv("MONITOR_DATABASE_URL", "mysql://u:p@127.0.0.1:1/app")

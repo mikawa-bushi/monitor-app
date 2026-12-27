@@ -124,23 +124,29 @@ pipx install monitor-app
 
 または `curl -LsSf https://astral.sh/uv/install.sh | sh` で uv を入れて `uv tool install monitor-app`。
 
-**64 ビット版の Raspberry Pi OS** はふつうの Linux PC と同じです。**32 ビット版の Raspberry Pi OS** でも、Raspberry Pi 2 以降(Zero 2 W を含む)なら依存パッケージのビルド済みファイルがすべて PyPI にあり、`pipx install monitor-app` で入ります。ARMv6 の機種(Pi 1、初代の Pi Zero と Zero W)では、pydantic-core と MarkupSafe のビルド済みファイルが PyPI にありません。Raspberry Pi OS の pip は最初から [piwheels](https://www.piwheels.org/) も使う設定になっていて、piwheels はこの 2 つを ARMv6 向けにビルドしています。ただし piwheels に pydantic-core の最新版がまだ無いことがあり、手元でビルドするには Rust のコンパイラが要ります。uv は pip の設定を読まないため、uv を使うなら `UV_EXTRA_INDEX_URL=https://www.piwheels.org/simple` を設定します。32 ビットの ARM では `[postgres]` は使えないため、同梱の pg8000 ドライバ(`postgresql+pg8000://...`)を使います。
+**64 ビット版の Raspberry Pi OS** はふつうの Linux PC と同じです。**32 ビット版の Raspberry Pi OS** でも、Raspberry Pi 2 以降(Zero 2 W を含む)なら依存パッケージのビルド済みファイルがすべて PyPI にあり、`pipx install monitor-app` で入ります。ARMv6 の機種(Pi 1、初代の Pi Zero と Zero W)では、pydantic-core と MarkupSafe のビルド済みファイルが PyPI にありません。Raspberry Pi OS の pip は最初から [piwheels](https://www.piwheels.org/) も使う設定になっていて、piwheels はこの 2 つを ARMv6 向けにビルドしています。ただし piwheels に pydantic-core の最新版がまだ無いことがあり、手元でビルドするには Rust のコンパイラが要ります。uv は pip の設定を読まないため、uv を使うなら `UV_EXTRA_INDEX_URL=https://www.piwheels.org/simple` を設定します。32 ビットの ARM では `[postgres]` は使えないため、`[pg8000]` を入れ、接続 URL を `postgresql+pg8000://...` と書きます。
 
 ### 追加機能(extras)
 
 | extra | 追加されるもの | 用途 |
 |---|---|---|
 | `xlsx` | openpyxl | Excel へのエクスポート: `/api/views/{view}/export?format=xlsx`(表の画面には CSV のボタンしかないため、この URL を開く) |
-| `postgres` | psycopg(バイナリ版) | 高速な PostgreSQL ドライバ `postgresql+psycopg://`(pg8000 と PyMySQL は常に入っている) |
+| `postgres` | psycopg(バイナリ版) | PostgreSQL: `postgresql+psycopg://` |
+| `mysql` | PyMySQL | MySQL: `mysql+pymysql://` |
+| `pg8000` | pg8000 | psycopg のビルド済みファイルが無い 32 ビットの ARM での PostgreSQL: `postgresql+pg8000://`(取り込みは十数倍遅い) |
+
+既定のデータベースの SQLite には、追加機能は要りません。
 
 ```sh
-pipx install "monitor-app[xlsx,postgres]"       # pipx: 入れたあとに足すときは --force を付ける
-uv tool install "monitor-app[xlsx,postgres]"    # uv: もう一度実行すると extras が加わる
+pipx install "monitor-app[xlsx,postgres]"       # 入れたあとに変えるときは --force を付ける
+uv tool install "monitor-app[xlsx,postgres]"    # 入れたあとに変えるときも同じ
 ```
+
+入れ直すと、書いた追加機能だけが入った状態になります。使うものを全部並べて書きます。
 
 ### インターネットにつながらない PC へのインストール
 
-インターネットにつながる PC でパッケージをまとめてダウンロードし、コピーして入れます。入れる先の PC の Python のバージョンとプラットフォームを指定します(ここでは Python 3.12・64 ビットの Linux):
+インターネットにつながる PC でパッケージをまとめてダウンロードし、コピーして入れます。入れる先の PC の Python のバージョンとプラットフォームを指定します(ここでは Python 3.12・64 ビットの Linux)。PostgreSQL か MySQL を使うなら、2 か所の `monitor-app[xlsx]` を `monitor-app[xlsx,postgres]` のように書き換えます:
 
 ```sh
 # インターネットにつながる PC で(uv と pip が必要):
@@ -547,7 +553,7 @@ PC ごとに変わる設定(DB の接続先・ポート・パスワード)は `c
 | 変数 | 既定値 | 説明 |
 |---|---|---|
 | **データベース** | | |
-| `MONITOR_DATABASE_URL` | `sqlite:///instances/database.db` | DB の接続 URL(SQLAlchemy 形式)。PostgreSQL は `postgresql+psycopg://…`(`[postgres]` が必要)か `postgresql+pg8000://…`、MySQL は `mysql+pymysql://…`。パスワードの `@ : /` は URL エンコードする(`@` → `%40`) |
+| `MONITOR_DATABASE_URL` | `sqlite:///instances/database.db` | DB の接続 URL(SQLAlchemy 形式)。PostgreSQL は `postgresql+psycopg://…`(`[postgres]` が必要)、MySQL は `mysql+pymysql://…`(`[mysql]` が必要)。パスワードの `@ : /` は URL エンコードする(`@` → `%40`) |
 | `MONITOR_SQLITE_JOURNAL_MODE` | `wal` | SQLite のジャーナルモード。`wal`(読み書きが互いを待たない)/ `delete` / `truncate` / `persist` / `memory` / `off`。ネットワーク共有上の DB は自動で `delete` |
 | `MONITOR_SQLITE_SYNCHRONOUS` | `normal` | `off` / `normal` / `full` / `extra`。`normal` は WAL のときだけ使う(停電で直近のコミットが失われ得るが DB は壊れない)。WAL 以外は SQLite 既定の `full` |
 | `MONITOR_SQLITE_BUSY_TIMEOUT_MS` | `5000` | SQLite のロック待ちの上限(ミリ秒) |
@@ -702,17 +708,20 @@ Caddy:
 ### PostgreSQL・MySQL
 
 ```sh
-pipx install "monitor-app[postgres]"   # 高速な PostgreSQL ドライバ psycopg
+pipx install "monitor-app[postgres]"   # PostgreSQL
+pipx install "monitor-app[mysql]"      # MySQL
 ```
+
+monitor-app をもう入れてあるときは `--force` を付けます。uv なら `uv tool install` を使います。
 
 ```sh
 # .env
 MONITOR_DATABASE_URL=postgresql+psycopg://monitor:change-me@db-server:5432/monitor
-# MONITOR_DATABASE_URL=postgresql+pg8000://monitor:change-me@db-server:5432/monitor   # extra 不要
 # MONITOR_DATABASE_URL=mysql+pymysql://monitor:change-me@db-server:3306/monitor
 ```
 
-- パスワードの記号は URL エンコードして書きます: `@` → `%40`、`:` → `%3A`、`/` → `%2F`。エンコードしていない `@` があると、どのコマンドも短いメッセージで止まります(パスワードは表示しません)。`postgres://...` の URL(一部のクラウドサービスが示す形式)は、`postgresql+psycopg://...`(psycopg が無ければ `postgresql+pg8000://...`)に書き換えるよう案内して止まります。
+- パスワードの記号は URL エンコードして書きます: `@` → `%40`、`:` → `%3A`、`/` → `%2F`。エンコードしていない `@` があると、どのコマンドも短いメッセージで止まります(パスワードは表示しません)。`postgres://...` の URL(一部のクラウドサービスが示す形式)は、`postgresql+psycopg://...` に書き換えるよう案内して止まります。
+- URL に書いたドライバが入っていないと、どのコマンドも、入れるためのコマンドを表示して止まります。
 - 起動時に最大 `MONITOR_DB_WAIT_TIMEOUT`(15 秒)まで DB サーバーを待つため、PC の起動時などに DB サーバーと同時に起動しても動きます。応答しないホストでも、1 回の接続の確立は 10 秒で諦めます(接続を受け付けたあと何も返さない MySQL のポートは、60 秒で諦めます)。
 - 動いている間に DB サーバーの電源が落ちるなど、通信が黙って切れても、画面はひとりでに元に戻ります。30 秒たっても答えの来ない SQL を、新しい接続でやり直すためです。切れた接続は、Linux では 1 分以内にあきらめ(ほかの OS では、もっとかかることがあります)、DB の側に残る分も、10 分ほどで片付けるよう DB に頼みます。ロックなどで長くかかるだけの SQL は切りません。やり直しは、ほかの画面の SQL とは別に、同時に 3 本までです。大きな取り込みなど、書き込みの途中で切れたときだけは、その書き込みが 15 分ほど止まることがあります。psycopg では、URL に `?keepalives_idle=60` などを書くと、切れた接続をあきらめるまでの時間は、その値で決まります。
 - DB への接続は、同時に 18 本まで使い、使わないときも 5 本までを開いたままにします。DB のアカウントに接続の数の上限(MySQL の `MAX_USER_CONNECTIONS`、PostgreSQL の `CONNECTION LIMIT`。既定では上限なし)があるなら、18 本以上、できれば 30 本にしてください(切れた接続も、DB の側では 10 分ほど数えられることがあります)。10 本ほどだと、表が長くロックされたとき、ほかの画面と書き込みも、ロックが終わるまで止まります。
@@ -836,6 +845,8 @@ pipx upgrade monitor-app          # または: uv tool upgrade monitor-app / pip
 monitor-app check --data          # 読み取りだけ。直すべき点を知らせる
 ```
 
+PostgreSQL か MySQL を使っているなら、ドライバの追加機能を付けて入れ直します(例: `pipx install --force "monitor-app[mysql]"`)。
+
 既存のプロジェクトと DB はそのまま動きます。気づく可能性のある変更:
 
 - **SQLite が WAL になります**(初回の起動時)。DB の隣に `database.db-wal` と `database.db-shm` ができます。`database.db` だけをコピーせず、`monitor-app backup` でバックアップしてください。`MONITOR_SQLITE_JOURNAL_MODE=delete` で従来のモードに戻ります。
@@ -862,7 +873,7 @@ monitor-app check --data          # 読み取りだけ。直すべき点を知�
   python -c "from monitor_app.db.ingest_state import unwrap_typed_cursors as u; print(u('sqlite:///instances/database.db'))"
   ```
 
-  monitor-app 2.4 の入った Python で実行します(仮想環境ならその `python`。pipx や `uv tool` で入れたなら `uvx --from monitor-app python -c "..."` で動きます)。PostgreSQL / MySQL では SQLite の URL の代わりに `MONITOR_DATABASE_URL` の値を書きます。戻した行数を表示します。SQL で行うなら、SQLite は `UPDATE _ingest_state SET cursor = json_extract(cursor, '$.v') WHERE cursor LIKE '{"v":%'`、PostgreSQL は `UPDATE _ingest_state SET cursor = (cursor::json ->> 'v') WHERE cursor LIKE '{"v":%'`、MySQL は ``UPDATE _ingest_state SET `cursor` = JSON_UNQUOTE(JSON_EXTRACT(`cursor`, '$.v')) WHERE `cursor` LIKE '{"v":%'`` です。そのあと 2.3.x を入れると、2.4 が止まったところから続けて取り込みます。2.4 も戻した形を読めるため、あとで再び更新しても問題ありません。WAL モードと、SQLite のファイルの先頭に付けたバックアップの印は 2.3.x に影響しません。
+  monitor-app 2.4 の入った Python で実行します(仮想環境ならその `python`。pipx や `uv tool` で入れたなら `uvx --from monitor-app python -c "..."` で動きます)。PostgreSQL / MySQL では SQLite の URL の代わりに `MONITOR_DATABASE_URL` の値を書き、`uvx` には `--from "monitor-app[mysql]"` のようにドライバの追加機能も付けます。戻した行数を表示します。SQL で行うなら、SQLite は `UPDATE _ingest_state SET cursor = json_extract(cursor, '$.v') WHERE cursor LIKE '{"v":%'`、PostgreSQL は `UPDATE _ingest_state SET cursor = (cursor::json ->> 'v') WHERE cursor LIKE '{"v":%'`、MySQL は ``UPDATE _ingest_state SET `cursor` = JSON_UNQUOTE(JSON_EXTRACT(`cursor`, '$.v')) WHERE `cursor` LIKE '{"v":%'`` です。そのあと 2.3.x を入れると、2.4 が止まったところから続けて取り込みます。2.4 も戻した形を読めるため、あとで再び更新しても問題ありません。WAL モードと、SQLite のファイルの先頭に付けたバックアップの印は 2.3.x に影響しません。
 
 詳細と理由: [CHANGELOG.md](https://github.com/mikawa-bushi/monitor-app/blob/main/CHANGELOG.md)
 
