@@ -1238,8 +1238,10 @@ def _draw_many_alerts(tab: Tab, page: str) -> None:
     """5 行と、たたんだ残りを開いたもの(大型表示では、残りの件数の文)を出す。"""
     tab.wait_for('document.querySelector("#alert-banner .alert-item") !== null')
     opts = "{ links: false }" if page == "/kiosk" else "{}"
-    tab.eval(f"""MonitorAlerts.create(document.getElementById("alert-banner"), {opts})
-        .update({json.dumps(MANY_ALERTS)});
+    # 画面も自分のアラートを同じ場所に描き直すので、写しと入れ替えて、そちらに描く
+    tab.eval(f"""const own = document.getElementById("alert-banner"), copy = own.cloneNode(false);
+        own.replaceWith(copy);
+        MonitorAlerts.create(copy, {opts}).update({json.dumps(MANY_ALERTS)});
         document.querySelectorAll("#alert-banner details").forEach((d) => (d.open = true));
         1""")
     assert tab.eval('document.querySelector("#alert-banner .alert-more").innerText')
