@@ -91,3 +91,10 @@ class CsvFormatError(CsvEncodingError):
     """CSV の形式として読めない(見出しの行が壊れているなど)。``hint`` は対処。"""
 
     code = "CSV_FORMAT_ERROR"
+
+
+class SettingsNotSavedError(MonitorAppError):
+    """画面で変えた設定のファイルに書けない(空き容量・権限など、利用者が直せる)。"""
+
+    status_code = 500
+    code = "SETTINGS_NOT_SAVED"

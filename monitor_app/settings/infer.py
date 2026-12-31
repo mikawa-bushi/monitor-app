@@ -11,8 +11,9 @@
   date(``2026-10-21``・``2026/10/21``)/ datetime(``2026-10-21T08:00``・
   ``2026/10/21 8:00`` など)/ それ以外は str。空欄は判定に使わない。
 - 主キー = 整数で重複も空欄もない ``id`` 列。無ければ自動採番の ``_row_id`` を足す。
-- テーブルごとに ``SELECT *`` のビュー(大きな表は新しい順に一定行数)、日時(なければ
-  主キー)を横軸にした折れ線グラフ、件数の KPI を作る。
+- テーブルごとに ``SELECT *`` のビュー(大きな表は新しい順に一定行数)、グラフ、件数の
+  KPI を作る。グラフは、日時(なければ主キー)を横軸にした折れ線。在庫の一覧のように
+  1 行が 1 つの物を表す短い表では、その名前を横軸にした棒にする(:func:`_chart_axis`)。
 
 :func:`render_config_py` は推論結果を読みやすい ``config.py`` として書き出す
 (``monitor-app serve --write-config``)。
@@ -31,6 +32,7 @@ from array import array
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
 
 from .declarative import (
     ChartDef,
@@ -52,6 +54,10 @@ TAIL_ROWS = 5_000
 DEFAULT_ENCODINGS = ("utf-8-sig", "cp932")
 #: グラフの系列(縦軸)の最大数。
 MAX_CHART_SERIES = 4
+#: 1 行を 1 本の棒にする表の行数の上限(これより多いと、棒の名前を読めない)。
+MAX_BARS = 30
+#: 棒の名前にする値の長さの上限(文章の列を名前とみなさないため)。
+_MAX_NAME_LENGTH = 30
 #: トップページ(ダッシュボード)に並べるグラフの最大数。画面の更新のたびに全グラフの
 #: データをまとめて取得するため、CSV が多いフォルダでも重くならないようにする。
 MAX_DASHBOARD_CHARTS = 6
@@ -268,6 +274,8 @@ class CsvScan:
     #: True なら先頭の ``SAMPLE_ROWS`` 行だけを調べた。
     sampled: bool
     notes: list[str] = field(default_factory=list)
+    #: 全部の行(``MAX_BARS`` 行より多ければ空)。
+    short: list[list[str]] = field(default_factory=list)
     #: ``id`` 列(大文字小文字を問わない)の名前。
     id_column: str | None = None
     #: ``id`` 列を主キーにできない理由(使えるなら None)。
@@ -504,6 +512,7 @@ def _scan_reader(
 
     rows = 0
     sampled = False
+    head: list[list[str]] = []
     chunk: list[list[str]] = []
 
     def flush() -> None:
@@ -526,6 +535,8 @@ def _scan_reader(
         if len(row) < width:
             row = row + padding[len(row) :]  # 値の足りない行は空欄として扱う
         chunk.append(row)
+        if rows <= MAX_BARS:
+            head.append(row)
         if len(chunk) >= _CHUNK_ROWS:
             flush()
     flush()
@@ -538,6 +549,7 @@ def _scan_reader(
         rows=rows,
         sampled=sampled,
         notes=notes,
+        short=head if rows <= MAX_BARS else [],
     )
     if id_pos is not None:
         id_col = columns[id_pos]
@@ -642,6 +654,7 @@ class InferredFile:
     synthetic_pk: bool
     rows: int
     sampled: bool
+    chart_type: Literal["line", "bar"] = "line"
     chart_x: str | None = None
     chart_y: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
@@ -751,6 +764,54 @@ def _synthetic_pk(names: Iterable[str]) -> str:
     return candidate
 
 
+def _moment(value: str) -> tuple:
+    """日付・日時の値を、並びを比べられる組にする(時差は見ない。日付だけなら 0 時とみなす)。"""
+    match = _DATETIME_RE.fullmatch(value) or _DATE_RE.fullmatch(value)
+    numbers = [int(part or 0) for part in match.groups() if part not in ("-", "/")]
+    fraction = re.search(
+        r"\.([0-9]+)", value
+    )  # 1 秒未満。桁数が違っても、文字の順が時刻の順
+    return (
+        *numbers,
+        *[0] * (6 - len(numbers)),
+        fraction[1].rstrip("0") if fraction else "",
+    )
+
+
+def _chart_axis(
+    columns: dict[str, ColumnType], scan: CsvScan, pk: str
+) -> tuple[Literal["line", "bar"], str]:
+    """グラフの種類と横軸の列。
+
+    短い表で、日時が行の順に進まず(どの行も同じ更新日時など)、行ごとに違う名前があれば、
+    1 行が 1 つの物を表す一覧とみなす。日時を横軸にすると、どれがどの行か分からない。
+    """
+    time = next((n for n, t in columns.items() if t in ("date", "datetime")), None)
+    if len(scan.short) < 2:
+        return "line", time or pk
+
+    def values(name: str) -> list[str]:
+        index = scan.columns[name].index
+        return [row[index].strip() for row in scan.short]
+
+    moments = [_moment(value) for value in values(time) if value] if time else []
+    varies = len(set(moments)) > 1
+    if varies and moments in (sorted(moments), sorted(moments, reverse=True)):
+        return "line", time
+    names = [
+        name
+        for name, logical in columns.items()
+        if logical == "str"
+        and all(0 < len(value) <= _MAX_NAME_LENGTH for value in values(name))
+        and len(set(values(name))) == len(scan.short)
+    ]
+    # 品番と品名があれば、読んで分かる品名にする
+    readable = [n for n in names if "名" in n or n.casefold().endswith("name")]
+    if names:
+        return "bar", (readable or names)[0]
+    return "line", time if varies else pk
+
+
 def _infer_file(path: Path, table: str, scan: CsvScan) -> InferredFile:
     notes = list(scan.notes)
     columns: dict[str, ColumnType] = {}
@@ -773,8 +834,7 @@ def _infer_file(path: Path, table: str, scan: CsvScan) -> InferredFile:
         # 主キーにした id 列は整数(データ行が無くても)
         columns[name] = "int" if name == pk else col.type
 
-    time_cols = [n for n, t in columns.items() if t in ("date", "datetime")]
-    x = time_cols[0] if time_cols else pk
+    kind, x = _chart_axis(columns, scan, pk)
     ys = [
         name
         for name, logical in columns.items()
@@ -792,6 +852,7 @@ def _infer_file(path: Path, table: str, scan: CsvScan) -> InferredFile:
         synthetic_pk=synthetic,
         rows=scan.rows,
         sampled=scan.sampled,
+        chart_type=kind,
         chart_x=x if ys else None,
         chart_y=ys,
         notes=notes,
@@ -841,7 +902,7 @@ def build_config(
         )
         chart = None
         if item.chart_y and item.chart_x:
-            chart = ChartDef(type="line", x=item.chart_x, y=list(item.chart_y))
+            chart = ChartDef(type=item.chart_type, x=item.chart_x, y=list(item.chart_y))
         bounded = bound_all_views or item.rows > tail_rows
         views[item.view_name] = ViewDef(
             title=item.table,

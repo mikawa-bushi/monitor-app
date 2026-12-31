@@ -24,7 +24,7 @@ from .db.ingest_state import IngestStateStore
 from .db.registry import TableRegistry
 from .db.repository import TableRepository
 from .db.schema import inspect_schema
-from .db.settings_store import SettingsStore
+from .db.settings_store import SettingsFile, SettingsStore
 from .services.alert_scheduler import AlertScheduler
 from .services.alert_service import AlertEngine
 from .services.audit_service import AuditService
@@ -238,6 +238,7 @@ def build_services(
     settings: AppSettings,
     *,
     init_db: bool = True,
+    settings_file: Path | None = None,
 ) -> Services:
     """設定からサービス一式を組み立てる(バックグラウンドタスクは未起動)。
 
@@ -246,7 +247,8 @@ def build_services(
     テーブルを作る。作成後に config.py と DB の表定義のずれを警告する。
 
     ``config`` は config.py の設定。画面で変えた差分が DB にあれば重ねて使う
-    (:class:`SettingsEditor`)。
+    (:class:`SettingsEditor`)。``settings_file`` を渡すと、差分は DB ではなくその
+    ファイルに置く。
     """
     db = Database.from_settings(settings)
     try:
@@ -254,9 +256,8 @@ def build_services(
         if db.backend != "sqlite" and settings.db_wait_timeout > 0:
             db.wait_until_ready(settings.db_wait_timeout)
         audit_service = AuditService(db, settings.audit_enabled)
-        settings_editor = SettingsEditor(
-            config, SettingsStore(db), settings, audit=audit_service
-        )
+        store = SettingsFile(settings_file) if settings_file else SettingsStore(db)
+        settings_editor = SettingsEditor(config, store, settings, audit=audit_service)
         config = settings_editor.config  # 画面で変えた差分を重ねた、使う設定
         registry = TableRegistry(config)
         if init_db:

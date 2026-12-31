@@ -1296,6 +1296,8 @@ def rows(*values):
 
 usage = rows(*zip("ABCDEFGH", [70, 98, 60, 80, 75, 85, 66, 72]))
 days = rows(*((f"{date.today().year}-12-{day}", a) for day, a in ((19, 90), (20, 90), (21, 50))))
+breads = rows(*((name, 9) for name in ["食パン", "クロワッサン", "あんパン", "カレーパン",
+    "メロンパン", "バゲット", "とても長い名前の季節限定のパン"]))
 bar = ChartDef(type="bar", x="x", y="a", ucl=90)
 config = MonitorConfig(
     tables={"t": TableDef(columns={"id": "int"}, primary_key="id")},
@@ -1307,6 +1309,7 @@ config = MonitorConfig(
             query=days, chart=ChartDef(type="line", x="x", y="a", ucl=95, lcl=20)
         ),
         "one": ViewDef(query=rows(("A", 40)), chart=bar),
+        "breads": ViewDef(query=breads, chart=ChartDef(type="bar", x="x", y="a")),
         "broken": ViewDef(query="SELECT nope AS x, 1 AS a FROM t", chart=bar),
         "empty": ViewDef(query=rows(("A", 1)) + " LIMIT 0", chart=bar),
         "empty_table": ViewDef(query=rows(("A", 1)) + " LIMIT 0"),
@@ -1377,6 +1380,67 @@ def test_cards_name_every_bar_that_has_room(charts, tab):
     _open_chart(tab, charts, "/")
     names = tab.eval(f"{CHART}.scales.x.ticks.map((tick) => tick.label)")
     assert names == list("ABCDEFGH")
+
+
+@pytest.mark.parametrize("width", [390, 1280])
+def test_every_bar_keeps_its_name_when_the_names_are_long(charts, tab, width):
+    tab.send(
+        "Emulation.setDeviceMetricsOverride",
+        {"width": width, "height": 900, "deviceScaleFactor": 1, "mobile": False},
+    )
+    tab.goto(_url(charts, "/"))
+    chart = """[...document.querySelectorAll(".chart canvas")].map((c) => Chart.getChart(c))
+        .find((c) => c?.data.labels.includes("食パン"))"""
+    tab.wait_for(f"!!{chart}")
+    names, height, plot = tab.eval(f"""(() => {{ const c = {chart};
+        return [c.scales.x.ticks.map((tick) => tick.label), c.height,
+                c.chartArea.bottom - c.chartArea.top]; }})()""")
+    assert names[:6] == [
+        "食パン",
+        "クロワッサン",
+        "あんパン",
+        "カレーパン",
+        "メロンパン",
+        "バゲット",
+    ]
+    assert len(names) == 7 and names[6] == "とても長…のパン"  # 末尾の違いも分かる
+    assert plot > height / 2  # 名前が図を押しつぶさない
+
+
+def test_names_that_cannot_all_fit_leave_the_height_to_the_bars(charts, tab):
+    """棒が多すぎるカードでは、名前を斜めにしても入らないので、横書きのまま間を省く。"""
+    _open_chart(tab, charts, "/")
+    names = [f"とても長い品名 {i}" for i in range(40)]
+    share, slope = tab.eval(f"""(() => {{
+        const box = document.createElement("div");
+        document.querySelector(".chart").parentElement.append(box);
+        const made = MonitorChart.create(box, {{ type: "bar", x: "x", y: "a" }}, {{ compact: true }});
+        made.update({{ data: {json.dumps(names)}.map((x) => ({{ x, a: 1 }})) }});
+        const c = Chart.getChart(box.querySelector("canvas"));
+        return [(c.chartArea.bottom - c.chartArea.top) / c.height,
+                c.scales.x.labelRotation]; }})()""")
+    assert share > 0.7 and slope == 0
+
+
+def test_names_are_all_slanted_or_all_level_at_any_width(charts, tab):
+    """縦軸の数字が長くて図が狭いときも、斜めにしたのに名前が欠けることはない。"""
+    _open_chart(tab, charts, "/")
+    names = [f"とても長い品名 {i}" for i in range(16)]
+    found = tab.eval(f"""(async () => {{
+        const box = document.createElement("div");
+        document.querySelector(".chart").parentElement.append(box);
+        const made = MonitorChart.create(box, {{ type: "bar", x: "x", y: "a" }}, {{ compact: true }});
+        made.update({{ data: {json.dumps(names)}.map((x, i) => ({{ x, a: i * 6543210 }})) }});
+        const c = Chart.getChart(box.querySelector("canvas"));
+        const found = [];
+        for (let width = 240; width <= 700; width += 10) {{
+            box.style.width = width + "px";
+            c.resize();
+            found.push([c.scales.x.ticks.length, c.scales.x.labelRotation > 0]);
+        }}
+        return found; }})()""")
+    assert {count == 16 for count, slanted in found if slanted} == {True}
+    assert not found[0][1] and found[-1][1]  # 狭いカードと広いカードの両方を見た
 
 
 def test_single_bar_does_not_fill_the_chart(charts, tab):
@@ -1461,6 +1525,7 @@ def test_broken_view_does_not_stop_the_other_cards(cards, tab):
         "usage": drawn,
         "days": drawn,
         "one": drawn,
+        "breads": "グラフ",  # 並びの設定に書いていない
         "broken": "データを取得できません",
         "empty": "データがありません",
     }
@@ -3286,6 +3351,40 @@ def test_settings_page_edits_a_view_and_saves_it(server, tab):
         assert tab.errors() == []
     finally:
         _reset_settings(server)
+
+
+def test_chart_columns_are_chosen_from_the_columns_of_the_view(charts, tab):
+    """列名を知らなくても選べ、SQL を変えて確かめると、候補も変わる。"""
+    item = """[...document.querySelectorAll("[data-panel=views] details")]
+        .find((d) => d.querySelector("textarea").value.includes("クロワッサン"))"""
+    x = f"""[...{item}.querySelectorAll("select")]
+        .find((s) => s.labels[0]?.textContent === "横軸の列")"""
+    ys = f"""[...{item}.querySelectorAll('[aria-label="縦軸の列"] input')]"""
+    chosen = f"{ys}.map((i) => [i.value, i.checked])"
+    try:
+        _login_as_admin(tab, charts, "/settings")
+        _settings_loaded(tab)
+        tab.eval('document.querySelector("[data-tab=views]").click(); 1')
+        assert tab.eval(f"[...{x}.options].map((o) => o.value)") == ["x", "a"]
+        assert tab.eval(chosen) == [["a", True], ["x", False]]
+        tab.eval(f"""(() => {{ const sql = {item}.querySelector("textarea");
+            sql.value = "SELECT x AS name, a, a * 2 AS b FROM (" + sql.value + ") AS t";
+            sql.dispatchEvent(new Event("input")); return 1; }})()""")
+        tab.eval('document.getElementById("btn-check").click(); 1')
+        tab.wait_for(f"{x}.options.length === 4")  # 無くなった列も、選んである間は残す
+        tab.eval(f"""(() => {{ const select = {x}; select.value = "name";
+            select.dispatchEvent(new Event("change"));
+            {ys}.find((i) => i.value === "b").click(); return 1; }})()""")
+        assert tab.eval(chosen) == [["a", True], ["name", False], ["b", True]]
+        tab.eval('document.getElementById("btn-save").click(); 1')
+        tab.wait_for(
+            'document.getElementById("settings-status").className.includes("ok")'
+        )
+        chart = _settings(charts)["settings"]["views"]["breads"]["chart"]
+        assert (chart["x"], chart["y"]) == ("name", ["a", "b"])
+        assert tab.errors() == []
+    finally:
+        _reset_settings(charts)
 
 
 def test_deleted_views_and_charts_also_leave_the_lists_that_name_them(board, tab):

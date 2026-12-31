@@ -15,7 +15,7 @@ def isolate_from_host(monkeypatch, workdir: Path) -> None:
     """テストを開発者の環境から切り離す(pytest のフィクスチャから呼ぶ)。
 
     - シェルに残った ``MONITOR_*`` を外し、作業ディレクトリを ``workdir`` にする
-      (リポジトリ直下の .env などを読まない)。
+      (リポジトリ直下の .env などを読まない)。利用者ごとのデータもその下に置く。
     - ``configure_logging()`` を何もしない関数に置き換える。インプロセスで実行した CLI
       が dictConfig でルートロガーのハンドラを CliRunner の一時ストリームに差し替え、
       後続のテストのログ出力で "Logging error" を出すのを防ぐ。内部の名前が変わって
@@ -25,6 +25,8 @@ def isolate_from_host(monkeypatch, workdir: Path) -> None:
         if key.upper().startswith("MONITOR_"):
             monkeypatch.delenv(key)
     monkeypatch.chdir(workdir)
+    for key in ("XDG_STATE_HOME", "LOCALAPPDATA"):  # serve が画面の設定を残す場所
+        monkeypatch.setenv(key, str(workdir / ".state"))
 
     def _noop(*_args, **_kwargs) -> None:
         return None

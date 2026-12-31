@@ -31,7 +31,7 @@ from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
 from ..checks import Issue, check_ui_settings, sort_issues
-from ..db.settings_store import SettingsStore
+from ..db.settings_store import SettingsFile, SettingsStore
 from ..exceptions import ConflictError
 from ..security import may_contain_multiple_statements
 from ..settings.declarative import MonitorConfig, collect_config_warnings
@@ -129,7 +129,7 @@ class SettingsEditor:
     def __init__(
         self,
         base: MonitorConfig,
-        store: SettingsStore,
+        store: SettingsStore | SettingsFile,
         settings: AppSettings,
         audit: AuditService | None = None,
     ) -> None:
@@ -155,7 +155,7 @@ class SettingsEditor:
     def _load(self) -> None:
         try:
             stored = self.store.load(SETTINGS_KEY)
-        except (SQLAlchemyError, ValueError) as exc:
+        except (SQLAlchemyError, OSError, ValueError) as exc:
             self._fail_load(f"保存してある内容を読めません({type(exc).__name__})")
             return
         if stored is None:
@@ -364,10 +364,27 @@ class SettingsEditor:
     def _save(self, desired: dict[str, Any], actor: str) -> EditResult:
         result = self.check(desired)
         if result.config is not None:
-            patch = diff_patch(self._base_settings, editable_settings(result.config))
+            wanted = editable_settings(result.config)
+            patch = diff_patch(self._base_settings, wanted)
+            if self.store.keeps_whole_charts:
+                self._keep_whole_charts(patch, wanted["views"])
             self._store(patch or None, actor, action="update")
             self.config = result.config
         return result
+
+    def _keep_whole_charts(self, patch: dict[str, Any], wanted: dict[str, Any]) -> None:
+        """変えたグラフと、前に変えて今回は触っていないグラフを、差分に丸ごと入れる。
+
+        前に変えたグラフは、今の推論とたまたま同じでも残す。次に CSV が変わると、また違う。
+        """
+        saved = (self.overrides or {}).get("views") or {}
+        for name, view in wanted.items():
+            chart = view.get("chart")
+            changed = (patch.get("views") or {}).get(name) or {}
+            before = (saved.get(name) or {}).get("chart")
+            untouched = chart and before and {**chart, **before} == chart
+            if chart and ("chart" in changed or untouched):
+                patch.setdefault("views", {}).setdefault(name, {})["chart"] = chart
 
     def _store(self, patch: dict[str, Any] | None, actor: str, *, action: str) -> None:
         before = self.overrides

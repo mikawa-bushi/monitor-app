@@ -119,7 +119,7 @@
     function firstCondition(viewName) {
       const view = viewOf(viewName) || { styles: [] };
       const chart = view.chart || {};
-      const y = String(chart.y || "").split(",")[0].trim();
+      const y = (chart.y || [])[0] || "";
       const limits = view.styles.flatMap((style) =>
         THRESHOLD_OPS.map(([key, op]) => ({ column: style.column.trim(), op: op, value: style[key].value }))
       );
