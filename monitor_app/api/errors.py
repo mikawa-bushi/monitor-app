@@ -12,7 +12,11 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.exc import TimeoutError as PoolTimeout
 
 from ..db import errors as db_errors
-from ..exceptions import MonitorAppError, SchemaMismatchError
+from ..exceptions import (
+    MonitorAppError,
+    SchemaMismatchError,
+    SettingsNotSavedError,
+)
 from ..web.serving import app_root_path
 from .deps import RedirectToLogin
 
@@ -98,8 +102,11 @@ def register_exception_handlers(app: FastAPI) -> None:
         return _db_error_response(request, exc)
 
     @app.exception_handler(SchemaMismatchError)
-    async def _handle_schema_mismatch(request: Request, exc: SchemaMismatchError):
-        # 500 系だが利用者が直せる設定の問題なので、案内(メッセージ)も返す。
+    @app.exception_handler(SettingsNotSavedError)
+    async def _handle_fixable(
+        request: Request, exc: SchemaMismatchError | SettingsNotSavedError
+    ):
+        # 500 系だが利用者が直せる問題なので、案内(メッセージ)も返す。
         ref = uuid.uuid4().hex[:8]
         logger.error(
             "[%s] %s on %s %s: %s",

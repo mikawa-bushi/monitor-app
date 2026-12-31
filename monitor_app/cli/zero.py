@@ -9,11 +9,17 @@ CSV の変更はフォルダ監視で自動的に取り込む(``--append`` な�
 CSV の文字コードは取り込みがファイルごとに判別する(``MONITOR_CSV_ENCODING=auto``)。
 ``--append`` では、起動前の取り込みの読み取り位置をフォルダ監視が引き継ぐため、起動の
 途中に追記された行も取りこぼさない。
+
+画面で変えた設定は、DB が一時ファイルのときも、利用者のフォルダのファイルに残す。CSV から
+読み直せるデータと違い、消えると作り直すしかないため。
 """
 
 from __future__ import annotations
 
+import hashlib
 import logging
+import os
+import sys
 import tempfile
 from argparse import ArgumentParser
 from collections.abc import Iterator
@@ -100,6 +106,36 @@ def _serve_settings(
     return AppSettings(**overrides)
 
 
+def _state_dir() -> Path:
+    """利用者ごとのデータを置くフォルダ(OS の慣習に合わせる)。"""
+    if sys.platform == "win32":
+        root = os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local"
+    else:
+        root = os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state"
+    return Path(root) / "monitor-app" / "serve"
+
+
+def _settings_file(project: InferredProject, targets: list[Path]) -> Path | None:
+    """画面で変えた設定を残すファイル。書き込める場所が無ければ None。
+
+    同じ CSV で起動し直せば同じファイルになる。フォルダを指定したときは、CSV を足しても
+    変わらない。ファイルを選んで指定したときは、選んだ組ごとに分ける(選ばなかった CSV への
+    変更を、次の保存で失わないように)。
+    """
+    chosen = [] if any(t.is_dir() for t in targets) else [f.path for f in project.files]
+    key = "\n".join([str(project.csv_dir.resolve()), *sorted(p.name for p in chosen)])
+    name = hashlib.sha256(key.encode("utf-8", "surrogateescape")).hexdigest()[:16]
+    try:
+        path = _state_dir() / f"{name}.json"
+        if path.exists():
+            return path  # 書けなくなっていても、前に変えた設定は使う
+        existing = next((p for p in path.parents if p.exists()), None)
+    except (OSError, RuntimeError):  # ホームのフォルダが分からない・見られない
+        return None
+    usable = existing and existing.is_dir() and os.access(existing, os.W_OK)
+    return path if usable else None
+
+
 def _encoding_label(encoding: str) -> str:
     from ..services.csv_encoding import label
 
@@ -124,7 +160,8 @@ def print_inferred_project(project: InferredProject) -> None:
         auto = "(自動採番)" if item.synthetic_pk else ""
         echo(f"    主キー: {item.primary_key}{auto}")
         if item.chart_y:
-            echo(f"    グラフ: 折れ線 x={item.chart_x} / y={', '.join(item.chart_y)}")
+            kind = "棒" if item.chart_type == "bar" else "折れ線"
+            echo(f"    グラフ: {kind} x={item.chart_x} / y={', '.join(item.chart_y)}")
         for note in item.notes:
             echo(f"    注意: {note}", color="yellow")
     for note in project.notes:
@@ -348,7 +385,9 @@ def serve(
             db_path = workdir / TEMP_DB_NAME
             database_url = sqlite_url(db_path)
             reuse = False
+            settings_file = _settings_file(project, targets)
         else:
+            settings_file = None  # --db のファイルに残る
             db_path = db.expanduser().resolve()
             database_url = sqlite_url(db_path)
             if db_path.is_dir():
@@ -378,7 +417,7 @@ def serve(
             # その続きから読む(起動の途中に追記された行も取りこぼさない)。既存の
             # DB の行のあるテーブルは取り込み済みとみなす(重複させない)。
             with explained:
-                app = create_app(project.config, settings)
+                app = create_app(project.config, settings, settings_file=settings_file)
                 session.callback(app.state.services.close)
                 counts = _append_watcher(app).import_existing()
             _print_appended(counts)
@@ -390,7 +429,7 @@ def serve(
                 )
                 shown.update(_shown_warnings(report))
             _print_import(report)
-            app = create_app(project.config, settings)
+            app = create_app(project.config, settings, settings_file=settings_file)
             session.callback(app.state.services.close)
 
         if db is None:
@@ -398,6 +437,13 @@ def serve(
         else:
             where = str(db_path)
         echo(f"  データ: {where}")
+        if settings_file is not None:
+            echo(
+                "  画面で変えた設定: 次に同じ CSV で起動したときも使います"
+                f"({settings_file})"
+            )
+        elif db is None:
+            echo("  画面で変えた設定: 終了時に消えます(残すには --db FILE)")
         if not no_watch:
             mode = "追記された行だけ" if append else "変更されたファイルを置き換えて"
             echo(f"  CSV の変更を監視し、{mode}取り込みます")

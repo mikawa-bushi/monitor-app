@@ -336,6 +336,70 @@ def test_config_shape_views_charts_kpis_and_title(tmp_path):
     assert config.kpis["orders_count"].link_view == "orders_view"
 
 
+@pytest.mark.parametrize(
+    ("header", "rows", "expected"),
+    [
+        # 在庫の一覧: どの行も同じ更新日時。品番より、読んで分かる品名を選ぶ
+        (
+            "品番,品名,在庫数,更新日時",
+            ["P1,食パン,24,2026-12-31 07:30", "P2,バゲット,3,2026-12-31 07:30"],
+            ("bar", "品名"),
+        ),
+        # 更新日時がばらばらで、行の順に進まない一覧
+        (
+            "品名,在庫数,更新日",
+            ["食パン,24,2026/12/9", "バゲット,3,2026/12/31", "あんパン,5,2026/12/10"],
+            ("bar", "品名"),
+        ),
+        # 日時の無い一覧
+        ("item,qty", ["apple,3", "pear,5"], ("bar", "item")),
+        # 時刻の順に並ぶ記録は、行ごとに違うロット番号があっても折れ線(新しい順でも)
+        (
+            "ts,lot,temp",
+            ["2026-12-31 9:00,L1,20", "2026-12-31 10:00,L2,21"],
+            ("line", "ts"),
+        ),
+        ("日付,品名,数", ["2026-12-31,A,1", "2026-12-30,B,2"], ("line", "日付")),
+        # 名前が重なる・空欄がある・文章のように長い列は、棒の名前にしない
+        ("品名,数", ["A,1", "A,2"], ("line", "_row_id")),
+        ("品名,数", ["A,1", ",2"], ("line", "_row_id")),
+        ("memo,n", ["a" * 31 + ",1", "b,2"], ("line", "_row_id")),
+        # 日付だけの値と時刻つきの値が混ざる記録
+        ("ts,name,n", ["2026-12-31,A,1", "2026-12-31 9:00,B,2"], ("line", "ts")),
+        # 1 秒より細かく進む記録(桁数はそろわない)
+        (
+            "ts,lot,n",
+            [f"2026-12-31T09:00:00{f}Z,{f},1" for f in ("", ".1", ".12", ".13", ".2")],
+            ("line", "ts"),
+        ),
+        (
+            "ts,lot,n",
+            ["2026-12-31 9:00:00.1,A,1", "2026-12-31 9:00:00.2,B,2"],
+            ("line", "ts"),
+        ),
+        # 同じ日時ばかりで名前も無ければ、行の順に並べる
+        ("ts,n", ["2026-12-31 07:30,1", "2026-12-31 07:30,2"], ("line", "_row_id")),
+        # 1 行では一覧か記録か分からない
+        ("ts,name,n", ["2026-12-31 07:30,A,1"], ("line", "ts")),
+    ],
+)
+def test_chart_axis_tells_a_list_of_things_from_a_record_over_time(
+    tmp_path, header, rows, expected
+):
+    path = _csv(tmp_path / "t.csv", "\n".join([header, *rows]) + "\n")
+    chart = infer_project([path]).config.views["t_view"].chart
+    assert (chart.type, chart.x) == expected
+
+
+def test_a_list_too_long_to_read_as_bars_stays_a_line(tmp_path):
+    def chart_type(rows):
+        body = "".join(f"item{i},{i}\n" for i in range(rows))
+        path = _csv(tmp_path / "t.csv", "name,n\n" + body)
+        return infer_project([path]).config.views["t_view"].chart.type
+
+    assert (chart_type(30), chart_type(31)) == ("bar", "line")
+
+
 def test_large_tables_get_a_bounded_tail_view(tmp_path):
     body = "id,v\n" + "\n".join(f"{i},{i}" for i in range(1, 12)) + "\n"
     path = _csv(tmp_path / "t.csv", body)

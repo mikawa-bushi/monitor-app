@@ -75,6 +75,7 @@
   let busy = false;
   let uid = 0;
   let datalists = []; // [{ el, view: () => ビュー名 }] 点検の後に列の候補を入れ直す
+  let columnPickers = []; // グラフの列を選ぶ欄を描き直す関数。これも点検の後に呼ぶ
 
   // ---------------------------------------------------------------------------
   // DOM の部品
@@ -222,6 +223,7 @@
     datalists.forEach(function (entry) {
       fillColumns(entry.el, entry.view());
     });
+    columnPickers.forEach((draw) => draw());
   }
 
   // チェックボックスの組。options は [値, ラベルの中身(文字列・要素の配列)]。チェックを
@@ -309,9 +311,7 @@
           };
         }),
         chart: v.chart
-          ? Object.assign({}, v.chart, {
-              y: Array.isArray(v.chart.y) ? v.chart.y.join(", ") : v.chart.y,
-            })
+          ? Object.assign({}, v.chart, { y: [].concat(v.chart.y) })
           : null,
       };
     });
@@ -354,10 +354,7 @@
 
   function chartOut(chart) {
     if (!chart) return null;
-    const ys = String(chart.y || "")
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
+    const ys = chart.y;
     return {
       type: chart.type,
       x: chart.x,
@@ -657,19 +654,51 @@
     return box;
   }
 
-  function renderChart(v, cols) {
+  // グラフの横軸と縦軸の列を選ぶ欄。候補は、最後に確かめたときの SQL の結果の列
+  function chartColumns(v) {
+    const c = v.chart;
+    const box = h("div", {});
+    function draw() {
+      const known = viewColumns[v.name.trim()] || [];
+      // 今の線の順(色の順)を変えないように、選んである列を先に並べる
+      const all = (first) => Array.from(new Set(first.concat(known))).map((col) => [col, columnName(v, col)]);
+      const choices = known.map((col) => [col, columnName(v, col)]);
+      box.replaceChildren(
+        field(
+          "横軸の列",
+          selectInput(c, "x", c.x ? choices : [["", "選んでください"]].concat(choices)),
+          known.length ? "" : "「保存せずに確かめる」を押すと、列を選べます"
+        ),
+        h("div", { className: "form-row", role: "group", "aria-label": "縦軸の列" }, [
+          h("span", { className: "settings-label", text: "縦軸の列(いくつでも)" }),
+          checklist(c.y, all(c.y)),
+        ])
+      );
+    }
+    columnPickers.push(draw);
+    draw();
+    return box;
+  }
+
+  function columnName(v, col) {
+    const label = v.labels.find((l) => l.column.trim() === col && l.text);
+    return label ? label.text + "(" + col + ")" : col;
+  }
+
+  function renderChart(v) {
     const box = h("div", { className: "settings-sub" }, [h("h4", { text: "グラフ" })]);
     const toggle = { on: !!v.chart };
     box.appendChild(
       checkInput(toggle, "on", "グラフも出す(ダッシュボードにも並びます)", function (on) {
         v.chart = on
-          ? { type: "line", x: "", y: "", x_label: null, y_label: null, ucl: null, lcl: null, target: null }
+          ? { type: "line", x: "", y: [], x_label: null, y_label: null, ucl: null, lcl: null, target: null }
           : null;
         render();
       })
     );
     if (!v.chart) return box;
     const c = v.chart;
+    box.appendChild(chartColumns(v));
     box.appendChild(
       h("div", { className: "settings-grid" }, [
         field(
@@ -679,8 +708,6 @@
             ["bar", "棒"],
           ])
         ),
-        field("横軸の列", textInput(c, "x", { list: cols.id, placeholder: "例: ts" })),
-        field("縦軸の列", textInput(c, "y", { list: cols.id, placeholder: "例: temp" }), "複数ならカンマで区切ります"),
         field("横軸の名前", textInput(c, "x_label", { nullable: true })),
         field("縦軸の名前・単位", textInput(c, "y_label", { nullable: true, placeholder: "例: 温度 (℃)" })),
         field("上限の線(UCL)", numberInput(c, "ucl")),
@@ -735,7 +762,7 @@
           ),
           renderLabels(v, cols),
           renderStyles(v, cols),
-          renderChart(v, cols),
+          renderChart(v),
           h("div", { className: "settings-item__footer" }, [
             removeButton("この画面を削除", model.views, i, function () {
               return "画面「" + (v.title || v.name) + "」を削除します。" + emptied(v.name) + "よろしいですか?";
@@ -895,6 +922,7 @@
   // ---------------------------------------------------------------------------
   function render() {
     datalists = [];
+    columnPickers = [];
     renderGeneral(clear("general"));
     renderViews(clear("views"));
     renderKpis(clear("kpis"));

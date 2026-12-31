@@ -93,6 +93,7 @@
     let payload = null; // 描いているデータ
     let ticks = []; // 横軸の文字
     let drawnOn = ""; // 描いた日
+    let slanted = false; // 棒の名前を、省かずに斜めにして全部出すか
 
     // 列の見出し(無ければ列名)
     function heading(column) {
@@ -102,6 +103,31 @@
     function font() {
       const style = getComputedStyle(box);
       return { family: style.fontFamily, size: parseFloat(style.fontSize) };
+    }
+
+    // 日付は間を省いても分かるが、名前は省くとどの棒か分からない。横軸が物の名前の棒グラフは、
+    // まず斜めにして全部出してみる。それでも入らなければ straighten が戻す
+    function slant() {
+      slanted =
+        isBar &&
+        chart.data.labels.every((label, i) => label == null || (typeof label === "string" && label === ticks[i]));
+    }
+
+    // 棒が多くて、斜めにしても省かれる名前があれば、横書きのまま間を省いて図の高さを残す
+    function straighten(target, args) {
+      if (!slanted || target.scales.x.ticks.length === ticks.length) return;
+      slanted = false;
+      target.update(args.mode);
+    }
+
+    // 棒の幅に入らない長い名前は、図を押しつぶさない長さにする(全部は、棒に触れると出る)。
+    // 「(大)」「500ml」のように末尾だけが違う名前もあるので、真ん中を省く
+    function cut(name) {
+      const room = Math.floor(plot.clientWidth / ticks.length / font().size);
+      const most = Math.max(room, 8);
+      if (name == null || name.length <= most) return name;
+      const tail = Math.floor((most - 1) / 2);
+      return name.slice(0, most - 1 - tail) + "…" + name.slice(-tail);
     }
 
     // text があれば、グラフの代わりにその文を出す
@@ -171,6 +197,7 @@
         type: cfg.type,
         options: {
           maintainAspectRatio: false,
+          onResize: () => chart && slant(), // この後に Chart.js が描き直す
           animation: false,
           interaction: { mode: "index", intersect: false }, // 線や棒にぴったり合わせなくても値を出す
           elements: {
@@ -190,10 +217,10 @@
               ticks: {
                 color: color,
                 font: font,
-                maxTicksLimit: compact && !isBar ? 6 : 12, // 棒の名前は、入るだけ出す
-                maxRotation: 0,
-                autoSkipPadding: 12,
-                callback: (i) => ticks[i],
+                maxTicksLimit: () => (slanted ? ticks.length : compact && !isBar ? 6 : 12),
+                maxRotation: () => (slanted ? 45 : 0),
+                autoSkipPadding: () => (slanted ? 0 : 12),
+                callback: (i) => (slanted ? cut(ticks[i]) : ticks[i]),
               },
             },
             y: {
@@ -205,8 +232,11 @@
             },
           },
         },
-        // 棒の手前、折れ線の後ろに引く
-        plugins: [{ id: "limits", [isBar ? "afterDatasetsDraw" : "beforeDatasetsDraw"]: drawLimits }],
+        plugins: [
+          // 棒の手前、折れ線の後ろに引く
+          { id: "limits", [isBar ? "afterDatasetsDraw" : "beforeDatasetsDraw"]: drawLimits },
+          { id: "names", afterUpdate: straighten },
+        ],
       });
     }
 
@@ -244,6 +274,7 @@
       const values = shownLimits().map((limit) => limit.value);
       chart.options.scales.y.suggestedMin = Math.min(...values);
       chart.options.scales.y.suggestedMax = Math.max(...values);
+      slant();
       chart.update();
     }
 

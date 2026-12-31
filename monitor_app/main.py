@@ -196,9 +196,12 @@ def create_app(
     settings: AppSettings | None = None,
     *,
     init_db: bool = True,
+    settings_file: Path | None = None,
 ) -> FastAPI:
     settings = settings or AppSettings()
-    services = build_services(config, settings, init_db=init_db)
+    services = build_services(
+        config, settings, init_db=init_db, settings_file=settings_file
+    )
     # 画面で変えた設定(DB に保存した差分)を重ねた、使う設定
     config = services.config
 

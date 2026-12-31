@@ -27,7 +27,11 @@ from monitor_app.cli import app as cli_app
 from monitor_app.cli import server, zero
 from monitor_app.cli._common import sqlite_url
 from monitor_app.cli._signals import StopRequested, stop_signals
+from monitor_app.db.settings_store import SettingsFile
 from monitor_app.services.ingest_watcher import IngestWatcher
+from monitor_app.services.settings_service import SettingsEditor
+from monitor_app.settings.infer import infer_project
+from monitor_app.settings.runtime import AppSettings
 
 
 @pytest.fixture(autouse=True)
@@ -299,6 +303,184 @@ def test_serve_db_file_persists_and_append_does_not_duplicate(
     result = runner.invoke(cli_app, ["serve", str(path.parent), "--db", str(db)])
     assert result.exit_code == 0, result.output
     assert helpers.query(db, "SELECT COUNT(*) FROM sensors") == [(5,)]
+
+
+def _rename(client, title: str) -> None:
+    current = client.get("/api/settings").json()
+    answer = client.patch(
+        "/api/settings",
+        json={"settings": {"app_title": title}, "revision": current["revision"]},
+    )
+    assert answer.status_code == 200 and answer.json()["ok"], answer.text
+
+
+def _title(client) -> str:
+    return client.get("/api/settings").json()["settings"]["app_title"]
+
+
+def test_settings_made_on_the_page_survive_a_restart(tmp_path, runner, fake_uvicorn):
+    """データは一時ファイルでも、画面で変えた設定は、同じ CSV で起動し直すと残っている。"""
+    folder, other = tmp_path / "shop", tmp_path / "other"
+    for path in (folder, other):
+        path.mkdir()
+        (path / "a.csv").write_text("id,v\n1,2\n", encoding="utf-8")
+
+    def serve(check, *args):
+        fake = fake_uvicorn(lambda client, _app, _results: check(client))
+        result = runner.invoke(cli_app, ["serve", *map(str, args)])
+        assert result.exit_code == 0, result.output
+        assert not fake.db_file.exists()
+        return result.output
+
+    titles = []
+    output = serve(lambda c: titles.append(_title(c)), folder)
+    (line,) = [x for x in output.splitlines() if "画面で変えた設定" in x]
+    saved = Path(line.rsplit("(", 1)[1].rstrip(")"))
+    assert not saved.exists()  # 何も変えていなければ、ファイルを作らない
+
+    serve(lambda c: _rename(c, "パン屋"), folder)
+    assert saved.is_file()
+    (folder / "b.csv").write_text("id,v\n1,2\n", encoding="utf-8")  # CSV を足しても残る
+    serve(lambda c: titles.append(_title(c)), folder)
+    serve(lambda c: titles.append(_title(c)), other)
+    serve(lambda c: titles.append(_title(c)), folder / "a.csv")
+    assert titles == ["shop", "パン屋", "other", "shop"]
+
+    def reset(client):
+        assert client.delete("/api/settings").status_code == 200
+
+    serve(reset, folder)
+    assert not saved.exists()
+
+
+def test_a_changed_chart_stays_when_the_csv_would_give_another_one(
+    tmp_path, runner, fake_uvicorn
+):
+    """上限の線だけを足しても、次の起動で棒が折れ線に変わらない。"""
+    csv = tmp_path / "a.csv"
+    csv.write_text(
+        "name,day,n\nA,2026-12-02,1\nB,2026-12-01,2\nC,2026-12-03,3\n", encoding="utf-8"
+    )
+    charts = []
+
+    def change(client, _app, _results):
+        before = client.get("/api/settings").json()
+        change = {"views": {"a_view": {"chart": {"ucl": 9}}}}
+        body = {"settings": change, "revision": before["revision"]}
+        assert client.patch("/api/settings", json=body).json()["ok"]
+
+    def look(client, _app, _results):
+        charts.append(
+            client.get("/api/settings").json()["settings"]["views"]["a_view"]["chart"]
+        )
+
+    for check in (change, look):
+        fake_uvicorn(check)
+        assert runner.invoke(cli_app, ["serve", str(tmp_path)]).exit_code == 0
+        csv.write_text(
+            "name,day,n\nA,2026-12-01,1\nB,2026-12-02,2\nC,2026-12-03,3\n",
+            encoding="utf-8",
+        )
+    assert [(c["type"], c["x"], c["ucl"]) for c in charts] == [("bar", "name", 9)]
+
+
+@pytest.mark.parametrize("other_csv_is_missing", [False, True])
+def test_a_changed_chart_stays_after_a_save_of_something_else(
+    tmp_path, other_csv_is_missing
+):
+    """推論がたまたま同じになった間にほかの項目を保存しても、変えたグラフは残る。"""
+    bar = "name,day,n\nA,2026-12-02,1\nB,2026-12-01,2\nC,2026-12-03,3\n"
+    line = "name,day,n\nA,2026-12-01,1\nB,2026-12-02,2\nC,2026-12-03,3\n"
+    csv, other = tmp_path / "a.csv", tmp_path / "b.csv"
+    store = SettingsFile(tmp_path / "s.json")
+
+    def start(text):
+        csv.write_text(text, encoding="utf-8")
+        files = [path for path in (csv, other) if path.exists()]
+        return SettingsEditor(infer_project(files).config, store, AppSettings())
+
+    def chart(editor):
+        found = editor.config.views["a_view"].chart
+        return found.type, found.x
+
+    other.write_text("id,v\n1,2\n", encoding="utf-8")
+    editor = start(bar)
+    assert chart(editor) == ("bar", "name")
+    change = {
+        "views": {
+            "a_view": {"chart": {"type": "line", "x": "day"}},
+            "b_view": {"title": "B"},
+        }
+    }
+    assert editor.patch(change, "ui", revision=editor.revision).config
+    if other_csv_is_missing:
+        other.unlink()
+    editor = start(line)
+    assert editor.patch({"app_title": "x"}, "ui", revision=editor.revision).config
+    assert chart(start(bar)) == ("line", "day")
+
+    # 推論と同じグラフに自分で戻せば、また CSV に合わせて変わる
+    editor = start(bar)
+    change = {"views": {"a_view": {"chart": {"type": "bar", "x": "name"}}}}
+    assert editor.patch(change, "ui", revision=editor.revision).config
+    assert chart(start(line)) == ("line", "day")
+
+
+def test_a_save_that_cannot_be_written_says_why(tmp_path, runner, fake_uvicorn):
+    (tmp_path / "a.csv").write_text("id,v\n1,2\n", encoding="utf-8")
+
+    def check(client, app, results):
+        path = app.state.services.settings_editor.store.path
+        path.parent.parent.mkdir(parents=True)
+        path.parent.write_text("フォルダの代わりのファイル", encoding="utf-8")
+        before = client.get("/api/settings").json()
+        body = {"settings": {"app_title": "x"}, "revision": before["revision"]}
+        results["answer"] = client.patch("/api/settings", json=body)
+        results["title"] = _title(client)
+
+    fake = fake_uvicorn(check)
+    result = runner.invoke(cli_app, ["serve", str(tmp_path)])
+    assert result.exit_code == 0, result.output
+    detail = fake.results["answer"].json()["detail"]
+    assert detail["code"] == "SETTINGS_NOT_SAVED"
+    assert "設定のファイルに書けません" in detail["message"]
+    assert fake.results["title"] == tmp_path.name  # 保存できなければ、変わらない
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows では利用者のフォルダの権限に従う")
+def test_the_settings_file_is_private(tmp_path):
+    store = SettingsFile(tmp_path / "state" / "s.json")
+    store.save("ui", {"a": 1}, "ui@127.0.0.1")
+    assert store.load("ui").value == {"a": 1}
+    assert store.path.stat().st_mode & 0o077 == 0
+    assert [p.name for p in store.path.parent.iterdir()] == ["s.json"]
+
+
+def test_a_broken_settings_file_does_not_stop_serve(tmp_path, runner, fake_uvicorn):
+    (tmp_path / "a.csv").write_text("id,v\n1,2\n", encoding="utf-8")
+    path = zero._settings_file(infer_project([tmp_path]), [tmp_path])
+    path.parent.mkdir(parents=True)
+    path.write_text("{broken", encoding="utf-8")
+
+    def check(client, _app, results):
+        results["load_error"] = client.get("/api/settings").json()["load_error"]
+        _rename(client, "新しい名前")
+
+    fake = fake_uvicorn(check)
+    result = runner.invoke(cli_app, ["serve", str(tmp_path)])
+    assert result.exit_code == 0, result.output
+    assert "読めません" in fake.results["load_error"]
+    assert "新しい名前" in path.read_text(encoding="utf-8")
+
+
+def test_serve_says_when_it_cannot_keep_the_settings(
+    tmp_path, runner, fake_uvicorn, monkeypatch
+):
+    (tmp_path / "a.csv").write_text("id,v\n1,2\n", encoding="utf-8")
+    monkeypatch.setattr(zero.os, "access", lambda *_: False)
+    fake_uvicorn()
+    result = runner.invoke(cli_app, ["serve", str(tmp_path)])
+    assert "画面で変えた設定: 終了時に消えます(残すには --db FILE)" in result.output
 
 
 def test_serve_write_config_round_trip_and_no_overwrite(tmp_path, runner, fake_uvicorn):

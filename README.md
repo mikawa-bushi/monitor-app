@@ -234,7 +234,7 @@ uvx monitor-app serve ./my-csv-folder     # or a single file: serve ./data/tempe
 
 Open http://127.0.0.1:9990 and press Ctrl+C to stop. (If you installed Monitor App,
 leave out `uvx`.) Every CSV file becomes a table, a view and a row-count KPI card, plus a
-line chart when the file has numeric columns other than the primary key, `id` and `*_id`.
+chart when the file has numeric columns other than the primary key, `id` and `*_id`.
 Monitor App infers:
 
 - **The encoding of each file**: UTF-8 (with or without BOM) or Excel's
@@ -244,12 +244,20 @@ Monitor App infers:
   such as `0012` stay text.
 - **The primary key**: `id` when it is a unique whole number; otherwise an `_row_id`
   column is added.
-- **Charts**: x = the first date/time column (else the primary key: the file's `id` or the
-  added `_row_id`), y = up to four numeric columns. Views of big files show the newest
-  5,000 rows; the home page shows the first 6 charts.
+- **Charts**: a record in the order of its dates or times becomes a line chart, x = the
+  first date/time column (else the primary key: the file's `id` or the added `_row_id`).
+  A list of things, such as a stock list, becomes a bar chart, x = the name: it has
+  2 to 30 rows, no running dates, and a text column (up to 30 characters) that is
+  different in every row.
+  y = up to four numeric columns. You can change all this on the settings page (「表とグラフ」).
+  Views of big files show the newest 5,000 rows; the home page shows the first 6 charts.
 
-The data goes into a temporary database that is deleted when you stop. `--db data.db`
-keeps it in a file, but the next `serve` with the same `--db` replaces every table with
+The data goes into a temporary database that is deleted when you stop, and is read from the
+CSV files again at the next start. What you change on the screen (layout, charts, alerts)
+is kept: `serve` with the same CSV folder uses it again. The start message shows where it
+is (`~/.local/state/monitor-app/serve/` on Linux and macOS,
+`%LOCALAPPDATA%\monitor-app\serve\` on Windows); 「変えた設定をすべて消す」 on the settings
+page deletes it. `--db data.db` keeps the data and these settings in that file, but the next `serve` with the same `--db` replaces every table with
 the content of its CSV file unless you add `--append`, so rows added in the UI or through
 the API are lost. Changed CSV files are imported again automatically; `--append` imports
 only the rows appended to the files (logs, measurements), `--no-watch` imports once. It
@@ -1147,7 +1155,7 @@ Errors raised by the app come back as JSON with a code, for example
 - `503 DATABASE_BUSY` (the database is busy, for example with a large import; retry after
   the `Retry-After` seconds)
 - `500` (`DB_SCHEMA_MISMATCH`, `DATABASE_ERROR`, `INTERNAL_ERROR`,
-  `QUERY_EXECUTION_ERROR`) with a `ref=` that points to the details in the server log
+  `QUERY_EXECUTION_ERROR`, `SETTINGS_NOT_SAVED`) with a `ref=` that points to the details in the server log
 
 SQL and the values you sent are never echoed. Some errors carry no code: a request that
 fails FastAPI's own validation (`422` with `detail` as a list), an unknown path or method
