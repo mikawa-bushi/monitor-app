@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [2.9.0] - 2027-01-02
+
+> AI エージェントが、動いている monitor-app につながり、データ・アラート・KPI について自分で調べて答えられるようになったリリース。
+
 ### Added
 - AI エージェントをつなぐ入口 `POST /mcp`(MCP の Streamable HTTP)。Claude Code などのエージェントが、表とビューのデータ・アラート・KPI を自分で調べられる。絞り込み・並べ替え・集計はサーバーが行うので、行の多い表でも正しく数えられる。読み取りだけで、SQL は受け付けない。読める範囲と必要なキーは REST API の閲覧と同じ。追加のインストールも設定も要らない。Claude Code では `claude mcp add --transport http monitor http://127.0.0.1:9990/mcp` で登録する
 - `monitor-app mcp`。設定ファイルにコマンドを書くクライアント(Claude Desktop など)を、動いている monitor-app につなぐ
