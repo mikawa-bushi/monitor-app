@@ -410,6 +410,8 @@ def test_large_tables_get_a_bounded_tail_view(tmp_path):
     assert query == (
         "SELECT * FROM (SELECT * FROM t ORDER BY id DESC LIMIT 5) AS _tail ORDER BY id"
     )
+    views = [infer_project([path], tail_rows=n).config.views["t_view"] for n in (20, 5)]
+    assert ["新しい 5 行だけ" in view.description for view in views] == [False, True]
     assert (
         "LIMIT 20"
         in infer_project([path], tail_rows=20, bound_all_views=True)

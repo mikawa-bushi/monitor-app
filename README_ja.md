@@ -63,6 +63,7 @@ monitor-app runserver --import-csv-if-empty
 | 画面での設定・CSV の取り込み | 表示・ビュー(SQL)・色分け・グラフ・KPI・アラート・大型表示を画面で編集し、サーバーを止めずに反映(開いている画面も読み直す)。CSV をブラウザから取り込む | `/settings`、`/upload` |
 | データの取り込み | CSV(UTF-8・Excel の cp932)、フォルダ監視(置き換え / 追記)、PLC・MES・センサからの一括 `POST`、読み取り専用の `sources`(SQLite / JSONL / JSON) | `import-csv`、`MONITOR_INGEST_WATCH`、`/api/ingest/{table}` |
 | REST API | テーブルごとの CRUD・ビューのデータ・CSV / Excel エクスポート・OpenAPI ドキュメント | `/api/...`、`/docs`、`/redoc` |
+| AI エージェントの接続(MCP) | Claude Code などの AI エージェントが、今のデータ・アラート・KPI を自分で調べる(読み取りだけ) | `/mcp`(「**AI エージェントをつなぐ**」を参照) |
 | Python API | 自分のプログラムからアプリを組み立てる・`config.py` を読み込んで検証する | `create_app`、`load_config`(「**Python API**」を参照) |
 | データの保全 | SQLite の WAL、稼働中のバックアップと復元、保持期間、表定義の点検と `migrate`、監査ログ | `monitor-app backup`、`MONITOR_AUDIT_ENABLED` |
 | データベース | SQLite(既定。インストール不要)・PostgreSQL・MySQL | `MONITOR_DATABASE_URL` |
@@ -228,6 +229,7 @@ http://127.0.0.1:9990 を開きます(API ドキュメントは http://127.0.0.1
 | `monitor-app backup` | SQLite の一貫したバックアップ(稼働中でもよい) | `--dest DIR`、`--keep N`、`--config` |
 | `monitor-app restore FILE` | バックアップから復元する(先にサーバーを止める) | `--yes` / `-y`、`--config` |
 | `monitor-app deploy [TARGET...]` | 起動ファイルを書き出す: `systemd`・`windows`・`all`(既定はこの OS 向けのもの)。API キーを生成して `.env` に書く | `--project DIR`、`--port N`、`--config FILE`、`--force` |
+| `monitor-app mcp [URL]` | AI エージェント(Claude Desktop など)を、動いている Monitor App につなぐ。エージェントの設定に書く(「AI エージェントをつなぐ」を参照)。`URL` の既定は `http://127.0.0.1:9990` | (なし) |
 
 - `monitor-app --version`(`-V`)。`monitor-app --debug <コマンド>`(または `MONITOR_DEBUG=1`)でトレースバックを表示します。ふだんは、コマンドが知っているエラー(設定の誤り・DB に接続できない・CSV を読めないなど)を、メッセージとヒントの最大 3 行で stderr に出します(`serve` は使えない CSV ごとに 1 行)。それ以外の予期しないエラーはトレースバックを出します。
 - `--config` には `config.py` のパスかプロジェクトのフォルダを指定します(`~` も可)。ほかのフォルダから実行すると、そのプロジェクトの `.env` も読みます。設定の相対パス(`instances/`・`csv/`・`backups/`)は、コマンドを実行したフォルダが基準のままです。DB(取り込むときは CSV のフォルダも)がプロジェクトのフォルダにしか無いときは、空の DB を作らずに、そのフォルダへ `cd` するよう案内して止まります。`check` だけは止まらずに案内を警告として出し、`config.py`・SQL・`.env` を点検しますが、プロジェクトの DB の表とは比べず、`--data` でもプロジェクトの CSV は読みません。`deploy` の `--config` だけは、`--project` のフォルダからの相対パスか絶対パスでファイルを指定します(フォルダと `~` は使えません)。
@@ -775,6 +777,7 @@ DB が `SELECT 1` に応答すれば `200`、応答しなければ `503`(`"statu
 | `POST /api/login` | ログイン(フォームの `key` と、戻り先の `next`)。キーが合えばセッションの Cookie を付けて `next`(既定は `/`)へ、合わなければ `/login?error=1` へ移動する(`303`) |
 | `POST /api/logout` | ログアウト。セッションを無効にし(サーバーを再起動するまで)、Cookie を消して `/login` へ移動する(`303`) |
 | `GET/HEAD /api/health` | 死活監視(上を参照) |
+| `POST /mcp` | AI エージェントの接続(MCP。下の「AI エージェントをつなぐ」を参照) |
 
 `MONITOR_API_KEY` を設定したら、キーを `X-API-Key` ヘッダで送ります:
 
@@ -796,6 +799,42 @@ curl -X POST "http://127.0.0.1:9990/api/ingest/readings?on_conflict=ignore" \
 - `500`(`DB_SCHEMA_MISMATCH`・`DATABASE_ERROR`・`INTERNAL_ERROR`・`QUERY_EXECUTION_ERROR`・`SETTINGS_NOT_SAVED`)。サーバーのログの詳細を探すための `ref=` が付く
 
 SQL や送った値は応答に含めません。コードが付かないのは、FastAPI が要求を検証して断ったとき(`422`。`detail` はリスト)、無いパスと使えないメソッド(`404`・`405`。`{"detail": "..."}`)、断ったホスト名(`400`。本文はテキスト)です。
+
+## 🤖 AI エージェントをつなぐ(MCP)
+
+Claude Code などの AI エージェントを、動いている Monitor App につなげます。エージェントは、REST API の使い方を教えなくても、今のデータを自分で調べます。通信は MCP(Model Context Protocol)の Streamable HTTP で、追加のインストールも設定も要りません。Claude Code では、次のように登録します:
+
+```sh
+claude mcp add --transport http monitor http://127.0.0.1:9990/mcp
+# MONITOR_PROTECT_READS=true で閲覧にもキーが要るとき:
+claude mcp add --transport http monitor http://127.0.0.1:9990/mcp --header "X-API-Key: YOUR-KEY"
+```
+
+Claude Desktop のように、設定ファイルにコマンドを書くクライアントでは、`monitor-app mcp` が間をつなぎます。Monitor App は別に動かしておきます。閲覧にもキーが要るときは、`"env": {"MONITOR_API_KEY": "YOUR-KEY"}` を足します:
+
+```json
+{
+  "mcpServers": {
+    "monitor": {
+      "command": "uvx",
+      "args": ["monitor-app@latest", "mcp", "http://127.0.0.1:9990"]
+    }
+  }
+}
+```
+
+| ツール | 返すもの |
+|---|---|
+| `list_data` | 表とビューの一覧と、今の日時。表は列の名前と型、ビューは見出し・行数の上限(`max_rows`)・グラフの設定(上限・下限・目標の線) |
+| `read_data` | 表かビューの行。絞り込み(`where`)・並べ替え(`order_by`)・集計(`group_by` と `aggregates`。件数・合計・平均・最小・最大。日時は年・月・日・時・分ごとにもまとめられる)ができる |
+| `list_alerts` | 発生中のアラートと、見張っている条件(条件を `read_data` に渡すと、当てはまる行が分かる) |
+| `get_kpis` | KPI の値・目標・状態 |
+
+- 「先月、平均温度が一番高かった機械は?」のように聞けます。計算はデータベースがするので、行が多くても、エージェントが数え間違えません。画面のビューが新しい行だけに絞ってあっても、表を読めば全部の行が対象です。
+- `read_data` は、1 回に 50 行(`limit` で 500 行まで)、JSON で約 100 KB まで返します(1 行は必ず返す)。続きは `offset` で読みます。50 秒たっても終わらなければ、エラーを返します。文字で入っている数や日時も、ビューの列の全部がそう読めれば、数や日時として大小を比べます。文字の順で答えたときなど、読み違えやすい答えには注意書き(`notes`)が付きます。空欄は、値が無いものとして数えません。文字が同じかどうかは、データベースの設定に従います(MySQL の初期設定では、大文字と小文字や、「ハ」と「バ」を区別しません)。数を文字で持つなど、データベースの型が `config.py` と食い違う列は、条件や集計に使えません。
+- どれも読み取りだけで、データも設定も変えられません。SQL は受け付けません。読める範囲と必要なキーは、REST API の閲覧と同じです(`config.py` の `tables` に書いた表は、ビューにしていない列も読めます)。
+- ほかのサイトのページから送られた要求は断ります(`403 CROSS_SITE_REQUEST`)。`MONITOR_CORS_ORIGINS` に書いたオリジンは使えます。
+- 対応する MCP の版は `2026-07-28`・`2025-11-25`・`2025-06-18` です。ツールと要求の中身のエラーは、上の形ではなく JSON-RPC の形で返します。
 
 ## 🔌 外部ツール連携
 

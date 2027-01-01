@@ -906,7 +906,8 @@ def build_config(
         bounded = bound_all_views or item.rows > tail_rows
         views[item.view_name] = ViewDef(
             title=item.table,
-            description=f"{item.path.name} から自動生成",
+            description=f"{item.path.name} から自動生成"
+            + (f"(新しい {tail_rows:,} 行だけ)" if bounded else ""),
             query=_view_query(item, bounded=bounded, tail_rows=tail_rows),
             chart=chart,
         )

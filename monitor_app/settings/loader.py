@@ -267,6 +267,8 @@ def _error_message(err: dict) -> str:
     shown = f"(指定値: {_short_repr(err.get('input'))})"
     if kind == "missing":
         return "必須の項目が指定されていません"
+    if kind == "extra_forbidden":
+        return "この名前の項目はありません"
     if kind == "literal_error":
         return (
             f"{_expected_choices(str(ctx.get('expected', '')))} のいずれかを"
@@ -332,9 +334,8 @@ def _format_errors(errors: list[dict]) -> list[str]:
             where = " → ".join(str(p) for p in (*base, *rest))
             # モデル全体の検証(参照先の存在確認など)は文言に場所を含む
             line = f"{where}: {_error_message(err)}" if where else _error_message(err)
-            if line not in lines:
-                lines.append(line)
-    return lines
+            lines.append(line)
+    return list(dict.fromkeys(lines))
 
 
 def _format_validation_error(
@@ -360,9 +361,9 @@ def _format_validation_error(
     return "\n".join(lines)
 
 
-def validation_messages(exc: ValidationError) -> list[str]:
-    """ValidationError を ``位置: 説明`` の日本語の行にする(画面での設定の編集に使う)。"""
-    return _format_errors(exc.errors())
+def validation_messages(exc: ValidationError, limit: int | None = None) -> list[str]:
+    """ValidationError を ``位置: 説明`` の日本語の行にする。``limit`` は、見る誤りの数。"""
+    return _format_errors(exc.errors()[:limit])
 
 
 def _format_syntax_error(exc: SyntaxError, path: Path) -> str:

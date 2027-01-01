@@ -33,6 +33,7 @@ from .api.routers import (
     auth,
     crud,
     ingest,
+    mcp,
     meta,
     pages,
     uploads,
@@ -66,6 +67,7 @@ _ROUTERS = (
     meta.router,
     settings_router.router,
     uploads.router,
+    mcp.router,
     pages.router,
 )
 

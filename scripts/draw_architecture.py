@@ -41,6 +41,7 @@ MODULES = [
             ("cli/maintenance.py", "migrate・backup・restore"),
             ("cli/project.py", "startproject"),
             ("cli/deploy.py", "deploy"),
+            ("cli/agent.py", "mcp(AI エージェントとの中継)"),
         ],
     ),
     (
@@ -78,6 +79,7 @@ MODULES = [
             ("api/routers/settings.py", "画面での設定の編集"),
             ("api/routers/auth.py", "ログイン(セッション)"),
             ("api/routers/meta.py", "表の一覧・KPI・ヘルスチェック"),
+            ("api/routers/mcp.py", "AI エージェントの入口(MCP)"),
             ("web/serving.py", "テンプレート・静的ファイル・圧縮"),
             ("web/api_docs.py", "/docs・/redoc"),
         ],
@@ -113,6 +115,8 @@ MODULES = [
             ("services/view_service.py", "ビューの SQL を実行"),
             ("services/view_cache.py", "ビュー結果の共有キャッシュ"),
             ("services/kpi_service.py", "KPI カード"),
+            ("services/agent_tools.py", "AI エージェントが使うツール"),
+            ("services/data_query.py", "絞り込みと集計"),
             ("services/crud_service.py", "表の読み書きの規則"),
             ("services/alert_service.py", "アラートの判定"),
             ("services/alert_scheduler.py", "アラートの定期評価"),
@@ -130,7 +134,7 @@ MODULES = [
         "データベース",
         "#f8cecc",
         0,
-        1220,
+        1270,
         1160,
         4,
         [

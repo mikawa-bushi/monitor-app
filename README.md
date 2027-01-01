@@ -95,6 +95,7 @@ Coming from 2.3? Read **Upgrading from 2.3.x** below.
 | Settings and CSV upload in the browser | Edit display options, views (SQL), cell styles, charts, KPIs, alerts and the wallboard in the browser; applied without a restart, and open pages reload themselves. Upload CSV files into tables | `/settings`, `/upload` |
 | Data input | CSV import (UTF-8 or Excel cp932), folder watching (replace or append), bulk `POST` for PLC/MES/sensors, read-only `sources` (SQLite/JSONL/JSON) | `import-csv`, `MONITOR_INGEST_WATCH`, `/api/ingest/{table}` |
 | REST API | CRUD per table, view data, CSV/Excel export, OpenAPI docs | `/api/...`, `/docs`, `/redoc` |
+| AI agents (MCP) | Claude Code and other AI agents look up the current data, alerts and KPIs by themselves (read-only) | `/mcp` (see **Connect an AI agent**) |
 | Python API | Build the app from your own code, load and validate `config.py` | `create_app`, `load_config` (see **Python API**) |
 | Data safety | SQLite WAL, online backup and restore, retention, schema checks and `migrate`, audit log | `monitor-app backup`, `MONITOR_AUDIT_ENABLED` |
 | Databases | SQLite (default, nothing to install), PostgreSQL, MySQL | `MONITOR_DATABASE_URL` |
@@ -325,6 +326,7 @@ Note that `--keep` adds back rows you deleted in the UI if the CSV file still co
 | `monitor-app backup` | Consistent SQLite backup, also while the server runs | `--dest DIR`, `--keep N`, `--config` |
 | `monitor-app restore FILE` | Restore a backup (stop the server first) | `--yes` / `-y`, `--config` |
 | `monitor-app deploy [TARGET...]` | Write start-up files: `systemd`, `windows`, `all` (default: the one for this OS); generates an API key into `.env` | `--project DIR`, `--port N`, `--config FILE`, `--force` |
+| `monitor-app mcp [URL]` | Connect an AI agent (such as Claude Desktop) to a running Monitor App. Goes in the agent's settings (see "Connect an AI agent"). `URL` defaults to `http://127.0.0.1:9990` | (none) |
 
 - `monitor-app --version` (`-V`), and `monitor-app --debug <command>` (or `MONITOR_DEBUG=1`)
   for a full traceback. Otherwise, errors the command knows (a wrong setting, an
@@ -1129,6 +1131,7 @@ It answers `200` when the database responds to `SELECT 1` and `503` (with
 | `POST /api/login` | Log in (form fields `key` and `next`). A matching key sets the session cookie and redirects to `next` (default `/`); a wrong key redirects to `/login?error=1` (both `303`) |
 | `POST /api/logout` | Log out: ends the session on the server (until the server restarts), deletes the cookie and redirects to `/login` (`303`) |
 | `GET/HEAD /api/health` | Health check (see above) |
+| `POST /mcp` | Connection for AI agents (MCP; see "Connect an AI agent" below) |
 
 With `MONITOR_API_KEY` set, send the key in the `X-API-Key` header:
 
@@ -1160,6 +1163,63 @@ Errors raised by the app come back as JSON with a code, for example
 SQL and the values you sent are never echoed. Some errors carry no code: a request that
 fails FastAPI's own validation (`422` with `detail` as a list), an unknown path or method
 (`404`, `405`, with `{"detail": "..."}`) and a refused host name (`400`, plain text).
+
+## 🤖 Connect an AI agent (MCP)
+
+Claude Code and other AI agents can connect to a running Monitor App and look up the
+current data by themselves, without being taught the REST API. The connection is MCP
+(Model Context Protocol) over Streamable HTTP; there is nothing to install or configure.
+In Claude Code, register it like this:
+
+```sh
+claude mcp add --transport http monitor http://127.0.0.1:9990/mcp
+# when reading needs the key too (MONITOR_PROTECT_READS=true):
+claude mcp add --transport http monitor http://127.0.0.1:9990/mcp --header "X-API-Key: YOUR-KEY"
+```
+
+For clients whose settings file takes a command, such as Claude Desktop, `monitor-app mcp`
+relays between the two. Keep Monitor App itself running separately. When reading needs the
+key too, add `"env": {"MONITOR_API_KEY": "YOUR-KEY"}`:
+
+```json
+{
+  "mcpServers": {
+    "monitor": {
+      "command": "uvx",
+      "args": ["monitor-app@latest", "mcp", "http://127.0.0.1:9990"]
+    }
+  }
+}
+```
+
+| Tool | Returns |
+|---|---|
+| `list_data` | The tables and views, and the current time. Tables come with column names and types; views with headings, row limit (`max_rows`) and chart settings (upper limit, lower limit and target lines) |
+| `read_data` | Rows of one table or view, with filters (`where`), sorting (`order_by`) and totals (`group_by` and `aggregates`: count, sum, average, minimum, maximum; times can also be grouped by year, month, day, hour or minute) |
+| `list_alerts` | The active alerts and the conditions being watched (pass a condition to `read_data` to see the matching rows) |
+| `get_kpis` | KPI values, targets and status |
+
+- Ask things like "which machine had the highest average temperature last month?" The
+  database does the arithmetic, so the agent does not miscount long tables. Where a view
+  on the page shows only the newest rows, the table still covers all of them.
+- `read_data` returns 50 rows per call (`limit` up to 500) and about 100 KB of JSON (always
+  at least one row); `offset` reads on. A read that does not end within 50 seconds
+  returns an error. Numbers and times stored as text are ordered as such when every
+  value in the view's column reads that way. Answers that are easy to misread, such as
+  ones in text order, come with `notes`. Blank cells count as having no value. Whether
+  two texts are equal follows the database's collation (MySQL's default ignores case,
+  accents, and the difference between ハ and バ). Columns
+  whose type in the database conflicts with `config.py`, such as numbers stored as text,
+  cannot be used in conditions or totals.
+- All four only read; they cannot change data or settings, and they do not accept SQL.
+  What they can read, and the key they need, are the same as reading through the REST API
+  (tables listed under `tables` in `config.py` are readable, including columns no view
+  shows).
+- Requests sent from a page on another site are refused (`403 CROSS_SITE_REQUEST`), except
+  from the origins in `MONITOR_CORS_ORIGINS`.
+- Supported MCP versions: `2026-07-28`, `2025-11-25` and `2025-06-18`. Errors in
+  the message or in a tool come back in the JSON-RPC form, not in the form above.
+  Descriptions and messages are in Japanese.
 
 ## 🔌 External tool integrations
 

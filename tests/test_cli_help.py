@@ -28,6 +28,7 @@ ORDER = [
     "backup",
     "restore",
     "deploy",
+    "mcp",
 ]
 #: 日本語(ひらがな・カタカナ・漢字)を含むか。
 _JAPANESE = re.compile(r"[぀-ヿ一-鿿]")
