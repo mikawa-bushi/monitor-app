@@ -43,7 +43,7 @@ SERVER = {
     "title": "第 1 工場",
     "version": monitor_app.__version__,
 }
-TOOL_NAMES = ["list_views", "read_view", "list_alerts", "get_kpis"]
+TOOL_NAMES = ["list_data", "read_data", "list_alerts", "get_kpis"]
 READINGS = [{"id": i, "temp": 70.0 + i, "note": f"n{i}"} for i in range(1, 6)]
 
 
@@ -116,9 +116,9 @@ def _legacy(client, method, params=None, *, version=LEGACY[0], **headers):
     return client.post("/mcp", json=message, headers=headers)
 
 
-def _call(client, name, **arguments):
+def _call(client, tool, /, **arguments):
     """ツールを呼び、(結果の文字列, isError) を返す。"""
-    res = _modern(client, "tools/call", {"name": name, "arguments": arguments})
+    res = _modern(client, "tools/call", {"name": tool, "arguments": arguments})
     assert res.status_code == 200
     result = res.json()["result"]
     [item] = result["content"]
@@ -126,8 +126,8 @@ def _call(client, name, **arguments):
     return item["text"], result["isError"]
 
 
-def _data(client, name, **arguments):
-    text, failed = _call(client, name, **arguments)
+def _data(client, tool, /, **arguments):
+    text, failed = _call(client, tool, **arguments)
     assert not failed, text
     return json.loads(text)
 
@@ -146,7 +146,7 @@ def test_modern_client_discovers_lists_and_calls(client):
     assert res.status_code == 200
     assert res.headers["content-type"] == "application/json"
     body = res.json()
-    assert "list_views" in body["result"].pop("instructions")
+    assert "list_data" in body["result"].pop("instructions")
     assert body == {
         "jsonrpc": "2.0",
         "id": "a-1",
@@ -169,7 +169,10 @@ def test_modern_client_discovers_lists_and_calls(client):
         "_meta": {"io.modelcontextprotocol/serverInfo": SERVER},
     }
 
-    call = {"name": "read_view", "arguments": {"view": "notes", "limit": 1}}
+    call = {
+        "name": "read_data",
+        "arguments": {"kind": "view", "name": "notes", "limit": 1},
+    }
     result = _modern(client, "tools/call", call).json()["result"]
     [item] = result.pop("content")
     assert item["type"] == "text"
@@ -194,14 +197,14 @@ def test_modern_client_discovers_lists_and_calls(client):
     ],
 )
 def test_modern_headers_must_match_the_body(client, headers):
-    res = _modern(client, "tools/call", {"name": "list_views"}, **headers)
+    res = _modern(client, "tools/call", {"name": "list_data"}, **headers)
     assert _error(res, 400)["code"] == -32020
     assert res.json()["id"] == "a-1"
 
 
 def test_encoded_name_header_is_decoded_before_comparing(client):
-    encoded = f"=?base64?{base64.b64encode(b'list_views').decode()}?="
-    res = _modern(client, "tools/call", {"name": "list_views"}, Mcp_Name=encoded)
+    encoded = f"=?base64?{base64.b64encode(b'list_data').decode()}?="
+    res = _modern(client, "tools/call", {"name": "list_data"}, Mcp_Name=encoded)
     assert res.json()["result"]["isError"] is False
 
 
@@ -254,7 +257,7 @@ def test_legacy_client_initializes_lists_and_calls(client, requested, answered):
     assert res.status_code == 200
     assert "mcp-session-id" not in res.headers
     body = res.json()
-    assert "list_views" in body["result"].pop("instructions")
+    assert "list_data" in body["result"].pop("instructions")
     assert body == {
         "jsonrpc": "2.0",
         "id": 7,
@@ -276,7 +279,10 @@ def test_legacy_client_initializes_lists_and_calls(client, requested, answered):
     listed = _legacy(client, "tools/list", version=answered).json()["result"]
     assert list(listed) == ["tools"]
     assert [tool["name"] for tool in listed["tools"]] == TOOL_NAMES
-    call = {"name": "read_view", "arguments": {"view": "notes", "limit": 1}}
+    call = {
+        "name": "read_data",
+        "arguments": {"kind": "view", "name": "notes", "limit": 1},
+    }
     result = _legacy(client, "tools/call", call, version=answered).json()["result"]
     assert sorted(result) == ["content", "isError"]
     assert json.loads(result["content"][0]["text"])["rows"] == [{"note": "n1"}]
@@ -321,10 +327,10 @@ def test_what_is_not_a_request_is_refused(client, body, code):
     [
         {},
         {"name": None},
-        {"name": ["read_view"]},
+        {"name": ["read_data"]},
         {"name": "delete_row"},
-        {"name": "list_views", "arguments": [1]},
-        {"name": "list_views", "arguments": "x"},
+        {"name": "list_data", "arguments": [1]},
+        {"name": "list_data", "arguments": "x"},
     ],
 )
 def test_call_that_names_no_tool_is_a_protocol_error(client, params):
@@ -374,7 +380,7 @@ def test_reading_needs_the_key_only_with_protect_reads():
     for headers in ({}, {"X-API-Key": "wrong"}):
         assert _legacy(guarded, "initialize", {}, **headers).status_code == 401
         assert _modern(guarded, "tools/list", **headers).status_code == 401
-    call = {"name": "read_view", "arguments": {"view": "notes"}}
+    call = {"name": "read_data", "arguments": {"kind": "view", "name": "notes"}}
     res = _legacy(guarded, "tools/call", call, **{"X-API-Key": key})
     assert res.json()["result"]["isError"] is False
 
@@ -399,16 +405,25 @@ def test_tools_describe_their_arguments_and_only_read(client):
         assert tool["inputSchema"]["type"] == "object"
         assert tool["inputSchema"]["additionalProperties"] is False
     by_name = {tool["name"]: tool["inputSchema"] for tool in tools}
-    assert by_name["list_views"]["properties"] == {}
-    read = by_name["read_view"]
-    assert read["required"] == ["view"]
+    assert by_name["list_data"]["properties"] == {}
+    read = by_name["read_data"]
+    assert read["required"] == ["kind", "name"]
     limit = read["properties"]["limit"]
     assert (limit["default"], limit["minimum"], limit["maximum"]) == (50, 1, 500)
     assert read["properties"]["offset"]["minimum"] == 0
 
 
-def test_list_views_tells_what_is_normal(client):
-    views = _data(client, "list_views")["views"]
+def test_list_data_tells_what_is_normal(client):
+    data = _data(client, "list_data")
+    assert abs(datetime.now() - datetime.fromisoformat(data["now"])).seconds < 120
+    assert data["tables"] == [
+        {
+            "name": "t",
+            "columns": {"id": "int", "temp": "float", "note": "str"},
+            "primary_key": "id",
+        }
+    ]
+    views = data["views"]
     assert [view["name"] for view in views] == ["temps", "notes", "broken"]
     assert views[0] == {
         "name": "temps",
@@ -422,22 +437,20 @@ def test_list_views_tells_what_is_normal(client):
     assert (views[1]["title"], views[1]["chart"]) == ("notes", None)
 
 
-def test_read_view_returns_pages(client):
-    assert _data(client, "read_view", view="temps", limit=2) == {
-        "view": "temps",
-        "title": "温度",
-        "columns": ["id", "temp"],
-        "column_labels": {"temp": "温度[℃]"},
-        "total_rows": 5,
-        "offset": 0,
-        "rows": [{"id": 1, "temp": 71.0}, {"id": 2, "temp": 72.0}],
-        "next_offset": 2,
-    }
-    last = _data(client, "read_view", view="temps", limit=2, offset=4)
-    assert last["rows"] == [{"id": 5, "temp": 75.0}]
-    assert "next_offset" not in last
-    beyond = _data(client, "read_view", view="temps", offset=10**30)
-    assert beyond["rows"] == [] and "next_offset" not in beyond
+def test_read_data_returns_pages(client):
+    for kind, name in (("view", "temps"), ("table", "t")):
+        page = {"kind": kind, "name": name, "columns": ["id", "temp"], "limit": 2}
+        assert _data(client, "read_data", **page) == {
+            "columns": ["id", "temp"],
+            "total": 5,
+            "rows": [{"id": 1, "temp": 71.0}, {"id": 2, "temp": 72.0}],
+            "next_offset": 2,
+        }
+        last = _data(client, "read_data", **page, offset=4)
+        assert last["rows"] == [{"id": 5, "temp": 75.0}]
+        assert "next_offset" not in last
+        beyond = _data(client, "read_data", **page, offset=10**15)
+        assert beyond["rows"] == [] and "next_offset" not in beyond
 
 
 def test_large_rows_are_split_by_size():
@@ -445,7 +458,7 @@ def test_large_rows_are_split_by_size():
     client = _client(rows=[{"id": i, "note": note} for i, note in enumerate(notes, 1)])
     pages, offset = [], 0
     while offset is not None:
-        page = _data(client, "read_view", view="notes", offset=offset)
+        page = _data(client, "read_data", kind="view", name="notes", offset=offset)
         pages.append([row["note"][0] for row in page["rows"]])
         offset = page.get("next_offset")
     assert pages == [["a"], ["b"], ["c"], ["d"]]
@@ -455,15 +468,16 @@ def test_view_cut_by_max_rows_says_so():
     config = _config()
     config.views["notes"].max_rows = 3
     client = _client(config)
-    page = _data(client, "read_view", view="notes")
-    assert (len(page["rows"]), page["total_rows"]) == (3, 3)
-    limits = {v["name"]: v["max_rows"] for v in _data(client, "list_views")["views"]}
+    page = _data(client, "read_data", kind="view", name="notes")
+    assert (len(page["rows"]), page["total"]) == (3, 3)
+    assert "3 行だけ" in page["notes"][0]
+    limits = {v["name"]: v["max_rows"] for v in _data(client, "list_data")["views"]}
     assert limits == {"temps": None, "notes": 3, "broken": None}
 
 
 def test_default_page_is_fifty_rows():
     client = _client(rows=[{"id": i, "note": "x"} for i in range(1, 61)])
-    page = _data(client, "read_view", view="notes")
+    page = _data(client, "read_data", kind="view", name="notes")
     assert (len(page["rows"]), page["next_offset"]) == (50, 50)
 
 
@@ -473,7 +487,9 @@ def test_values_json_cannot_hold_are_still_readable():
         " date('2026-01-02') AS day"
     )
     config = MonitorConfig(views={"odd": ViewDef(query=sql)})
-    [row] = _data(_client(config, rows=None), "read_view", view="odd")["rows"]
+    [row] = _data(_client(config, rows=None), "read_data", kind="view", name="odd")[
+        "rows"
+    ]
     assert row == {"inf": None, "raw": "_wA=", "number": 1.5, "day": "2026-01-02"}
 
 
@@ -485,33 +501,42 @@ def test_decimals_and_dates_from_the_driver_are_readable(monkeypatch):
         "_fetch",
         lambda *_: (["price", "day", "at", "nan"], [row]),
     )
-    assert _data(_client(), "read_view", view="temps")["rows"] == [
+    assert _data(_client(), "read_data", kind="view", name="temps")["rows"] == [
         {"price": "1.50", "day": "2026-01-02", "at": "2026-01-02T03:04:00", "nan": None}
     ]
 
 
 def test_wrong_arguments_say_how_to_fix_them(client):
-    text, failed = _call(client, "read_view", view="nope")
+    text, failed = _call(client, "read_data", kind="view", name="nope")
     assert failed
     for name in ("temps", "notes", "broken"):
         assert name in text
+    text, failed = _call(client, "read_data", kind="table", name="temps")
+    assert failed and "t" in text.split(": ")[1]
+    temps = {"kind": "view", "name": "temps"}
     for arguments, named in (
-        ({}, "view"),
-        ({"view": "temps", "limit": 0}, "limit"),
-        ({"view": "temps", "limit": 501}, "500"),
-        ({"view": "temps", "limit": "many"}, "limit"),
-        ({"view": "temps", "offset": -1}, "offset"),
-        ({"view": "temps", "page": 2}, "page"),
-        ({"view": ["temps"]}, "view"),
+        ({}, "kind"),
+        ({"kind": "query", "name": "temps"}, "view"),
+        ({**temps, "limit": 0}, "limit"),
+        ({**temps, "limit": 501}, "500"),
+        ({**temps, "limit": "many"}, "limit"),
+        ({**temps, "offset": -1}, "offset"),
+        ({**temps, "page": 2}, "page"),
+        (
+            {**temps, "where": [{"column": "temp", "op": "like", "value": 1}]},
+            "contains",
+        ),
+        ({**temps, "where": [{"column": "nope", "op": "==", "value": 1}]}, "temp"),
+        ({"kind": "view", "name": ["temps"]}, "name"),
     ):
-        text, failed = _call(client, "read_view", **arguments)
+        text, failed = _call(client, "read_data", **arguments)
         assert failed and named in text, text
-    assert _call(client, "list_views", x=1)[1]
+    assert _call(client, "list_data", x=1)[1]
 
 
 def test_many_wrong_arguments_are_answered_briefly(client):
     """小さな要求で、長い計算や大きな応答をさせられない。"""
-    text, failed = _call(client, "read_view", **{f"k{i}": i for i in range(50_000)})
+    text, failed = _call(client, "read_data", **{f"k{i}": i for i in range(50_000)})
     assert failed and len(text) < 1000
 
 
@@ -539,7 +564,7 @@ def test_client_that_leaves_while_sending_is_not_an_error(caplog):
 
 
 def test_broken_sql_is_reported_without_the_sql(client):
-    text, failed = _call(client, "read_view", view="broken")
+    text, failed = _call(client, "read_data", kind="view", name="broken")
     assert failed
     assert "broken" in text
     assert "secret_column" not in text and "SELECT" not in text
@@ -559,7 +584,7 @@ def test_unexpected_failure_gives_only_a_reference(client, caplog, monkeypatch):
 
 def test_endless_sql_does_not_hang_the_call(monkeypatch):
     monkeypatch.setattr(view_service, "PATIENCE", 0.1)
-    monkeypatch.setattr(agent_tools, "VIEW_WAIT", 0.2)
+    monkeypatch.setattr(agent_tools, "READ_WAIT", 0.2)
     unlock = threading.Event()
     monkeypatch.setattr(
         view_service.ViewService,
@@ -567,7 +592,7 @@ def test_endless_sql_does_not_hang_the_call(monkeypatch):
         lambda *_: unlock.wait(30) and (["a"], [(1,)]),
     )
     try:
-        text, failed = _call(_client(), "read_view", view="temps")
+        text, failed = _call(_client(), "read_data", kind="view", name="temps")
     finally:
         unlock.set()
     assert failed and "temps" in text
@@ -583,14 +608,14 @@ def test_view_that_failed_before_is_waited_for_again(monkeypatch):
         raise OperationalError("SELECT", {}, Exception("no such table"))
 
     monkeypatch.setattr(view_service.ViewService, "_fetch", broken)
-    assert _call(client, "read_view", view="temps")[1]
+    assert _call(client, "read_data", kind="view", name="temps")[1]
 
     def slow(*args):
         time.sleep(0.4)
         return fetch(*args)
 
     monkeypatch.setattr(view_service.ViewService, "_fetch", slow)
-    assert _data(client, "read_view", view="temps")["total_rows"] == 5
+    assert _data(client, "read_data", kind="view", name="temps")["total"] == 5
 
 
 def test_slow_tool_does_not_stop_the_server(monkeypatch):
@@ -622,6 +647,22 @@ def test_alerts_and_the_rules_that_watch(client):
     assert "温度[℃]" in rule["text"] and "74" in rule["text"]
 
 
+def test_rows_behind_an_alert_can_be_found(client):
+    [rule] = _data(client, "list_alerts")["rules"]
+    where = [{key: rule[key] for key in ("column", "op", "value")}]
+    found = _data(client, "read_data", kind="view", name=rule["view"], where=where)
+    assert found["rows"] == [{"id": 5, "temp": 75.0}]
+
+
+def test_dropped_table_is_reported_without_the_sql(client):
+    client.app.state.services.registry.metadata.drop_all(
+        client.app.state.services.db.engine
+    )
+    text, failed = _call(client, "read_data", kind="table", name="t")
+    assert failed and "'t'" in text
+    assert "SELECT" not in text and "no such table" not in text
+
+
 def test_kpis_are_the_ones_on_the_page(client):
     kpis = _data(client, "get_kpis")["kpis"]
     assert kpis == client.get("/api/kpis").json()["kpis"]
@@ -642,8 +683,7 @@ def test_settings_changed_on_the_page_are_seen_at_once(client):
         "/api/settings", json={"settings": change, "revision": loaded["revision"]}
     )
     assert res.status_code == 200, res.text
-    assert _data(client, "list_views")["views"][1]["title"] == "メモ"
-    assert _data(client, "read_view", view="notes")["title"] == "メモ"
+    assert _data(client, "list_data")["views"][1]["title"] == "メモ"
     assert _data(client, "list_alerts") == {"alerts": [], "rules": []}
     hello = _legacy(client, "initialize", {"protocolVersion": LEGACY[0]}, version=None)
     assert hello.json()["result"]["serverInfo"]["title"] == "新しい名前"

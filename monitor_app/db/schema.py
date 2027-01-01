@@ -24,9 +24,11 @@ from sqlalchemy import (
     Integer,
     Numeric,
     String,
+    Table,
     inspect,
     text,
 )
+from sqlalchemy.engine import Connection
 from sqlalchemy.schema import CreateColumn
 
 from .bulk import sequence_fix_sql, sequence_lag
@@ -118,6 +120,19 @@ def _compatible(expected: str, actual: str | None) -> bool:
         return True
     # 真偽値を 0/1 の整数列で持つ DB がある(MySQL の BOOL = TINYINT(1) など)。
     return {expected, actual} == {"bool", "int"}
+
+
+def mismatched_types(conn: Connection, table: Table) -> dict[str, tuple[str, str]]:
+    """config.py と型の違う列 → (config.py の型, データベースの型)。"""
+    found = {}
+    for info in inspect(conn).get_columns(table.name):
+        name, actual = info["name"], type_family(info["type"])
+        if name in table.c and actual is not None:
+            expected = type_family(table.c[name].type)
+            numeric = {expected, actual} <= {"int", "float"}
+            if expected and not numeric and not _compatible(expected, actual):
+                found[name] = (expected, actual)
+    return found
 
 
 def _type_name(sql_type: Any, dialect: Any) -> str:

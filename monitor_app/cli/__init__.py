@@ -23,6 +23,7 @@ from typing import NoReturn
 from .. import __version__
 from ._args import did_you_mean, expand_args, new_parser, parse_args
 from ._errors import make_streams_safe, run_command
+from .agent import mcp, mcp_arguments
 from .data import (
     check,
     check_arguments,
@@ -46,7 +47,7 @@ from .server import runserver, runserver_arguments
 from .zero import serve, serve_arguments
 
 #: コマンド名 → (処理の関数, 引数を定義する関数)。--help の一覧はこの順
-#: (まず試す → 始め方 → 起動 → 点検・取り込み → 保守 → 配備)。
+#: (まず試す → 始め方 → 起動 → 点検・取り込み → 保守 → 配備 → エージェントの接続)。
 COMMANDS = {
     "demo": (demo_command, demo_arguments),
     "startproject": (startproject, startproject_arguments),
@@ -59,6 +60,7 @@ COMMANDS = {
     "backup": (backup, backup_arguments),
     "restore": (restore, restore_arguments),
     "deploy": (deploy_command, deploy_arguments),
+    "mcp": (mcp, mcp_arguments),
 }
 
 

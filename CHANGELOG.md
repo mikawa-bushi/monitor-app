@@ -3,7 +3,11 @@
 ## [Unreleased]
 
 ### Added
-- AI エージェントをつなぐ入口 `POST /mcp`(MCP の Streamable HTTP)。Claude Code などのエージェントが、ビューの一覧・ビューのデータ・アラート・KPI を自分で調べられる。読み取りだけで、必要なキーは REST API の閲覧と同じ。追加のインストールも設定も要らない。Claude Code では `claude mcp add --transport http monitor http://127.0.0.1:9990/mcp` で登録する
+- AI エージェントをつなぐ入口 `POST /mcp`(MCP の Streamable HTTP)。Claude Code などのエージェントが、表とビューのデータ・アラート・KPI を自分で調べられる。絞り込み・並べ替え・集計はサーバーが行うので、行の多い表でも正しく数えられる。読み取りだけで、SQL は受け付けない。読める範囲と必要なキーは REST API の閲覧と同じ。追加のインストールも設定も要らない。Claude Code では `claude mcp add --transport http monitor http://127.0.0.1:9990/mcp` で登録する
+- `monitor-app mcp`。設定ファイルにコマンドを書くクライアント(Claude Desktop など)を、動いている monitor-app につなぐ
+
+### Changed
+- `serve` と `startproject --from-csv` で、新しい 5,000 行だけを表示するビューの説明に、そのことを書く
 
 ## [2.8.1] - 2026-12-31
 

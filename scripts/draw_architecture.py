@@ -41,6 +41,7 @@ MODULES = [
             ("cli/maintenance.py", "migrate・backup・restore"),
             ("cli/project.py", "startproject"),
             ("cli/deploy.py", "deploy"),
+            ("cli/agent.py", "mcp(AI エージェントとの中継)"),
         ],
     ),
     (
@@ -115,6 +116,7 @@ MODULES = [
             ("services/view_cache.py", "ビュー結果の共有キャッシュ"),
             ("services/kpi_service.py", "KPI カード"),
             ("services/agent_tools.py", "AI エージェントが使うツール"),
+            ("services/data_query.py", "絞り込みと集計"),
             ("services/crud_service.py", "表の読み書きの規則"),
             ("services/alert_service.py", "アラートの判定"),
             ("services/alert_scheduler.py", "アラートの定期評価"),
