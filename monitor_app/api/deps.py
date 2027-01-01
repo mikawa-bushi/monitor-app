@@ -245,6 +245,15 @@ def require_read_auth(
         _check_auth(settings, request, provided)
 
 
+def is_own_origin(request: Request, origin: str) -> bool:
+    """``Origin`` ヘッダの値が、このサーバー自身のページのものか(``Host`` と比べる)。"""
+    try:
+        netloc = urlsplit(origin).netloc
+    except ValueError:  # "http://[" など
+        return False
+    return netloc != "" and netloc.lower() == request.headers.get("host", "").lower()
+
+
 def _is_cross_site(request: Request) -> bool:
     """ほかのサイトのページからブラウザが送った要求か(CSRF の判定)。
 
@@ -255,10 +264,7 @@ def _is_cross_site(request: Request) -> bool:
     if site is not None:
         return site == "cross-site"
     origin = request.headers.get("origin")
-    if origin is None:
-        return False
-    host = request.headers.get("host", "")
-    return origin == "null" or urlsplit(origin).netloc.lower() != host.lower()
+    return origin is not None and not is_own_origin(request, origin)
 
 
 def _admin_key_sent(settings: AppSettings, provided: str | None) -> bool:

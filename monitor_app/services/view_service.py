@@ -336,14 +336,18 @@ class ViewService:
         return self.cache.get_or_compute(key, compute, wait=wait, **options)
 
     def get_snapshots(
-        self, heads: Mapping[str, int | None], seconds: float
+        self,
+        heads: Mapping[str, int | None],
+        seconds: float,
+        *,
+        retry: bool = False,
     ) -> dict[str, ViewSnapshot | QueryExecutionError]:
         """ビューを順に読み、スナップショットか、読めなかった理由を返す。
 
         ``heads`` は、ビュー名と、:meth:`get_snapshot` に渡す ``head``。定義に無い名前は
         無視する。SQL のいつまでも終わらないビューがあっても、残りを返す: 少し待って終わら
         なければ、残したまま次を読み、最後に、始めから ``seconds`` 秒までは待つ。前回も
-        読めなかったビューは、最後には待たない。
+        読めなかったビューは、最後には待たない(``retry=True`` なら、初めてのときと同じに待つ)。
         """
         deadline = time.monotonic() + seconds
         flights: dict[str, Flight] = {}
@@ -354,7 +358,7 @@ class ViewService:
             except ViewNotFoundError:
                 continue
             flight = flights[name] = self.cache.begin(key, compute, **options)
-            failing = (name, head) in self._failing
+            failing = not retry and (name, head) in self._failing
             if not flight.done.wait(IMPATIENCE if failing else patience):
                 patience = IMPATIENCE
             elif isinstance(flight.error, DatabaseUnavailableError):
@@ -363,7 +367,7 @@ class ViewService:
         results: dict[str, ViewSnapshot | QueryExecutionError] = {}
         for name, flight in flights.items():
             # ここまでの間に前の実行が終わって読めていれば、待つ(遅いだけのビューが元に戻る)
-            failing = (name, heads[name]) in self._failing
+            failing = not retry and (name, heads[name]) in self._failing
             left = 0 if failing else max(deadline - time.monotonic(), 0)
             try:
                 if not flight.done.wait(left):

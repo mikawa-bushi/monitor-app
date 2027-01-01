@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Added
+- AI エージェントをつなぐ入口 `POST /mcp`(MCP の Streamable HTTP)。Claude Code などのエージェントが、ビューの一覧・ビューのデータ・アラート・KPI を自分で調べられる。読み取りだけで、必要なキーは REST API の閲覧と同じ。追加のインストールも設定も要らない。Claude Code では `claude mcp add --transport http monitor http://127.0.0.1:9990/mcp` で登録する
+
 ## [2.8.1] - 2026-12-31
 
 > 公開した 2.8.0 を、はじめて使う人のつもりで試して見つけた所を直したリリース。`monitor-app serve` だけで、読めるグラフが最初から出て、画面で変えた設定が残る。

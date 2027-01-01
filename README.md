@@ -95,6 +95,7 @@ Coming from 2.3? Read **Upgrading from 2.3.x** below.
 | Settings and CSV upload in the browser | Edit display options, views (SQL), cell styles, charts, KPIs, alerts and the wallboard in the browser; applied without a restart, and open pages reload themselves. Upload CSV files into tables | `/settings`, `/upload` |
 | Data input | CSV import (UTF-8 or Excel cp932), folder watching (replace or append), bulk `POST` for PLC/MES/sensors, read-only `sources` (SQLite/JSONL/JSON) | `import-csv`, `MONITOR_INGEST_WATCH`, `/api/ingest/{table}` |
 | REST API | CRUD per table, view data, CSV/Excel export, OpenAPI docs | `/api/...`, `/docs`, `/redoc` |
+| AI agents (MCP) | Claude Code and other AI agents look up the current data, alerts and KPIs by themselves (read-only) | `/mcp` (see **Connect an AI agent**) |
 | Python API | Build the app from your own code, load and validate `config.py` | `create_app`, `load_config` (see **Python API**) |
 | Data safety | SQLite WAL, online backup and restore, retention, schema checks and `migrate`, audit log | `monitor-app backup`, `MONITOR_AUDIT_ENABLED` |
 | Databases | SQLite (default, nothing to install), PostgreSQL, MySQL | `MONITOR_DATABASE_URL` |
@@ -1129,6 +1130,7 @@ It answers `200` when the database responds to `SELECT 1` and `503` (with
 | `POST /api/login` | Log in (form fields `key` and `next`). A matching key sets the session cookie and redirects to `next` (default `/`); a wrong key redirects to `/login?error=1` (both `303`) |
 | `POST /api/logout` | Log out: ends the session on the server (until the server restarts), deletes the cookie and redirects to `/login` (`303`) |
 | `GET/HEAD /api/health` | Health check (see above) |
+| `POST /mcp` | Connection for AI agents (MCP; see "Connect an AI agent" below) |
 
 With `MONITOR_API_KEY` set, send the key in the `X-API-Key` header:
 
@@ -1160,6 +1162,34 @@ Errors raised by the app come back as JSON with a code, for example
 SQL and the values you sent are never echoed. Some errors carry no code: a request that
 fails FastAPI's own validation (`422` with `detail` as a list), an unknown path or method
 (`404`, `405`, with `{"detail": "..."}`) and a refused host name (`400`, plain text).
+
+## 🤖 Connect an AI agent (MCP)
+
+Claude Code and other AI agents can connect to a running Monitor App and look up the
+current data by themselves, without being taught the REST API. The connection is MCP
+(Model Context Protocol) over Streamable HTTP; there is nothing to install or configure.
+In Claude Code, register it like this:
+
+```sh
+claude mcp add --transport http monitor http://127.0.0.1:9990/mcp
+# when reading needs the key too (MONITOR_PROTECT_READS=true):
+claude mcp add --transport http monitor http://127.0.0.1:9990/mcp --header "X-API-Key: YOUR-KEY"
+```
+
+| Tool | Returns |
+|---|---|
+| `list_views` | The views: name, description, column headings, row limit (`max_rows`) and chart settings (upper limit, lower limit and target lines) |
+| `read_view` | The current data of one view: 50 rows per call (`limit` up to 500) and about 100 KB of JSON (always at least one row); `offset` reads on. A view that does not end within 50 seconds returns an error |
+| `list_alerts` | The active alerts and the conditions being watched |
+| `get_kpis` | KPI values, targets and status |
+
+- All four only read; they cannot change data or settings. They need the same key as
+  reading through the REST API.
+- Requests sent from a page on another site are refused (`403 CROSS_SITE_REQUEST`), except
+  from the origins in `MONITOR_CORS_ORIGINS`.
+- Supported MCP versions: `2026-07-28`, `2025-11-25` and `2025-06-18`. Errors in
+  the message or in a tool come back in the JSON-RPC form, not in the form above.
+  Descriptions and messages are in Japanese.
 
 ## 🔌 External tool integrations
 
