@@ -61,6 +61,12 @@ _MAX_NAME_LENGTH = 30
 #: トップページ(ダッシュボード)に並べるグラフの最大数。画面の更新のたびに全グラフの
 #: データをまとめて取得するため、CSV が多いフォルダでも重くならないようにする。
 MAX_DASHBOARD_CHARTS = 6
+#: 番号やコードの列の名前(``番号``・``品番``・``商品コード``・``Lot No.``・``machineID`` など)。
+#: 大きさに意味が無く、グラフにすると桁の大きさでほかの線がつぶれるので、縦軸にしない。
+#: ``humid`` や ``レコード`` のような、たまたま同じ字で終わる名前は含めない。
+_NUMBERING_NAME = re.compile(
+    r"(?:番号?|(?<!レ)コード|(?:^|[^A-Za-z])(?i:id|no|code|seq)\.?|[a-z](?:I[Dd]|No|Code)\.?)$"
+)
 #: 使える ``id`` 列が無いときに足す主キー列の名前(取り込み時に自動採番される)。
 SYNTHETIC_PK = "_row_id"
 #: ブラウザ(JavaScript の数値)で正確に表せる整数の上限。超える整数はコード扱い(str)。
@@ -840,8 +846,7 @@ def _infer_file(path: Path, table: str, scan: CsvScan) -> InferredFile:
         for name, logical in columns.items()
         if logical in ("int", "float")
         and name not in (pk, x)
-        and name.casefold() != "id"
-        and not name.casefold().endswith("_id")
+        and not _NUMBERING_NAME.search(unicodedata.normalize("NFKC", name))
     ][:MAX_CHART_SERIES]
     return InferredFile(
         path=path,

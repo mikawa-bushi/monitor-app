@@ -391,6 +391,45 @@ def test_chart_axis_tells_a_list_of_things_from_a_record_over_time(
     assert (chart.type, chart.x) == expected
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        "番号",
+        "ロット番号",
+        "品番",
+        "連番",
+        "商品コード",
+        "No",
+        "No.",
+        "№",
+        "機械No",
+        "Lot No.",
+        "lot_no",
+        "LotNo",
+        "ID",
+        "user_id",
+        "機械ID",
+        "機械\uff29\uff24",
+        "machineId",
+        "zip code",
+        "errorCode",
+        "seq",
+    ],
+)
+def test_numbering_columns_do_not_flatten_the_chart(tmp_path, name):
+    path = _csv(tmp_path / "t.csv", f"日時,{name},温度\n2026-12-01,12001,73.8\n")
+    assert infer_project([path]).config.views["t_view"].chart.y == ["温度"]
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["当番回数", "レコード", "humid", "paid", "piano", "casino", "CO2", "code_count"],
+)
+def test_measures_with_similar_names_stay_on_the_chart(tmp_path, name):
+    path = _csv(tmp_path / "t.csv", f"日時,{name},温度\n2026-12-01,5,73.8\n")
+    assert infer_project([path]).config.views["t_view"].chart.y == [name, "温度"]
+
+
 def test_a_list_too_long_to_read_as_bars_stays_a_line(tmp_path):
     def chart_type(rows):
         body = "".join(f"item{i},{i}\n" for i in range(rows))
