@@ -235,7 +235,8 @@ uvx monitor-app serve ./my-csv-folder     # or a single file: serve ./data/tempe
 
 Open http://127.0.0.1:9990 and press Ctrl+C to stop. (If you installed Monitor App,
 leave out `uvx`.) Every CSV file becomes a table, a view and a row-count KPI card, plus a
-chart when the file has numeric columns other than the primary key, `id` and `*_id`.
+chart when the file has numeric columns other than the primary key and the numbering
+columns described below.
 Monitor App infers:
 
 - **The encoding of each file**: UTF-8 (with or without BOM) or Excel's
@@ -250,7 +251,9 @@ Monitor App infers:
   A list of things, such as a stock list, becomes a bar chart, x = the name: it has
   2 to 30 rows, no running dates, and a text column (up to 30 characters) that is
   different in every row.
-  y = up to four numeric columns. You can change all this on the settings page (「表とグラフ」).
+  y = up to four numeric columns, leaving out columns named like a number or a code
+  (`番号`, `品番`, `商品コード`, `Lot No`, `user_id`). You can change all this on the
+  settings page (「表とグラフ」).
   Views of big files show the newest 5,000 rows; the home page shows the first 6 charts.
 
 The data goes into a temporary database that is deleted when you stop, and is read from the
