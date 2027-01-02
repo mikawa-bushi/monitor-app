@@ -134,7 +134,11 @@ def _app(rows: int, max_mb: int):
         tables={"t": TableDef(columns={"id": "int", "name": "str"}, primary_key="id")},
         views={"v": ViewDef(query="SELECT id, name FROM t ORDER BY id")},
     )
-    settings = AppSettings(database_url="sqlite://", view_cache_max_mb=max_mb)
+    settings = AppSettings(
+        database_url="sqlite://",
+        view_cache_max_mb=max_mb,
+        view_cache_ttl_ms=600_000,  # 遅い機械でも、数えるまで期限が切れない
+    )
     app = create_app(config, settings)
     with app.state.db.connect() as conn:
         conn.execute(

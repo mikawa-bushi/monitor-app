@@ -123,7 +123,12 @@ def test_tick_appends_rows_after_the_imported_ids(demo):
     for k in range(1, 21):
         clock[0] = now + timedelta(seconds=4 * k)
         sim.tick()
-    added = _rows(services, "SELECT id, ts FROM movements WHERE id > :m", m=max_id)
+    # 日付をまたいで動くと、日次締めの「繰越」も増える(ts は 7 日前の 0 時)
+    added = _rows(
+        services,
+        "SELECT id, ts FROM movements WHERE id > :m AND kind <> '繰越'",
+        m=max_id,
+    )
     assert len(added) >= 15
     assert all(str(ts) > str(now) for _id, ts in added)
 
